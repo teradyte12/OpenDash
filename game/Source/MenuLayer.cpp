@@ -1,4 +1,3 @@
-#include "jukebox/JBHooks.h"
 #include "WindowLayout.h"
 #include <fstream>
 #include "ODEnv.h"
@@ -28,6 +27,9 @@
 #include "LevelSelectLayer.h"
 #include "DropDownLayer.h"
 #include "NewsPopup.h"
+#ifdef OPENDASH_GEODE
+#include <OpenDashGeode.h>
+#endif
 #include "MusicDownloadManager.h"
 #include "GameStatsManager.h"
 #include "GameManager.h"
@@ -41,6 +43,8 @@
 #include "axmol/base/EventDispatcher.h"
 #include "axmol/base/KeyboardEventListener.h"
 #include "ProfilePage.h"
+#include "BugReportLayer.h"
+#include "ButtonSprite.h"
 #include "RewardsPage.h"
 #include "GameToolbox/log.h"
 #include "GameToolbox/getTextureString.h"
@@ -72,6 +76,20 @@ MenuItemSpriteExtra* frameButton(const char* frame, std::function<void(Node*)> c
 	image->setScale(spriteScale);
 	return MenuItemSpriteExtra::create(image, std::move(callback));
 }
+
+#ifdef OPENDASH_GEODE
+// the last run crashed with mods on, so this start turned them off: said once, on the first menu
+void modsCrashNotice()
+{
+	if (!opendash::geode::disabledAfterCrash()) return;
+	Director::getInstance()->getScheduler()->schedule([](float) {
+		AlertLayer::create("Mods Turned Off",
+			"OpenDash <cr>crashed</c> while mods were on, so mods are <cy>off</c> now. Turn them back on in "
+			"<cy>Settings</c>.",
+			"OK", 380.f, nullptr)->show();
+	}, Director::getInstance(), 0.f, 0, 0.5f, false, "od_mods_crash_notice");
+}
+#endif
 }
 
 // MenuLayer::scene (2.2091 0x471f10)
@@ -216,7 +234,7 @@ void MenuLayer::onPlay()
 }
 
 #ifdef __EMSCRIPTEN__
-// web: the release notes (the site's /news.json, edited from its dashboard): the newest version top left, tap it for GD's
+// web: the release notes (/news.json next to the page): the newest version top left, tap it for GD's
 // news popup with one page per release; it opens by itself once per new release (a new player only records it)
 namespace
 {
@@ -328,13 +346,12 @@ namespace
 
 bool MenuLayer::init()
 {
-	jukebox::initMod();
-	{
-		jukebox::TitleOverrideGuard titleGuard;   // Jukebox: the menu builds with the original track titles
-		if (!initMenu())
-			return false;
-	}
-	jukebox::onMenuLayerInit(this);
+	if (!initMenu())
+		return false;
+#ifdef OPENDASH_GEODE
+	opendash::geode::menuLayerInit(this);   // Geode: the menu's node IDs (its own MenuLayer::init hook adds the Geode button)
+	modsCrashNotice();
+#endif
 #ifdef __EMSCRIPTEN__
 	webRelease(this);
 	webGPUWarning();
@@ -352,7 +369,7 @@ bool MenuLayer::initMenu()
 	GameManager* gm = GameManager::getInstance();
 	gm->_sceneEnum = 0;
 
-	if (!Node::init()) return false;
+	if (!ax::Layer::init()) return false;
 
 	// GameManager::fadeInMenuMusic: gv 0122 silences, else menuLoop.mp3 unless it already plays (the fade is not ported)
 	gm->playMenuMusic();
@@ -400,7 +417,7 @@ bool MenuLayer::initMenu()
 	addChild(bottomMenu);
 	MenuItemSpriteExtra* achievementsBtn = frameButton("GJ_achBtn_001.png", [this](Node*) { onAchievements(); });
 	bottomMenu->addChild(achievementsBtn);
-	MenuItemSpriteExtra* optionsBtn = frameButton("GJ_optionsBtn_001.png", [this](Node*) { addChild(OptionsLayer::create()); });
+	MenuItemSpriteExtra* optionsBtn = frameButton("GJ_optionsBtn_001.png", [](Node*) { OptionsLayer::create(); });
 	bottomMenu->addChild(optionsBtn);
 	MenuItemSpriteExtra* statsBtn = frameButton("GJ_statsBtn_001.png", [this](Node*) { onStats(); });
 	bottomMenu->addChild(statsBtn);
@@ -454,6 +471,15 @@ bool MenuLayer::initMenu()
 	moreMenu->addChild(closeBtn);
 	closeBtn->setPosition(moreMenu->convertToNodeSpace(Vec2(18.f, win.height - 18.f)));
 #endif
+	// OpenDash: Report a Bug, GD's report button (GJ_reportBtn_001) at 0.7, top right, in a menu of its own (Geode lays out
+	// the menu of the news button); hidden offline like the news button
+	if (!offline)
+	{
+		MenuItemSpriteExtra* reportBtn = frameButton("GJ_reportBtn_001.png", [](Node*) { BugReportLayer::create()->show(); }, 0.7f);
+		GDMenu* reportMenu = GDMenu::createWithItems({reportBtn});
+		addChild(reportMenu, 2);
+		reportMenu->setPosition(Vec2(win.width - 20.f, win.height - 20.f));
+	}
 
 	// the profile button (in the main menu at z 2), its name and the "view profile" hint, shown while an account is linked
 	const Vec2 profileAt(45.f, 105.f);

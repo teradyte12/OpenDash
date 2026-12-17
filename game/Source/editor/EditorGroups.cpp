@@ -201,7 +201,7 @@ int LevelEditorLayer::nextFreeOrderChannel()
 	return id;
 }
 
-// 0x3f5820: the lists of DrawGridLayer (+0x248 guides, +0x250 speed changes); true for what is a speed object
+// 0x3f5820: the lists of DrawGridLayer (+0x248 guides, +0x250 speed objects, +0x279 set on a change); true for a speed object
 bool LevelEditorLayer::tryUpdateSpeedObject(EdObj* obj, bool remove)
 {
 	gdobj::GDObj& o = *obj->gd;
@@ -228,19 +228,20 @@ bool LevelEditorLayer::tryUpdateSpeedObject(EdObj* obj, bool remove)
 		if (!gdobj::isOrderObject(id) || !o.f<bool>(0x704)) return false;
 		speed = true;
 	}
-	auto it = std::find(_gridEffects.begin(), _gridEffects.end(), obj);
+	auto& list = _gridSpeedObjects;
+	const bool has = std::find(list.begin(), list.end(), obj) != list.end();
 	if (out)
 	{
-		if (it != _gridEffects.end())
+		if (has)
 		{
-			_gridEffects.erase(it);
-			_sortEffects = true;
+			list.erase(std::remove(list.begin(), list.end(), obj), list.end());
+			_updateSpeedObjects = true;
 		}
 	}
-	else if (it == _gridEffects.end())
+	else if (!has)
 	{
-		_gridEffects.push_back(obj);
-		_sortEffects = true;
+		list.push_back(obj);
+		_updateSpeedObjects = true;
 		gdobj::updateSpeedModType(o);
 	}
 	return true;

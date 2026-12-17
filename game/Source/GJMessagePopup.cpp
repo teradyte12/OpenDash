@@ -4,6 +4,7 @@
 
 #include "AlertLayer.h"
 #include "ButtonSprite.h"
+#include "EmoteSprite.h"
 #include "GDMenu.h"
 #include "GJSocialManager.h"
 #include "InboxNet.h"
@@ -57,7 +58,7 @@ bool GJMessagePopup::init(const GJUserMessage& msg, bool sent)
 	_mainLayer->addChild(bg, -1);
 
 	_menu = GDMenu::create();
-	_menu->setPosition(Vec2::zero);
+	_buttonMenu = _menu;   // m_buttonMenu: GJMessagePopup::init 0x3a3490 leaves it at the centre
 	_mainLayer->addChild(_menu, 10);
 
 	// subject (bigFont, scale 0.6): the title
@@ -167,10 +168,13 @@ void GJMessagePopup::loadFromGJMessage()
 	_buttons.clear();
 
 	const std::string text = _message.body.empty() ? std::string("No message") : _message.body;
-	_body = TextArea::create(text, "chatFont.fnt", 1.f, 319.f, {0.f, 0.5f}, 20.f);
-	_body->setAnchorPoint({0.f, 0.5f});   // GD loadFromGJMessage: vfunc 0x120 (0, 0.5) after create
+	// colour tags shown as typed, maxmessage emotes; centred in the 370 box by its widest line (m_maxWidth)
+	_body = TextArea::create(text, "chatFont.fnt", 1.f, 319.f, {0.f, 0.5f}, 20.f, true, EmoteConfig::limits().maxMessage);
+	_body->setGDTextAreaLayout(true);
 	_mainLayer->addChild(_body, 6);
-	_body->setPosition({cx + (370.f - 319.f) * 0.5f - 185.f, cy});
+	_body->setAnchorPoint({0.f, 0.5f});   // GD loadFromGJMessage: vfunc 0x120 (0, 0.5) after create
+	_body->setPosition({cx + (370.f - _body->getMaxWidth()) * 0.5f - 185.f, cy});
+	_body->setScale(1.f);
 
 	std::vector<ax::Node*> row;
 	if (!_message.isSender)

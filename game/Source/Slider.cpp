@@ -71,20 +71,27 @@ SliderTouchLogic* SliderTouchLogic::create(std::function<void(SliderThumb*)> cal
 	return ret;
 }
 
-// SliderTouchLogic::ccTouchBegan (:54639-54693): the menu picks the thumb (selected image shown),
-// then the touch's offset from the thumb is kept so the thumb does not jump under the finger.
+// SliderTouchLogic::ccTouchBegan (0x84450): the menu picks the thumb (selected image shown), then the touch's offset
+// from the thumb is kept so the thumb does not jump under the finger; the slider's delegate gets sliderBegan
 bool SliderTouchLogic::onPointerDown(PointerEvent* event)
 {
 	if (!GDMenu::onPointerDown(event))
 		return false;
 	_activateThumb = true;
 	_position = convertToNodeSpace(pointerToWorld(event)) - _thumb->getPosition();
+	if (_slider && _slider->_delegate)
+		_slider->_delegate->sliderBegan(_slider);
 	return true;
+}
+
+void SliderTouchLogic::onPointerMove(PointerEvent* event)
+{
+	ccTouchMoved(event, nullptr);
 }
 
 // SliderTouchLogic::ccTouchMoved (:54317-54428): CCMenu's own move handling is replaced, so the thumb
 // stays selected for the whole drag.
-void SliderTouchLogic::onPointerMove(PointerEvent* event)
+void SliderTouchLogic::ccTouchMoved(PointerEvent* event, Event*)
 {
 	if (_state != Menu::State::TRACKING_TOUCH)
 		return;
@@ -100,12 +107,14 @@ void SliderTouchLogic::onPointerMove(PointerEvent* event)
 		_slider->updateBar();
 }
 
-// SliderTouchLogic::ccTouchEnded (:54719-54738): CCMenu::ccTouchEnded unselects and activates the
-// thumb one last time.
+// SliderTouchLogic::ccTouchEnded (0x84500): CCMenu::ccTouchEnded unselects and activates the thumb one last time; then
+// the slider's delegate gets sliderEnded
 void SliderTouchLogic::onPointerUp(PointerEvent* event)
 {
 	_activateThumb = false;
 	GDMenu::onPointerUp(event);
+	if (_slider && _slider->_delegate)
+		_slider->_delegate->sliderEnded(_slider);
 }
 
 Slider* Slider::create(std::function<void(SliderThumb*)> callback, std::string_view groove, std::string_view thumb,

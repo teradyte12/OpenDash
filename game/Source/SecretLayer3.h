@@ -21,7 +21,7 @@ class DungeonBarsSprite : public ax::Node
 public:
 	static DungeonBarsSprite* create();
 	bool init() override;
-	void visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
+	void axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
 
 	ax::Sprite* _barsSprite = nullptr;   // +0x140 m_barsSprite
 
@@ -34,7 +34,7 @@ class SecretLayer3 : public ax::Layer, public DialogDelegate
 public:
 	// inlined in SecretLayer2::onDoor (the caller makes the scene and the 0.5 s fade)
 	static SecretLayer3* create();
-	bool init() override;     // 0x57fa80
+	OD_HOOKABLE bool init() override;     // 0x57fa80
 	void onExit() override;   // 0x584fd0
 
 	void dialogClosed(DialogLayer* dialog) override;   // 0x5849a0
@@ -64,4 +64,8 @@ private:
 	ax::Sprite* _demonBody = nullptr;               // +0x1c0 m_demonBody
 	MenuItemSpriteExtra* _secretChest = nullptr;    // +0x1c8 m_secretChest
 	bool _keypadEnabled = false;                    // setKeypadEnabled
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SecretLayer3.inc>
+#endif
 };

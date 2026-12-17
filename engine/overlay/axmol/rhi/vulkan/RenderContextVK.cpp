@@ -156,9 +156,8 @@ struct RenderContextImpl::Dxgi
 };
 #endif
 
-// OpenDash: 5, not 3 - an uncapped IMMEDIATE swapchain with 3 images made every acquire wait for the GPU / display
-// (B 1535 -> 2068 fps; 6 and 8 measured no better)
-static constexpr uint32_t kPreferredSwapchainImageCount = 6;   // (5 -> 6 after the pass merge: B 3183 -> 3222)
+// OpenDash: 6, not 3 - an uncapped IMMEDIATE swapchain with 3 images makes every acquire wait for the GPU / display
+static constexpr uint32_t kPreferredSwapchainImageCount = 6;
 
 /*
  * Helper: map PrimitiveType to VkPrimitiveTopology
@@ -1797,7 +1796,7 @@ void RenderContextImpl::recreateSwapchain()
             immediate |= pm == VK_PRESENT_MODE_IMMEDIATE_KHR;
         }
         // (IMMEDIATE first: GD's vsync-off frame goes out as soon as it is drawn, tearing; a MAILBOX frame waits for the
-        // next refresh - measured at 60 fps: 9.7 ms present -> screen. AX_VK_PREFER_MAILBOX=1 = the old order.)
+        // next refresh. AX_VK_PREFER_MAILBOX=1 = MAILBOX first.)
         const char* pm = std::getenv("AX_VK_PREFER_MAILBOX");
         if (immediate && !(pm && pm[0] == '1'))
             chosenPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;

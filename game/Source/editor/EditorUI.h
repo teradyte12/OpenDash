@@ -11,6 +11,7 @@
 #include "axmol/base/RefPtr.h"
 #include "axmol/base/KeyboardEvent.h"
 #include "LevelEditorLayer.h"
+#include "GDArrayRef.h"
 
 namespace ax { class Menu; class Sprite; class Label; class PointerEvent; }
 class GameObject;
@@ -51,7 +52,7 @@ class EditorUI : public ax::Layer
 {
 public:
 	static EditorUI* create(LevelEditorLayer* layer);
-	bool init(LevelEditorLayer* layer);   // 0x1a9630
+	OD_HOOKABLE bool init(LevelEditorLayer* layer);   // 0x1a9630
 
 	// --- modes / toggles ---
 	void toggleMode(int mode);                // 0x1afd40 (tag 1 delete, 2 build, 3 edit, 4 view)
@@ -72,12 +73,12 @@ public:
 	void playtestStopped();                   // 0x1b49f0
 	void showPlaytestUI(bool show);           // 0x1b3e20
 	void onStopPlaytest();                    // 0x1b4990
-	void onPlaytest();                        // 0x1b4770
+	OD_HOOKABLE void onPlaytest(ax::Object* sender = nullptr);   // 0x1b4770
 	void onPause();                           // 0x1accb0
 
 	// --- camera ---
-	void zoomIn();                            // 0x1b4b00
-	void zoomOut();                           // 0x1b4b80
+	OD_HOOKABLE void zoomIn(ax::Object* sender = nullptr);   // 0x1b4b00
+	OD_HOOKABLE void zoomOut(ax::Object* sender = nullptr);   // 0x1b4b80
 	void updateZoom(float zoom);              // 0x1b4c00 (about the screen centre)
 	void updateZoom(float zoom, ax::Vec2 anchor);   // 0x1b4c70
 	void constrainGameLayerPosition(float xBlocks, float yBlocks);   // 0x1bf010
@@ -148,7 +149,7 @@ public:
 	void placeControls();
 	void moveControls(ax::Vec2 delta);
 	GJBaseTransformState& transformState(int uid);
-	void visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
+	void axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
 	ax::Vec2 moveForCommand(int command);     // 0x201d60
 	void onDuplicate();                       // 0x1c5520
 	void onCopy();                            // 0x1c5c50
@@ -171,7 +172,7 @@ public:
 	void onPasteColor();                      // 0x1c72a0
 	void onGoToLayer();                       // 0x1b53f0
 	void onNextFreeLayer();                   // 0x1b5560
-	void updateGroupIDLabel();
+	OD_HOOKABLE void updateGroupIDLabel();
 	void optionsChanged();                    // updateOptions 0x3eef70's EditorUI part: the link buttons (gv 0097), gv 0180, gv 0112
 	void updateObjectInfoLabel();             // 0x1aea40
 
@@ -182,7 +183,7 @@ public:
 	void updateCreateMenu(bool selectTab);    // 0x1b2140
 	MenuItemSpriteExtra* getCreateBtn(int id, int bg);   // 0x1f1390
 	void classifyCreateObject(CreateMenuItemInfo& info, int id);
-	void createMoveMenu();                    // 0x1f1a70
+	OD_HOOKABLE void createMoveMenu();                    // 0x1f1a70
 
 	// --- delete menu (EditorUIMenus.cpp) ---
 	void setupDeleteMenu();                   // 0x1f42a0
@@ -206,7 +207,9 @@ public:
 
 	// --- input ---
 	bool ccTouchBegan(ax::PointerEvent* e);   // 0x1bff50
-	void ccTouchMoved(ax::PointerEvent* e);   // 0x1c0500
+	OD_HOOKABLE void ccTouchMoved(ax::PointerEvent* e, ax::Event* event = nullptr) override;   // 0x1c0500
+	// 0x1bf400: the snap object among the selected objects under the point
+	OD_HOOKABLE void findSnapObject(ax::Vec2 world, float limit);
 	void ccTouchEnded(ax::PointerEvent* e);   // 0x1c0cf0
 	void onScroll(float dx, float dy);
 	void keyDown(ax::EventKeyboard::KeyCode key, bool down, bool repeat = false);   // EditorKeybinds.cpp
@@ -216,16 +219,16 @@ public:
 	void focusOn(ax::Vec2 p);                             // 0x1b1490
 	void goToBuildTab(int tab);                           // 0x1b56f0
 	void onTargetIDChange(int delta);                     // 0x1beea0
-	void scrollWheel(float y, float x);                   // 0x1c50b0
+	bool scrollWheel(float y, float x) override;          // 0x1c50b0
 	void updateScroll(float dt);                          // 0x1c5260
 	void stepCustomMove(int delta);                       // 0x1ae6f0
 	void refreshGridWindow();                             // (0x1c2a?? the open Grid window's values)
-	void onNewCustomItem();                               // 0x1f5a90
+	OD_HOOKABLE void onNewCustomItem(ax::Object* sender = nullptr);   // 0x1f5a90
 	void onDeleteCustomItem();                            // 0x1f5fa0
 	void orderUpCustomItem();                             // 0x1f60f0
 	void orderDownCustomItem();                           // 0x1f6180
 	std::vector<ax::Node*> createCustomItems();           // 0x1f6210
-	void reloadCustomObjectItems();                       // 0x1f6770 (the bindings' reloadCustomItems: the custom tab)
+	OD_HOOKABLE void reloadCustomObjectItems();                     // 0x1f6770 (the bindings' reloadCustomItems: the custom tab)
 	MenuItemSpriteExtra* menuItemFromObjectString(const std::string& str, int key);   // 0x1f1160
 	ax::Sprite* spriteFromObjectString(const std::string& str, bool absoluteCenter, int limit);   // 0x1f0860
 	// LevelEditorLayer::createObjectsFromString (0x3f0150) on the editor's objects: each ';' piece as a new object
@@ -301,16 +304,17 @@ public:
 	bool _freeMoveEnabled = false;                    // +0x390 m_freeMoveEnabled (gv 0004)
 	bool _uiHidden = false;
 	std::map<int, ax::Node*> _windows;                // +0x258: the open editor windows by id
-	void onSettings();
+	OD_HOOKABLE void onSettings(ax::Object* sender = nullptr);
 	float toolbarHeight() const { return _toolbarHeight; }   // +0x388
 	bool modeMenusHidden() const { return _hideModeMenus; }  // +0x67d
 	bool musicPlaying() const { return _musicPlaying; }      // +0x2cc
-	float musicTime() const;                                 // DrawGridLayer::update 0x40a690's time
 	void onPlayback();                                       // 0x1b4170
 	void updatePlaybackBtn();                                // 0x1b4630
 	bool _musicOn = false;                                   // +0x298
 	bool _musicPlaying = false;                              // +0x2cc
-	float _musicStart = 0.f;                                 // +0x2d0
+	bool _movedSpecial = false;                       // +0x395 (moveObject moved a speed-change / special object)
+	float _musicStart = 0.f;                                 // +0x2d0: timeForPos of the start, time warps ignored
+	float _musicStartAudio = 0.f;                            // +0x2d4: the same with the warps (the audio triggers' time)
 	float customGrid() const { return _freeMoveGrid; }
 	bool customGridOn() const { return _gv0194; }
 	float customMoveStep() const { return _customMoveStep; }
@@ -355,7 +359,7 @@ private:
 	void setButtonBG(MenuItemSpriteExtra* item, bool on);
 	// the enabled look GD gives a button (CCMenuItem +0x198 m_bEnabled, colour (166, 166, 166) / white, opacity 175 / 255)
 	void setButtonUsable(MenuItemSpriteExtra* item, bool on);
-	void reloadCustomItems();                 // 0x1afc20 (the mode buttons' backgrounds + each mode's menus)
+	void resetUI();                           // 0x1afc20 (the mode buttons' backgrounds + each mode's menus)
 	void updateEditMenu();                    // 0x1ba2a0 (the d-pad / the legacy move bar: edit mode only)
 	void setupDpad(const std::vector<ax::Node*>& transformItems);   // 0x1f33b0 (gv 0191 "Legacy Move Menu" off)
 	void setDpadStep(int step);               // 0x1f3e60
@@ -372,7 +376,6 @@ private:
 	ax::Vec2 gridPosition(ax::Vec2 world);    // 0x1bf900 (the grid cell's centre, 90 % grid offset in y)
 	ax::Vec2 clampToLevel(ax::Vec2 p);        // 0x202550
 	ax::Vec2 alignedOffset(ax::Vec2 offset, EdObj* obj, ax::Vec2 grid);   // 0x202050
-	void findSnapObject(ax::Vec2 world, float limit);   // 0x1bf400 (the selected objects under the point)
 	void findSnapObject(const std::vector<EdObj*>* objs, float limit);   // 0x1bf500
 	ax::Vec2 screenToWorld(ax::Vec2 screen);  // convertToNodeSpace(the game layer)
 	void updateSwipeRect();
@@ -495,7 +498,6 @@ private:
 	bool _dragMoved = false;                          // +0x38f
 	bool _dragObject = false;                         // +0x391 (this touch drags the selection)
 	bool _selectedNow = false;                        // +0x392 (selectObject ran during the touch)
-	bool _movedSpecial = false;                       // +0x395 (moveObject moved a speed-change / special object)
 	ax::Vec2 _swipeGridPos;                           // +0x398 (the build / delete swipe's grid cell)
 	std::vector<ax::RefPtr<ax::Node>> _swipePositions;   // +0x3a0 (the cells a build swipe created objects in)
 	ax::Vec2 _dragStartPos;                           // +0x3a8 (the snap object's position when the drag began)
@@ -520,6 +522,16 @@ private:
 	bool _longPressFired = false;                     // +0x668
 	bool _shiftDown = false, _ctrlDown = false, _altDown = false, _cmdDown = false;   // CCKeyboardDispatcher +0x98..+0x9b
 	ax::Node* _swipeRect = nullptr;
+
+	GDArrayRef _gdCreateButtonBars;      // the GD API's m_createButtonBars: _createBars + what mods add
+	GDArrayRef _gdTabsArray;             // m_tabsArray: _tabToggles + what mods add
+	GDArrayRef _gdDpadArrowButtons;      // m_dpadArrowButtons: _dpadArrows + what mods add
+	GDArrayRef _gdDpadStepButtons;       // m_dpadStepButtons: _dpadSteps + what mods add
+	GDArrayRef _gdSelectedObjects;       // m_selectedObjects: the selected objects' main nodes + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/EditorUI.inc>
+#endif
 };
 
 // GD's EditButtonBar (2.2091 create 0x176f00, loadFromItems 0x177060, goToPage 0x177aa0): a page of rows x columns
@@ -545,4 +557,10 @@ private:
 	int _page = 0;
 	int _tab = 0;
 	bool _hasCreateItems = false;
+
+	GDArrayRef _gdButtonArray;   // the GD API's m_buttonArray: _items + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/EditButtonBar.inc>
+#endif
 };

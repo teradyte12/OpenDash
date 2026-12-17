@@ -47,8 +47,10 @@ class PointerEventListener;
  * Features and Limitation:
  *  - You can add MenuItem objects in runtime using addChild.
  *  - But the only accepted children are MenuItem objects.
+ * OpenDash: a Layer, as cocos2d 2.2's CCMenu is a CCLayerRGBA (Layer adds no members or virtuals of its own: the
+ * layout and vtable are a Node's)
  */
-class AX_DLL Menu : public Node
+class AX_DLL Menu : public Layer
 {
 public:
     /**
@@ -190,6 +192,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(Menu);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Menu.inc>
+#endif
 };
 
 // end of _2d group

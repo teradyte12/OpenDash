@@ -22,7 +22,7 @@ public:
 	// 0x567ee0; fromShop = start on the shops page
 	static ax::Scene* scene(bool fromShop);
 	static SecretRewardsLayer* create(bool fromShop);
-	bool init(bool fromShop);
+	OD_HOOKABLE bool init(bool fromShop);
 	void onExit() override;   // 0x56d8f0
 
 	void dialogClosed(DialogLayer* dialog) override;   // 0x56c350
@@ -35,12 +35,16 @@ private:
 	void updateBackButton();                         // 0x56abd0
 	void createSecondaryLayer(int chestType);        // 0x56ad10
 	std::vector<ax::Layer*> generateChestItems(int chestType);   // 0x56b170
-	void onSelectItem(ax::Node* sender);             // 0x56bb80
+public:   // public as in GD
+	OD_HOOKABLE void onSelectItem(ax::Node* sender);           // 0x56bb80
+private:
 	void onShop(ax::Node* sender);                   // 0x56c130
 	void onSpecialItem(ax::Node* sender);            // 0x56c540
 	void switchToOpenedState(MenuItemSpriteExtra* button);   // 0x56c960
 	void updateUnlockedLabel();                      // 0x56ca40
-	void onGoldChest(ax::Node* sender);              // 0x56ce20
+public:   // public as in GD
+	OD_HOOKABLE void onGoldChest(ax::Node* sender);            // 0x56ce20
+private:
 	void fadeInOutMusic();                           // 0x56d520
 	void updateUnlockedGoldLabel();                  // 0x56d590
 	void showDialog01();                             // 0x56d930 Scratch
@@ -74,4 +78,8 @@ private:
 	int _potborDialogIndex = 0;                      // m_potborDialogIndex
 	int _mechanicDialogIndex = 0;                    // m_mechanicDialogIndex
 	int _diamondDialogIndex = 0;                     // m_diamondDialogIndex
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SecretRewardsLayer.inc>
+#endif
 };

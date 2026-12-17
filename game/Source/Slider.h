@@ -13,7 +13,20 @@ namespace ax
 
 class Slider;
 
-// GD's Slider widget (gd-ida-decomp.cpp:53234-54740): getValue = (x + L/2) / L with L = maxOffset (200) * the thumb's scale;
+// GD SliderDelegate: told when a drag of the thumb begins / ends (SliderTouchLogic::ccTouchBegan 0x84450 /
+// ccTouchEnded 0x84500 call Slider::_delegate)
+class SliderDelegate
+{
+public:
+	virtual void sliderBegan(Slider* slider) {}
+	virtual void sliderEnded(Slider* slider) {}
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SliderDelegate.inc>
+#endif
+};
+
+// GD's Slider widget (:53234-54740): getValue = (x + L/2) / L with L = maxOffset (200) * the thumb's scale;
 // the callback fires on every drag step and once more on release.
 class SliderThumb : public ax::MenuItemImage
 {
@@ -29,6 +42,10 @@ public:
 	float _stickyValue = -1.f, _stickyRange = 0.f, _snapStep = 0.f;
 	float getRawValue();
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SliderThumb.inc>
+#endif
 };
 
 // SliderTouchLogic: a menu holding the thumb; dragging moves the thumb along x, clamped to +-L/2.
@@ -39,8 +56,10 @@ public:
 									std::string_view selected, float scale);
 
 	bool onPointerDown(ax::PointerEvent* event) override;
-	void onPointerMove(ax::PointerEvent* event) override;
+	void onPointerMove(ax::PointerEvent* event) override;   // = ccTouchMoved
 	void onPointerUp(ax::PointerEvent* event) override;
+	// SliderTouchLogic::ccTouchMoved (0x84540)
+	OD_HOOKABLE void ccTouchMoved(ax::PointerEvent* touch, ax::Event* event) override;
 
 	float _length = 0.f;            // +344: 200 * scale
 	SliderThumb* _thumb = nullptr;  // +348
@@ -49,6 +68,10 @@ public:
 	ax::Vec2 _position;             // +360: touch offset from the thumb at touch began
 	bool _rotated = false;          // +368
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SliderTouchLogic.inc>
+#endif
 };
 
 class Slider : public ax::Node
@@ -76,9 +99,14 @@ public:
 	ax::Sprite* _groove = nullptr;             // +324
 	float _width = 0.f;                        // +328: groove width - 4
 	float _height = 8.f;                       // +332
+	SliderDelegate* _delegate = nullptr;       // +0x1b8
 
 private:
 	bool init(std::function<void(SliderThumb*)> callback, std::string_view bar, std::string_view groove,
 			  std::string_view thumb, std::string_view thumbSel, float scale);
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/Slider.inc>
+#endif
 };

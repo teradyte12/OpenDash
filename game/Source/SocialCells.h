@@ -11,6 +11,7 @@ namespace ax
 	class Node;
 	class LayerColor;
 }
+class MenuItemToggler;
 
 // Friend-request row model (GD GJFriendRequest, the 2.209 getGJFriendRequests20 fields).
 struct FriendRequestRow
@@ -66,11 +67,16 @@ public:
 	FriendRequestRow row;
 	bool selectable = true;   // false on Sent Requests (no checkbox there)
 	bool selected = false;
+	MenuItemToggler* _toggler = nullptr;   // m_toggler +0x238 (only when selectable)
 
 	static GJRequestCell* create(const FriendRequestRow& row, bool selectable, int index, float width = 356.f,
 		float height = 60.f);
 	bool init(const FriendRequestRow& row, bool selectable, int index, float width, float height);
 	void setSelected(bool on);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJRequestCell.inc>
+#endif
 };
 
 // GJCompactUserCell text (2.209 FUN_140156960): "%s since <cy>%s</c>\n(%s)" with "Friends" / "Following" and the

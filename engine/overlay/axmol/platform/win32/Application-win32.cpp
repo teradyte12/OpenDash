@@ -344,7 +344,7 @@ int Application::run()
     // OpenDash just-in-time vsync pacing (AX_JIT_PACING=1; off = the pacing below): with vsync, a frame starts at the
     // next vblank minus the Draw Divide lead, not right after the previous one, so its input is fresher.
     const char* jitEnv     = std::getenv("AX_JIT_PACING");
-    const bool jitEnabled  = jitEnv && jitEnv[0] == '1';   // OFF by default: no gain measured on hybrid graphics (3.5 ms present -> screen)
+    const bool jitEnabled  = jitEnv && jitEnv[0] == '1';   // OFF by default: no gain on hybrid graphics (3.5 ms present -> screen)
     bool jitWas            = false;
     bool clockOn           = false;
     auto updateRefresh = [&]() {

@@ -1,6 +1,5 @@
 #include "GameToolbox/scenetime.h"
 #include "WindowLayout.h"
-#include "jukebox/JBHooks.h"
 #include "LevelInfoLayer.h"
 #include "editor/LevelPagePopups.h"
 #include "ODEnv.h"
@@ -54,8 +53,13 @@ USING_NS_AX;
 
 LevelInfoLayer* LevelInfoLayer::create(GJGameLevel* level)
 {
+	return create(level, false);
+}
+
+LevelInfoLayer* LevelInfoLayer::create(GJGameLevel* level, bool challenge)
+{
 	auto ret = new (std::nothrow) LevelInfoLayer();
-	if (ret && ret->init(level))
+	if (ret && ret->init(level, challenge))
 	{
 		ret->autorelease();
 		return ret;
@@ -135,11 +139,12 @@ static int difficultyFace(GJGameLevel* level)
 	return (int)std::lround((double)level->_difficultyNumerator / (double)level->_difficultyDenominator);
 }
 
-bool LevelInfoLayer::init(GJGameLevel* level)
+bool LevelInfoLayer::init(GJGameLevel* level, bool challenge)
 {
-	if (!ax::Node::init())
+	if (!ax::Layer::init())
 		return false;
 	_level = level;
+	_challenge = challenge;
 	level->prefetchSong();
 
 	const Size win = Director::getInstance()->getCanvasSize();
@@ -237,7 +242,14 @@ bool LevelInfoLayer::init(GJGameLevel* level)
 		_loading->getCircle()->setPosition({W * 0.5f, H * 0.5f + 51.f});
 
 	setupLevelInfo();
-	setupProgressBars();
+	// (0x41be90) not for a challenge: platformer levels show their stats, the others the progress bars
+	if (!_challenge)
+	{
+		if (_level->_length == 5)
+			setupPlatformerStats();
+		else
+			setupProgressBars();
+	}
 
 	// right column (:249503-249699)
 	Vec2 pos = OnlineUI::toMenu(sideMenu, {sR - 30.f, sT - 30.f});
@@ -255,7 +267,7 @@ bool LevelInfoLayer::init(GJGameLevel* level)
 			auto alert = AlertLayer::create("Delete Level", "Are you sure you want to <cr>delete</c> this level?", "NO", "YES", 300.f, nullptr, nullptr);
 			alert->setBtn2Callback([this, alert](Node*) {
 				alert->close();
-				GameLevelManager::getInstance()->deleteSavedLevel(_level->_levelID);
+				GameLevelManager::getInstance()->deleteLevel(_level);
 				onBack();
 			});
 			alert->show();
@@ -265,11 +277,7 @@ bool LevelInfoLayer::init(GJGameLevel* level)
 		});
 	}
 	addSide("GJ_infoBtn_001.png", [this](Node*) { InfoLayer::create(_level)->show(); });
-	addSide("GJ_levelLeaderboardBtn_001.png", [this](Node*) {
-		auto gm = GameManager::getInstance();
-		const int type = gm->get<int>("gv_0098_set") ? gm->get<int>("gv_0098") : 1;
-		LevelLeaderboard::create(_level, type, gm->get<int>("gv_0164"))->show();
-	});
+	addSide("GJ_levelLeaderboardBtn_001.png", [this](Node*) { onLevelLeaderboard(); });
 	_likeBtn = addSide(GameLevelManager::getInstance()->hasLikedItem(1, level->_levelID, 0) ? "GJ_like2Btn2_001.png" : "GJ_like2Btn_001.png",
 		[this](Node*) {
 			// onLike (:246430-246456): the vote popup; a repeat is ignored silently
@@ -489,9 +497,6 @@ bool LevelInfoLayer::init(GJGameLevel* level)
 			scenetime::mark("=== PLAY pressed");
 			onPlay();
 		}, 0.25f, "probePlay");
-	// Jukebox (JBLevelInfoLayer::init): the level ID for the verified NONGs
-	// (Jukebox's one-time "click on the disc icon" tutorial is not ported)
-	_songWidget->setLevelID(_level->_levelID);
 	return true;
 }
 
@@ -514,10 +519,12 @@ void LevelInfoLayer::setupLevelInfo()
 		return l;
 	};
 	_lengthLabel = mk();
+	_exactLengthLabel = mk();
 	_downloadsLabel = mk();
 	_likesLabel = mk();
 	_orbsLabel = mk();
-	for (Node* n : std::initializer_list<Node*>{timeIcon, dlIcon, _orbIcon, _likesIcon, _downloadsLabel, _lengthLabel, _likesLabel, _orbsLabel})
+	for (Node* n : std::initializer_list<Node*>{timeIcon, dlIcon, _orbIcon, _likesIcon, _downloadsLabel, _lengthLabel, _exactLengthLabel,
+	                                            _likesLabel, _orbsLabel})
 		addChild(n);
 
 	const float x = win.width * 0.5f + 80.f;
@@ -534,6 +541,7 @@ void LevelInfoLayer::setupLevelInfo()
 	timeIcon->setAnchorPoint({0.f, 0.5f});
 	timeIcon->setPosition({x, y - step});
 	_lengthLabel->setPosition({x2, timeIcon->getPositionY() + (platformer ? 6.f : 0.f)});
+	_exactLengthLabel->setPosition(_lengthLabel->getPosition() + Vec2(0.f, -14.f));
 	_orbIcon->setAnchorPoint({0.f, 0.5f});
 	_orbIcon->setPosition({x + 1.f, y - 2.f * step});
 	_orbsLabel->setPosition({x2, _orbIcon->getPositionY()});
@@ -541,7 +549,7 @@ void LevelInfoLayer::setupLevelInfo()
 	_orbsLabel->setVisible(hasStars);
 
 	_diffPos = Vec2(win.width * 0.5f - 100.f, y + 5.f);
-	_diffFace = Sprite::createWithSpriteFrameName("difficulty_01_btn_001.png");
+	_diffFace = LevelCell::createDifficultyFace ? LevelCell::createDifficultyFace("difficulty_01_btn_001.png") : Sprite::createWithSpriteFrameName("difficulty_01_btn_001.png");
 	addChild(_diffFace, 3);
 	_diffFace->setPosition(_diffPos);
 	_starIcon = Sprite::createWithSpriteFrameName(platformer ? "moon_small01_001.png" : "star_small01_001.png");
@@ -562,6 +570,17 @@ void LevelInfoLayer::updateLabelValues()
 {
 	if (!_lengthLabel)
 		return;
+	// a platformer level's play time (2.2091 0x424940)
+	_exactLengthLabel->setVisible(false);
+	if (_level->_length == 5)
+	{
+		const int seconds = (int)std::floor((float)_level->_timestamp / 240.f);
+		std::string text = "<1min";
+		if (seconds > 60) text = GameToolbox::getTimeString(seconds, true);
+		else if (seconds == 0) text = "Dur.";
+		_exactLengthLabel->setString(text);
+		_exactLengthLabel->setVisible(true);
+	}
 	static const char* kLen[6] = {"Tiny", "Short", "Medium", "Long", "XL", "Plat."};
 	_lengthLabel->setString((_level->_length >= 0 && _level->_length <= 5) ? kLen[_level->_length] : "XL");
 	_downloadsLabel->setString(pointsToString(_level->_downloads));
@@ -573,6 +592,7 @@ void LevelInfoLayer::updateLabelValues()
 	_likesLabel->setString(pointsToString(_level->_likes));
 	_likesIcon->setSpriteFrame(_level->_likes < 0 ? "GJ_dislikesIcon_001.png" : "GJ_likesIcon_001.png");
 	GameToolbox::limitLabelWidth(_lengthLabel, 60.f, 0.5f, 0.f);
+	GameToolbox::limitLabelWidth(_exactLengthLabel, 42.f, 0.35f, 0.f);
 	GameToolbox::limitLabelWidth(_downloadsLabel, 60.f, 0.5f, 0.f);
 	GameToolbox::limitLabelWidth(_likesLabel, 60.f, 0.5f, 0.f);
 	GameToolbox::limitLabelWidth(_orbsLabel, 60.f, 0.5f, 0.f);
@@ -645,45 +665,116 @@ void LevelInfoLayer::updateLabelValues()
 	}
 }
 
-// setupProgressBars (:246915-247105)
+// 0x6f2b0 / 0x6f370: GJ_progressBar_001 track (black, opacity 125, `scale`) with the coloured fill as its child
+static Sprite* createProgressBarTrack(float scale, int percent, Color32 color)
+{
+	auto track = Sprite::create(GameToolbox::getTextureString("GJ_progressBar_001.png"));
+	track->setColor({0, 0, 0});
+	track->setOpacity(125);
+	track->setScale(scale);
+	auto fill = Sprite::create(GameToolbox::getTextureString("GJ_progressBar_001.png"));
+	fill->setScaleX(0.992f);
+	fill->setScaleY(0.86f);
+	fill->setColor(color);
+	const float w = fill->getTextureRect().size.width;
+	track->addChild(fill, 1);
+	fill->setAnchorPoint({0.f, 0.5f});
+	fill->setPosition({(w - w * 0.992f) * 0.5f, track->getContentSize().height * 0.5f});
+	fill->setTextureRect(Rect(0.f, 0.f, std::min(w, ((float)percent / 100.f) * w), fill->getTextureRect().size.height));
+	return track;
+}
+
+// 0x41fc00: a bar (z 3) at `pos`, its percentage label (z 4, scale 0.4) on it and its title (z 4, scale 0.4) 15 above
+Sprite* LevelInfoLayer::createProgressBar(Vec2 pos, int percent, Color32 color, const char* title, const char* text)
+{
+	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
+	auto bar = createProgressBarTrack(0.7f, percent, color);
+	addChild(bar, 3);
+	bar->setPosition(pos);
+	auto label = Label::createWithBMFont(bigFont, text);
+	addChild(label, 4);
+	label->setPosition(pos);
+	label->setScale(0.4f);
+	auto titleLabel = Label::createWithBMFont(bigFont, title);
+	addChild(titleLabel, 4);
+	titleLabel->setPosition(pos + Vec2(0.f, 15.f));
+	titleLabel->setScale(0.4f);
+	return bar;
+}
+
+// LevelInfoLayer::onLevelLeaderboard: the level's leaderboard (type gv 0098, default 1; mode gv 0164)
+void LevelInfoLayer::onLevelLeaderboard()
+{
+	auto gm = GameManager::getInstance();
+	const int type = gm->get<int>("gv_0098_set") ? gm->get<int>("gv_0098") : 1;
+	LevelLeaderboard::create(_level, type, gm->get<int>("gv_0164"))->show();
+}
+
+// LevelInfoLayer::setupProgressBars (2.2091 0x41f820): the Normal Mode bar (" (n%)" = the leaderboard percentage when gv
+// 0099 is on and it differs), the level leaderboard button beside it (not for platformer levels), the Practice Mode bar
+// 32 below
 void LevelInfoLayer::setupProgressBars()
 {
 	const Size win = Director::getInstance()->getCanvasSize();
-	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
-	auto makeBar = [&](Vec2 pos, float percent, Color32 fillColor) {
-		auto track = Sprite::create(GameToolbox::getTextureString("GJ_progressBar_001.png"));
-		track->setColor({0, 0, 0});
-		track->setOpacity(125);
-		track->setScale(0.7f);
-		addChild(track, 3);
-		track->setPosition(pos);
-		auto fill = Sprite::create(GameToolbox::getTextureString("GJ_progressBar_001.png"));
-		fill->setScaleX(0.992f);
-		fill->setScaleY(0.86f);
-		fill->setColor(fillColor);
-		const float w = fill->getContentSize().width;
-		const float h = fill->getContentSize().height;
-		track->addChild(fill, 1);
-		fill->setAnchorPoint({0.f, 0.5f});
-		fill->setPosition({(w - w * 0.992f) * 0.5f, track->getContentSize().height * 0.5f});
-		fill->setTextureRect(Rect(0.f, 0.f, w * std::min(100.f, std::max(0.f, percent)) / 100.f, h));
-		auto label = Label::createWithBMFont(bigFont, fmt::format("{}%", (int)percent));
-		addChild(label, 4);
-		label->setPosition(pos);
-		label->setScale(0.4f);
-		return track;
-	};
-	const Vec2 p1{win.width * 0.5f, OnlineUI::screenBottom() + 136.f};
-	auto t1 = makeBar(p1, _level->_normalPercent, {0, 255, 0});
-	auto t2 = makeBar(p1 + Vec2(0.f, -32.f), _level->_practicePercent, {0, 255, 255});
-	auto normal = Label::createWithBMFont(bigFont, "Normal Mode");
-	addChild(normal, 4);
-	normal->setPosition(t1->getPosition() + Vec2(0.f, 15.f));
-	normal->setScale(0.4f);
-	auto practice = Label::createWithBMFont(bigFont, "Practice Mode");
-	addChild(practice, 4);
-	practice->setPosition(t2->getPosition() + Vec2(0.f, 15.f));
-	practice->setScale(0.4f);
+	const int normal = _level->getNormalPercent();
+	std::string text = fmt::format("{}%", normal);
+	if (GameManager::getInstance()->getGameVariable("0099") && normal != _level->_newNormalPercent2)
+		text += fmt::format(" ({}%)", _level->_newNormalPercent2);
+	auto bar = createProgressBar({win.width * 0.5f, OnlineUI::screenBottom() + 136.f}, normal, {0, 255, 0, 255},
+								 "Normal Mode", text.c_str());
+	if (_level->_length != 5)
+	{
+		auto spr = Sprite::createWithSpriteFrameName("sideBtn_death_001.png");
+		spr->setScale(0.9f);
+		auto item = MenuItemSpriteExtra::create(spr, [this](Node*) { onLevelLeaderboard(); });
+		auto menu = GDMenu::create();
+		menu->addChild(item);
+		addChild(menu, 3);
+		menu->setPosition(bar->getPosition() + Vec2(bar->getContentSize().width * bar->getScale() * 0.5f + 22.f, 0.f));
+	}
+	const int practice = (int)_level->_practicePercent;
+	createProgressBar(bar->getPosition() + Vec2(0.f, -32.f), practice, {0, 255, 255, 255}, "Practice Mode",
+					  fmt::format("{}%", practice).c_str());
+}
+
+// LevelInfoLayer::setupPlatformerStats (2.2091 0x41f3a0): "Best Time: ..." (and "Best Points: ..." 28 below), or with no
+// best time a "Best" bar for a 1-99% normal record, else "No Best Time"
+void LevelInfoLayer::setupPlatformerStats()
+{
+	const Size win = Director::getInstance()->getCanvasSize();
+	std::string text = "No Best Time";
+	float offset = 0.f;
+	const int bestTime = _level->_bestTime;
+	const int normal = _level->getNormalPercent();
+	if (bestTime > 0)
+	{
+		const int seconds = bestTime / 1000, ms = bestTime % 1000;
+		const int s = seconds % 60, m = seconds / 60 % 60, h = seconds / 3600;
+		std::string time = h ? fmt::format("{:02}:{:02}:{:02}.{:03}", h, m, s, ms)
+						 : m ? fmt::format("{:02}:{:02}.{:03}", m, s, ms)
+							 : fmt::format("{}.{:03}", s, ms);
+		text = "Best Time: " + time;
+	}
+	else if ((unsigned)(normal - 1) <= 98u)
+	{
+		createProgressBar({win.width * 0.5f, OnlineUI::screenBottom() + 120.f}, normal, {0, 255, 0, 255}, "Best",
+						  fmt::format("{}%", normal).c_str());
+		return;
+	}
+	else
+		offset = -10.f;
+	auto label = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), text);
+	addChild(label, 3);
+	label->setPosition({win.width * 0.5f, offset + 145.f});
+	GameToolbox::limitLabelWidth(label, 200.f, 0.6f, 0.f);
+	if (_level->_bestPoints)
+	{
+		auto points = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"),
+											  "Best Points: " + pointsToString(_level->_bestPoints));
+		addChild(points, 3);
+		points->setPosition(label->getPosition() + Vec2(0.f, -28.f));
+		GameToolbox::limitLabelWidth(points, 200.f, 0.6f, 0.f);
+	}
 }
 
 // shouldDownloadLevel (:246691-246710)
@@ -742,7 +833,7 @@ void LevelInfoLayer::levelDownloadFailed(int)
 }
 
 // onPlay (:247297-247549)
-void LevelInfoLayer::onPlay()
+void LevelInfoLayer::onPlay(ax::Object*)
 {
 	if (_isPlaying || !_playMenu->isVisible())
 		return;
@@ -788,7 +879,7 @@ void LevelInfoLayer::playLevel()
 {
 	_isPlaying = true;
 	AudioEngine::stopAll();
-	GameToolbox::playEffect("playSound_01.ogg", 1.0f);
+	GameManager::fmodPlayEffect("playSound_01.ogg", 1.f, 0.f, 0.3f);
 
 	Color32 ringAB{0, 46, 115}, ringC{0, 87, 218}, progress{100, 255, 0};
 	if (_level->_dailyNumber > 100000)
@@ -823,13 +914,17 @@ void LevelInfoLayer::playLevel()
 	_playMenu->setEnabled(false);
 
 	// OpenDash builds the PlayLayer in one go (no per-tick object loading), so the ring fills in one step
-	GJGameLevel* level = _level;
-	runAction(Sequence::create(DelayTime::create(0.f), CallFunc::create([this, timer, level]() {
-		GameManager::getInstance()->_sceneEnum = 3;   // LevelInfoLayer::playStep3 (2.2081 0x2fd1d8)
-		auto scene = PlayLayer::scene(level);
-		timer->setPercentage(100.f);
-		Director::getInstance()->pushScene(TransitionFade::create(0.5f, scene));
-	}), nullptr));
+	runAction(Sequence::create(DelayTime::create(0.f), CallFunc::create([this]() { playStep3(); }), nullptr));
+}
+
+// LevelInfoLayer::playStep3 (0x4223f0): the PlayLayer scene, the radial timer full, the fade into it
+void LevelInfoLayer::playStep3()
+{
+	GameManager::getInstance()->_sceneEnum = 3;
+	auto scene = PlayLayer::scene(_level);
+	if (!_playCircles.empty())
+		if (auto timer = dynamic_cast<ProgressTimer*>(_playCircles.back())) timer->setPercentage(100.f);
+	Director::getInstance()->pushScene(TransitionFade::create(0.5f, scene));
 }
 
 void LevelInfoLayer::clearPlayCircles()
@@ -841,7 +936,7 @@ void LevelInfoLayer::clearPlayCircles()
 }
 
 // tryCloneLevel (:246053-246090): a free copy goes straight to the confirm; a password level asks for it
-void LevelInfoLayer::tryCloneLevel()
+void LevelInfoLayer::tryCloneLevel(ax::Object*)
 {
 	const int stored = GameToolbox::stoi(_level->_XORPassword);
 	if (stored == 1)
@@ -867,7 +962,7 @@ void LevelInfoLayer::tryCloneLevel()
 }
 
 // confirmClone (:245626-245652) -> onClone (:247624-247675): the copy opens in the editor
-void LevelInfoLayer::confirmClone()
+void LevelInfoLayer::confirmClone(ax::Object*)
 {
 	auto alert = AlertLayer::create("Clone Level", "Create a <cl>copy</c> of this <cg>level</c>?", "NO", "YES", 300.f, nullptr, nullptr);
 	alert->setBtn2Callback([this, alert](Node*) {
@@ -900,7 +995,7 @@ void LevelInfoLayer::showSongWarning()
 	alert->show();
 }
 
-void LevelInfoLayer::onBack()
+void LevelInfoLayer::onBack(ax::Object*)
 {
 	auto glm = GameLevelManager::getInstance();
 	if (glm->_levelDownloadDelegate == this)

@@ -17,7 +17,7 @@ namespace ax
 	class Menu;
 }
 
-// GD AccountLoginLayer (init gd-ida-decomp.cpp:412673-412900, onSubmit :413352): Username / Password, Cancel / Login, Forgot buttons. Logs in with
+// GD AccountLoginLayer (init :412673-412900, onSubmit :413352): Username / Password, Cancel / Login, Forgot buttons. Logs in with
 // accounts/loginGJAccount.php ("udid=%s&userName=%s&gjp2=%s&secret=Wmfv3899gc9", PC 0x200c50).
 class AccountLoginLayer : public PopupLayer
 {
@@ -53,10 +53,13 @@ public:
 
 protected:
 	void customSetup() override;
+	void layerHidden() override;
 
 private:
 	void updatePage();
-	// GD AccountLayer load ("sync") flow (gd-ida-decomp.cpp:408816-410054). Backup ("Save") is NOT ported.
+	void onMore();
+	bool _openHelp = false;   // m_accountHelpRelated
+	// GD AccountLayer load ("sync") flow (:408816-410054). Backup ("Save") is NOT ported.
 	void onSync();
 	void doSync();
 	void showLoadingUI();
@@ -74,4 +77,28 @@ private:
 	MenuItemSpriteExtra* _load = nullptr;
 	MenuItemSpriteExtra* _help = nullptr;
 	MenuItemSpriteExtra* _more = nullptr;
+};
+
+// GD AccountHelpLayer (2.2091 0x94ce0-0x95920): "Account Help", opened by AccountLayer's More; closing it reopens
+// AccountLayer
+class AccountHelpLayer : public DropDownLayer
+{
+public:
+	static AccountHelpLayer* create();
+
+protected:
+	void customSetup() override;
+	void layerHidden() override;
+
+private:
+	void updatePage();
+	void onReLogin();
+	void onAccountManagement();
+	void onUnlink();
+	void onUnlinkConfirmed();
+	void onDeleteConfirmed();
+	class GDMenu* _menu = nullptr;
+	ax::Label* _loginStatus = nullptr;
+	class TextArea* _textArea = nullptr;
+	MenuItemSpriteExtra* _unlinkButton = nullptr;
 };

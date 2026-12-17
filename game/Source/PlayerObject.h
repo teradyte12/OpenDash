@@ -1,13 +1,18 @@
 #pragma once
 #include "GameObject.h"
 #include "Types.h"
+#include "PlayerFireBoostSprite.h"
 #include "axmol/math/Vec2.h"
 #include <vector>
 #include <unordered_set>
+#ifdef OD_GEODE  // headers the GD API below uses
+#    include <Geode/opendash/mixin/PlayerObject.pre.inc>
+#endif
 
 class GameObject;
 class MotionTrail;
 class HardStreak;
+class GhostTrailEffect;
 class GJRobotSprite;
 
 namespace ax 
@@ -34,19 +39,22 @@ enum PlayerGamemode
 class PlayerObject : public GameObject
 {
 	friend class VisualCapture;
-	friend class K1Export;   // tools/k1 printer-game export (K1Export.cpp)
 	friend struct CheckpointAccess;   // practice checkpoints (LevelCheckpoint.inl)
 	friend class MenuGameLayer;      // the menu bot sets +2024 itself
   private:
 	void updateWaveTrail();            // per-frame trail upkeep (head point, pulse, culling)
 	void activateWaveStreak();         // GD activateStreak: arm + reseed the trail
 	void deactivateWaveStreak();       // GD deactivateStreak: 0.2s fade-out then stop
-	void runBallRotation2();                    // IDA :143785 - the spin a ball keeps after a flip / ring
-	void runNormalRotation(bool notNormalMode, float speed);   // IDA :144512
+	void runBallRotation2();                    // :143785 - the spin a ball keeps after a flip / ring
+	// GD inlines runNormalRotation's body into update and stopDashing (no call there)
+	void applyNormalRotation(bool notNormalMode, float speed);
+  public:
+	OD_HOOKABLE void runNormalRotation(bool notNormalMode, float speed);   // 0x4eb4d0
+  private:
 	void applyModeSwitchRotation(PlayerGamemode prev, PlayerGamemode next);
 	bool _modeSwitchStartsSpin = false;
 	ax::Vec2 _shipRotRef{0.f, 0.f};   // +2024: the position at the end of the last tick
-	float convertToClosestRotation(float angle);               // IDA :144459
+	float convertToClosestRotation(float angle);               // :144459
 	// GD rotation state: the spin is a RATE integrated per physics tick, not an action
 	float _rotSpeed = 0.f;          // m_rotationSpeed (deg/s)
 	float _rotateSpeed = 1.f;       // m_rotateSpeed (ball slope multiplier)
@@ -54,6 +62,7 @@ class PlayerObject : public GameObject
 
 	ax::Layer* gameLayer;
 	bool inPlayLayer;
+	bool _playEffects = false;   // +0x7ec m_playEffects: createPlayer 0x311420 passes !m_isEditor (off for the editor's player)
 
 	ax::Sprite* m_pMainSprite;
 	ax::Sprite* m_pSecondarySprite;
@@ -108,8 +117,10 @@ class PlayerObject : public GameObject
 	float _dashNodeRotation = 0.f;     // the player's rotation through a dash (-angle, +180 upside down)
 	GameObject* _dashRing = nullptr;   // the active dash orb (cleared on stopDashing)
 	bool _dashGravity = false;         // true once a magenta gravity-dash orb started this dash
+public:   // public as in GD
 	ax::Sprite* m_dashFireSprite = nullptr;  // the dash flame (playerDash2_%03d frames) behind the player
 	int m_dashFireFrame = 0;                 // current flame frame (1..12)
+private:
 	float _dashAngle = 0.f;                  // GD +1200 m_dashAngle (the clamped dash angle, degrees)
 	float _streakStrokeWidth = 10.f;         // GD m_streakStrokeWidth (+1812)
 	int _streakID = 1;                       // icon-kit streak 1..7 (setupStreak)
@@ -199,9 +210,11 @@ class PlayerObject : public GameObject
 	bool _collidingBetweenSteps = false;
 	// m_collisionLogTop / Bottom / Left / Right (+0x5b0 / +0x5b8 / +0x5c0 / +0x5c8, keyed by uid; updateCollide 2.2081 0x393ff0,
 	// Left / Right 0x394200 / 0x3942a0); postCollision kills the player when one object is in both logs of an axis
-	std::vector<int> _collisionLogTop, _collisionLogBottom, _collisionLogLeft, _collisionLogRight;
-	static void logCollision(std::vector<int>& log, int uid);   // CCDictionary::setObject(dummy, uid): a set
-	bool sameObjectInLogs(const std::vector<int>& a, const std::vector<int>& b) const;
+	// each entry: the uid (the key) and the object stored under it (m_maybeLastGroundObject when it was logged)
+	using CollisionLog = std::vector<std::pair<int, GameObject*>>;
+	CollisionLog _collisionLogTop, _collisionLogBottom, _collisionLogLeft, _collisionLogRight;
+	void logCollision(CollisionLog& log, int uid);   // CCDictionary::setObject(m_maybeLastGroundObject, uid)
+	bool sameObjectInLogs(const CollisionLog& a, const CollisionLog& b) const;
 	bool _ignoreDamage = false;             // m_ignoreDamage (noclip)
 	bool _enable22Changes = false;   // !(+2497): GJBaseGameLayer +1547, set by resetLevelVariables
 	bool _fixGravityBug = false;     // +1169 (kA32): playerIsFallingBugged uses the plain 2g test
@@ -260,7 +273,10 @@ class PlayerObject : public GameObject
 	ax::Rect gdRect();                             // getObjectRect(): body box in GD coordinates
 	ax::Rect gdPeekRect() const;
 	ax::Rect gdRect(float wScale, float hScale) const;
-	using GameObject::setPosition;
+	// GD's own overrides (setPosition(CCPoint const&), setRotation, setOpacity): the player's, not every object's
+	OD_HOOKABLE void setPosition(const ax::Vec2& pos) override;
+	OD_HOOKABLE void setRotation(float rotation) override;
+	OD_HOOKABLE void setOpacity(uint8_t opacity) override;
 	void setPosition(float x, float y) override;
 	bool collidedWithObjectInternal(float dt, GameObject* obj, ax::Rect rect, bool skipCheck);
 	bool preSlopeCollision(float dt, GameObject* slope);
@@ -292,11 +308,10 @@ class PlayerObject : public GameObject
 	void updateShipStreakParams();           // GD 2.209 0x4e0e90: fade + stroke from type x speed x size
 	static std::string shipFireTexture(int type, double time);   // GD 2.209 0x4e0c80
 
-	// Ghost trail (GD's GhostTrailEffect): fading additive copies of the icon, held in a container in _objectLayer.
-	// Off by default; toggled by the Ghost-trail triggers (id 32 = enable, 33 = disable).
-	bool      _ghostEnabled = false;
-	float     _ghostTimer   = 0.f;
-	ax::Node* _ghostTrail   = nullptr;
+	// Ghost trail (GD +0x734 m_ghostType, +0x738 m_ghostTrail): toggleGhostEffect makes the GhostTrailEffect in the object
+	// layer while enabled (Ghost-trail triggers: id 32 = enable, 33 = disable); not retained, as in GD
+	GhostType _ghostType = GhostType::Disabled;
+	GhostTrailEffect* _ghostTrail = nullptr;
 
 	PlayerGamemode _currentGamemode;
 
@@ -318,7 +333,7 @@ class PlayerObject : public GameObject
 	// GD m_accelerationOrSpeed: robot boost timer, += dt*0.1 per held step, boost while < 1.5.
 	// Entering robot (or walking off a ledge) leaves it at 1.5 = no boost until a real jump.
 	double _robotBoostTime = 1.5;
-	// updateDashArt (IDA :148697) starts the icon's 288 deg / 0.3 s spin; a mode change (:145572) or rotate
+	// updateDashArt (:148697) starts the icon's 288 deg / 0.3 s spin; a mode change (:145572) or rotate
 	// gameplay (:152549) mid-dash redraws the art and restarts it. stopDashing hands the spun angle to the player.
 	double _dashArtTime = 0.0;
 	double _totalTime = 0.0;             // seconds alive (GD m_totalTime) — for the spider-flip grace
@@ -340,17 +355,17 @@ class PlayerObject : public GameObject
 	}
 	void spiderTestJump(bool dynamic);        // PlayerObject::spiderTestJump: the teleport + event 18 + the cube's snap
 	void spiderTestJumpInternal(bool dynamic);   // GD spiderTestJumpInternal: flip + teleport to a surface
-	void updateGroundRotation(float dt);      // GD PlayerObject::updateRotation(float) per physics tick
-	void updateRotationTo(float dt, float angleDeg);   // GD PlayerObject::updateRotation(float, float)
+	OD_HOOKABLE void updateGroundRotation(float dt);      // GD PlayerObject::updateRotation(float) per physics tick
+	OD_HOOKABLE void updateRotationTo(float dt, float angleDeg);   // GD PlayerObject::updateRotation(float, float)
 
 	// Robot / spider art (GD createRobot/createSpider + the animation calls in updateJump/hitGround/
-	// propellPlayer/ringJump; IDA line refs at each call site).
+	// propellPlayer/ringJump; line refs at each call site).
 	GJRobotSprite* _robotSprite = nullptr;
 	GJRobotSprite* _spiderSprite = nullptr;
 	ax::ParticleSystemQuad* _robotBurst = nullptr;
 	// swing fire (PlayerObject::init :162293-162333, :162467-162491): three PlayerFireBoostSprites - [0] +1528 the
 	// middle one, [1] +1532 / [2] +1536 the two side flames - and two swingBurstEffect particles (+1780 / +1784)
-	ax::Sprite* _swingFire[3] = {nullptr, nullptr, nullptr};
+	PlayerFireBoostSprite* _swingFire[3] = {nullptr, nullptr, nullptr};
 	float _swingFireScale[3] = {0.96f, 0.72f, 0.72f};   // PlayerFireBoostSprite +508
 	ax::ParticleSystemQuad* _swingBurst[2] = {nullptr, nullptr};
 	void swingFireLoop(int i);
@@ -360,8 +375,7 @@ class PlayerObject : public GameObject
 	void disableSwingFire();
 	void updateSwingFireParticles();   // GD +443 burstEffect2 (robot boost)
 	std::string _cubeFrameName;               // the icon frame to restore when leaving robot/spider
-	ax::Sprite* _robotFire = nullptr;         // GD +616 PlayerFireBoostSprite (fireBoost_001, anchor 0.5,1)
-	float _robotFireScale = 1.f;              // 2 when the frame came from the -hd sheet under uhd
+	PlayerFireBoostSprite* _robotFire = nullptr;         // GD +616 PlayerFireBoostSprite (fireBoost_001, anchor 0.5,1)
 	std::string _currentRobotAnimation = "run";   // m_currentRobotAnimation (run/run2/run3 by speed)
 	bool _robotFallAnimArmed = false;         // ledge walk-off: tween fall_loop once per airtime
 	// flashPlayer state (GD +1640 start / +1648 duration / +1652 hold / flash colours).
@@ -385,11 +399,11 @@ public:
 	bool trailDisabled();       // GD 2.209 0x4fad40: gv 0197 (Disable Wave Trail) as a dart, else 0196 (Disable Player Trail)
 	void applyTrailDisable();   // GD 2.209 0x4fadf0 (PlayLayer::resume): stop the streaks if the option was turned on
 	GJRobotSprite* activeRobotSprite();
-	void playDynamicSpiderRun();              // IDA :148856
-	void updateRobotAnimationSpeed();         // IDA :150248
-	void robotAnimationFinished(GJRobotSprite* s, const std::string& name);   // IDA :141079
+	void playDynamicSpiderRun();              // :148856
+	void updateRobotAnimationSpeed();         // :150248
+	void robotAnimationFinished(GJRobotSprite* s, const std::string& name);   // :141079
 	void updateRobotFire();                   // PlayerObject::update ~:161170 + setPosition ~:144033
-	void playSpiderDashEffect(ax::Vec2 from, ax::Vec2 to);   // IDA :145700
+	void playSpiderDashEffect(ax::Vec2 from, ax::Vec2 to);   // :145700
 	void playSpiderDashArt(ax::Vec2 from, ax::Vec2 to);      // its effect part (m_playEffects, not hidden)
 	void updateRobotSpiderColors();
 
@@ -414,6 +428,22 @@ public:
 	void applyVehicleIconPose();
 	void setBallFrame(int id);            // updatePlayerRollFrame :146495
 	void updateMiniIconFrames();          // togglePlayerScale: gv 0060 -> frame 0 while mini
+	// GD's updatePlayer*Frame(frame) (0x4fbfa0 .. 0x4fcd50): the frames of icon `frame` (clamped to the sheets) on that mode's sprites
+	void updatePlayerFrame(int frame);
+	void updatePlayerShipFrame(int frame);
+	void updatePlayerJetpackFrame(int frame);
+	void updatePlayerBirdFrame(int frame);
+	void updatePlayerRollFrame(int frame);
+	void updatePlayerSwingFrame(int frame);
+	void updatePlayerDartFrame(int frame);
+	void updatePlayerRobotFrame(int frame);    // createRobot (GD calls it inline)
+	void updatePlayerSpiderFrame(int frame);   // createSpider
+	void setIconSpriteFrames(int type, const char* prefix, int id, ax::Sprite* main, ax::Sprite* secondary, ax::Sprite* tertiary,
+							 std::string& glowFrame);
+	// GD's toggle*Mode(enable): the one-hot mode flag on / off; OpenDash keeps one mode, so on switches to it and off leaves it
+	// for the cube when it is the current one
+	void togglePlayerMode(PlayerGamemode mode, bool enable);
+	void disableCustomGlowColor() { _hasCustomGlowColor = false; }
 	void updatePlayerGlow();              // per frame: glow visibility + transform
 	void updateGlowColor();               // glow colour = custom, else fireColor2 (+2125)
 	void enableCustomGlowColor(ax::Color32 c) { _hasCustomGlowColor = true; _customGlowColor = c; updateGlowColor(); }
@@ -424,7 +454,7 @@ public:
 	// syncs the glow to the icon / vehicle right before drawing (after update, actions and the
 	// end-portal tweens), so it never lags the sprite spin
 	using GameObject::visit;
-	void visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
+	void axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
 
 	void reset();
 
@@ -432,7 +462,7 @@ public:
 	float _vehicleSize = 1.f;
 
 	// ---- platformer (names after the bindings, offsets the 2.206
-	// Android dump's). Every field stays 0 in a classic level. updateMove (IDA :148936) reads most of them. ----
+	// Android dump's). Every field stays 0 in a classic level. updateMove (:148936) reads most of them. ----
 	using Button = ::PlayerButton;   // GD's PlayerButton (GameToolbox/enums.h)
 	double _platformerXVelocity = 0.0;          // +2216 m_platformerXVelocity
 	bool _holdingLeft = false, _holdingRight = false, _leftPressedFirst = false;   // +2225 / +2224 / +2226 (physics)
@@ -488,34 +518,41 @@ public:
 			   _currentGamemode != PlayerGamemodeSpider;
 	}
 	bool playerIsMovingUp() const { return m_bGravityFlipped ? m_dYVel < 0.0 : m_dYVel > 0.0; }
-	void updateMove(float dt);                   // IDA :148936
-	float platformerIceRoll(float dt, bool left, bool right);   // IDA :149591-149723
-	void performSlideCheck();                    // IDA :142631
-	void switchedDirTo(Button b);                // IDA :159423
+	void updateMove(float dt);                   // :148936
+	float platformerIceRoll(float dt, bool left, bool right);   // :149591-149723
+	void performSlideCheck();                    // :142631
+	void switchedDirTo(Button b);                // :159423
 	void pushDirection(Button b);                // pushButton(2/3)
 	void releaseDirection(Button b);             // releaseButton(2/3)
-	void updateCollideLeft(float x, GameObject* obj);    // IDA :142864
-	void updateCollideRight(float x, GameObject* obj);   // IDA :142903
-	void updateLastGroundObject(GameObject* obj);        // gd-re :4665
+	void updateCollideLeft(float x, GameObject* obj);    // :142864
+	void updateCollideRight(float x, GameObject* obj);   // :142903
+	void updateLastGroundObject(GameObject* obj);
 	void platformerSideCollision(float dt, GameObject* objIn, GameObject* object, const ax::Rect& playerRct,
-								 const ax::Rect& objRect, float floatT, double origSnapUpThres, bool objPassable);   // IDA :152219
-	bool platformerSqueezeEscape(bool alongX);   // IDA :158593 / :158745
+								 const ax::Rect& objRect, float floatT, double origSnapUpThres, bool objPassable);   // :152219
+	bool platformerSqueezeEscape(bool alongX);   // :158593 / :158745
 	void resetPlatformerState();                 // resetObject's platformer fields
 	bool isPlayerLocked() const { return m_bIsLocked; }
 	static constexpr int kPlatformerJumpTag = 113;       // GD tag 13 on the icon
 	static constexpr int kPlatformerJumpExitTag = 114;   // GD tag 14
-	void animatePlatformerJump(float a);   // IDA :145286
-	void exitPlatformerAnimateJump();      // IDA :142268
-	void stopPlatformerJumpAnimation();    // IDA :142312
+	void animatePlatformerJump(float a);   // :145286
+	void exitPlatformerAnimateJump();      // :142268
+	void stopPlatformerJumpAnimation();    // :142312
 	// bumpPlayer (2.209 0x4fa2d1) / ringJump (2.2081 :420050): in platformer, unless the cube is already spinning
 	void platformerBumpAnim(float a) { if (m_bIsPlatformer && !_isRotating) animatePlatformerJump(a); }   // m_isLocked (lockPlayer): pushButton's first gate
 
 	static PlayerObject* create(int, ax::Layer*);
 	// PlayerObject::init (2.2081 0x386770). `ship` is not read: the vehicle comes from GameManager's selection.
-	bool init(int playerFrame, int ship, BaseGameLayer* gameLayer, ax::Layer* layer, bool playLayer);
+	OD_HOOKABLE bool init(int playerFrame, int ship, BaseGameLayer* gameLayer, ax::Layer* layer, bool playLayer);
+	// PlayerObject::createRobot / createSpider (0x4e60d0 / 0x4e64c0): (re)build the robot / spider sprite for icon `frame`
+	OD_HOOKABLE void createRobot(int frame);
+	OD_HOOKABLE void createSpider(int frame);
 
 	void setMainColor(ax::Color32 col);
 	void setSecondaryColor(ax::Color32 col);
+	// PlayerObject::setColor / setSecondColor (0x4fb630 / 0x4fb6c0): only the sprites' colours (GD's ccColor3B has no
+	// alpha: each sprite keeps its opacity); OpenDash's own colour changes go through setMainColor / setSecondaryColor
+	OD_HOOKABLE void setColor(const ax::Color32& color) override;
+	OD_HOOKABLE void setSecondColor(const ax::Color32& color);
 
 	ax::Color32 getMainColor();
 	ax::Color32 getSecondaryColor();
@@ -536,7 +573,7 @@ public:
 	bool isGravityFlipped();
 	void stopRotation();
 	void toggleMini(bool active, bool noEffects = true);
-	void runBallRotation(float speed = 1.f);   // IDA runBallRotation
+	void runBallRotation(float speed = 1.f);   // runBallRotation
 	void spawnScaleCircle();
 	void playSpawnEffect();
 	void levelWillFlip();
@@ -558,8 +595,8 @@ public:
 	void updatePlayerScale();   // :147988 - stop the mini tween, snap the node scale to the vehicle size
 
 	bool playerIsFalling();           // = playerIsFallingBugged (old call sites)
-	bool playerIsFalling(float a);       // IDA :144307
-	bool playerIsFallingBugged();        // IDA :144334
+	bool playerIsFalling(float a);       // :144307
+	bool playerIsFallingBugged();        // :144334
 
 	double getYVel()
 	{
@@ -573,25 +610,36 @@ public:
 	void setIsDead(bool);
 	void setIsOnGround(bool);
 	void setGamemode(PlayerGamemode mode);
-	void switchedToMode(GameObjectType type);   // GD's: what setGamemode runs
+	OD_HOOKABLE void switchedToMode(GameObjectType type);   // GD's: what setGamemode runs
+	OD_HOOKABLE void addAllParticles();   // 0x4e68b0, from init
+	// PlayerObject::toggleDartMode (0x4f9230): switchedToMode runs its wave part through it
+	OD_HOOKABLE void toggleDartMode(bool enable, bool noEffects);
+  private:
+	void dartModePart(bool enable, bool leaving);    // switchedToMode's call of toggleDartMode
+	void applyDartMode(bool enable, bool leaving);   // toggleDartMode's wave part
+	bool _dartChain = false;           // toggleDartMode runs inside switchedToMode
+	bool _dartLeaving = false;         // (that call leaves the wave)
+	bool _dartDirect = false;          // switchedToMode runs inside a direct toggleDartMode
+  public:
 
 	ax::Layer* getPlayLayer()
 	{
 		return gameLayer;
 	}
 	ax::Layer* getGameLayer() const { return gameLayer; }
-	bool isInPlayLayer() const { return inPlayLayer; }   // GD m_playEffects: the player plays a level (not the menu's)
+	bool isInPlayLayer() const { return inPlayLayer; }   // the player belongs to a PlayLayer (the editor's too)
+	bool playEffects() const { return _playEffects; }
 
-	void playDeathEffect();   // PlayLayer::destroyPlayer's sounds + playerDestroyed(false)
+	OD_HOOKABLE void playDeathEffect();   // playerDestroyed(false)
 	// GD's PlayerObject::playerDestroyed
-	void playerDestroyed(bool secondPlayer);
+	OD_HOOKABLE void playerDestroyed(bool secondPlayer);
 
-	void hitGround(GameObject* object, bool reverseGravity);   // GD's (object, notFlipped)
+	OD_HOOKABLE void hitGround(GameObject* object, bool reverseGravity);   // GD's (object, notFlipped)
 
 	// noEffects=false (gravity PORTALS only) spawns the flip flash: orange {255,200,0} circle when inverting, blue {0,150,255}
-	// when restoring, radius 45 (gd-re flipGravity 1607-1614).
-	void flipGravity(bool gravity, bool noEffects = true);
-	// 2.2 Rotate Gameplay (trigger 2900, PlayerObject::rotateGameplay IDA :152445):
+	// when restoring, radius 45 (flipGravity).
+	OD_HOOKABLE void flipGravity(bool gravity, bool noEffects = true);
+	// 2.2 Rotate Gameplay (trigger 2900, PlayerObject::rotateGameplay :152445):
 	// m_isSideways (+1971) travels along y, m_isGoingLeft (+1970) travels toward -axis
 	float _yOffsetLast = 0.f;   // +2164: this update's own y offset (PlayerObject::update :161027/:161081)
 	bool _isSideways = false;
@@ -609,7 +657,7 @@ public:
 	{
 		m_obLastGroundPos = pos;
 	}
-	void update(float dt);
+	OD_HOOKABLE void update(float dt);
 
 	float m_playerSpeed = 0.9f;   // GD m_playerSpeed (updateTimeMod); public: GD's field of the same name
 	void updateTimeMod(float speed, bool noEffects);   // (PlayLayer.cpp)
@@ -635,14 +683,22 @@ public:
 
 	void setTouchedRing(GameObject* obj);
 	// GD orb bookkeeping (see PlayerObject.cpp "GD orb system")
-	void touchRing(GameObject* obj);          // GJBaseGameLayer::playerTouchedRing
+	void touchRing(GameObject* obj);          // GJBaseGameLayer::playerTouchedRing's body (PlayLayer::playerTouchedRing)
 	void resetTouchedRings(bool removeAll);   // per tick, before the collision pass
 	void updateJumpVariables();
 	std::vector<GameObject*> _touchingRings;
 	std::unordered_set<GameObject*> _touchedRingsPass, _ringRelatedSet;
 	bool _stateJumpBuffered = false, _stateRingJump2 = false, _touchedRingThisTick = false, _touchedCustomRingThisTick = false;
+	// GD +0x98c m_maybeIsColliding: a hit the player took without dying, which only happens with no play layer (the
+	// editor's playtest: postCollision 0x4eb830, collidedWithObjectInternal 0x4efd50, LevelEditorLayer::playerTookDamage
+	// 0x4008b0); resetObject clears it
+	bool m_maybeIsColliding = false;
 	bool _isAccelerating = false;   // GD isAccelerating (red pad/orb, drop orb): lifts the fly clamps
 	bool _isOnGround2 = false;      // GD m_isOnGround2 (+2044)
+	double _fallSpeed = 0.0;         // GD m_fallSpeed: the y velocity at the end of postCollision
+	float _fallStartY = 0.f;        // GD m_fallStartY: y where the current fall began, 0 after a landing
+	bool _hasStartedFalling = false;   // GD m_hasStartedFalling: set once a boost ends and the fall begins
+	ax::Layer* _parentLayer = nullptr;   // GD m_parentLayer: init's `layer`
 	bool _fxLevelFlipping = false;  // levelWillFlip .. levelFlipFinished (PlayerObject::levelFlipping)
 	bool _fxLocked = false;         // GD +2074, set by lockPlayer (end portal), cleared by resetObject
 	// GD collision log (storeCollision / resetCollisionLog): the uniqueIDs the player landed on /
@@ -664,19 +720,20 @@ public:
 	void disablePlayerControls();   // 2899 key 165/199 = 1 (processOptionsTrigger 0x223d50)
 	void enablePlayerControls();    // 2899 key 165/199 = -1
 	float groundMiniAdj() const { return _vehicleSize == 1.f ? 0.f : groundBoxHalf() * 2.f * (1.f - _vehicleSize) * 0.5f; }
-	void ringJump(GameObject* obj);
-	void incrementJumps();   // PlayerObject::incrementJumps (2.2081 0x38cba0)
-	void updateJump(float dt);   // PlayerObject::updateJump (2.2081 0x38b900)
+	// PlayerObject::ringJump(RingObject*, bool skipCheck) (0x4f6f50): skipCheck is unread there too (every caller passes false)
+	OD_HOOKABLE void ringJump(GameObject* obj, bool skipCheck);
+	OD_HOOKABLE void incrementJumps();   // PlayerObject::incrementJumps (2.2081 0x38cba0)
+	OD_HOOKABLE void updateJump(float dt);   // PlayerObject::updateJump (2.2081 0x38b900)
 
 	// Dash orb. startDashing locks the player onto a diagonal rail derived from the orb's angle;
 	// stopDashing restores normal physics; updateDashAnimation drives the per-frame spin + trail.
-	void startDashing(GameObject* ring, bool gravityRing);
-	void stopDashing();
+	OD_HOOKABLE void startDashing(GameObject* ring);   // PlayerObject::startDashing(DashRingObject*) (0x4f3b20)
+	OD_HOOKABLE void stopDashing();
 	void updateDashAnimation(float dt);
 	void updateDashArt();   // GD 0x3961c0: fire placement per mode + the cube/ball icon spin, re-run on every mode switch
 	bool isDashing() { return m_bIsDashing; }
 
-	void activateStreak();
+	OD_HOOKABLE void activateStreak();
 	void deactivateStreak(bool force = false);
 	void playingEndEffect();           // the spider tweens to fall_loop (0.4 s) for the end flight (2.2091 0x50a527)
 	// PlayerObject::playCompleteEffect (2.2091 0x4e2420), from levelComplete when the level ends through an End trigger
@@ -684,26 +741,25 @@ public:
 	void playCompleteEffect(bool noEffects, bool instant);
 	void stopParticles();              // PlayerObject::stopParticles (2.2091 0x4e9ae0)
 	void lockPlayerStreaks();          // lockPlayer :159588 (end portal): wave -> corner + 0.4 s fade
-	void toggleVisibility(bool on);    // :148205 streak/particle part (dual spawn / removal)
+	OD_HOOKABLE void toggleVisibility(bool on);    // :148205 streak/particle part (dual spawn / removal)
 	void setVisible(bool visible) override;   // :140444: forced off while hidden (+1483)
 	bool isPlayerHidden() const { return _playerHidden; }   // +1483 (Hide Player 1612)
 	void updateEffectPositions();      // setPosition :143842 - fire point, drags, streak, wave head
-	void ghostSnapshot();              // GhostTrailEffect::trailSnapshot (0.05 s schedule)
 	void fadeOutWaveTrail(float t);    // fadeOutStreak2 (:147733)
 	void fadeOutStreak2(float t);   // GD's name
 	void createFadeOutDartStreak();    // :143417
 	ax::Sprite* currentIconSprite();   // the visible primary icon sprite for the current gamemode
 	void enableGhostTrail(bool on);    // GD Ghost-trail triggers: id 32 enables, id 33 disables
-	void toggleGhostEffect(GhostType type);   // GD's: what enableGhostTrail calls
+	OD_HOOKABLE void toggleGhostEffect(GhostType type);   // GD's: what enableGhostTrail calls
 
-	void pushButton();
-	void pressJump();   // PlayerObject::pushButton itself (pushButton() = GJBaseGameLayer::handleButton's call + JumpPush event)
-	void releaseButton();
+	void pushJumpInput();
+	void pressJump();   // PlayerObject::pushButton itself (pushJumpInput() = GJBaseGameLayer::handleButton's call + JumpPush event)
+	void releaseJumpInput();
 	void releaseJump();   // PlayerObject::releaseButton(1) itself
 	// PlayerObject::pushButton / releaseButton (2.2081 0x397f40 / 0x3981d0): push acts unless locked (+0xa2a) or controls
 	// are disabled (+0xa2b); release returns false only while controls are disabled.
-	bool pushButton(PlayerButton button);
-	bool releaseButton(PlayerButton button);
+	OD_HOOKABLE bool pushButton(PlayerButton button);
+	OD_HOOKABLE bool releaseButton(PlayerButton button);
 	void releaseAllButtons();   // 2.2081 0x39f100 (a platformer checkpoint respawn)
 
 	ax::Vec2 _portalP;
@@ -734,11 +790,15 @@ public:
 	bool _hasEverJumped = false;       // +2120 (incrementJumps): gates the level-1 death hint
 	bool _hasEverHitRing = false;      // +2121 (ringJump): gates the level-3 death hint
 	bool _touchedTeleportThisTick = false;   // touchedGravityPortal: a teleport orb's own per-tick gate
-	void resetStreak();                // :145170
+	OD_HOOKABLE void resetStreak();                // :145170
 	void playerTeleported();           // :148807
 	void updatePlayerForce(ax::Vec2 force, bool additive);                    // :147384
 	void updateStaticForce(float angleDeg, float force, bool additive);       // :147416
 	void redirectPlayerForce(float angleDeg, float mod, float minV, float maxV);   // :147472
 	void playBumpEffect(int padType, GameObject* pad);
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/PlayerObject.inc>
+#endif
 };

@@ -1,7 +1,6 @@
 #include <optional>
 #include "AchievementManager.h"
 #include "AlertLayer.h"
-#include "jukebox/JBHooks.h"
 #include "OdPool.h"
 #include "OdSlot.h"
 #include "OdNotifyDefer.h"
@@ -44,12 +43,14 @@ static uint64_t s_clWalks = 0, s_bumpCh = 0, s_bumpGlob = 0, s_bumpGrp = 0;
 #include "GDClassTable.h"
 #include "AppDelegate.h"
 #include "GDParticleSystem.h"
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/CCArray.hpp"   // GD's CCArray (getStartPosObjectsForCurrentMode)
+#endif
 #include "MenuLayer.h"
 #include "ResourcesLoadingLayer.h"
 #include "LoadingLayer.h"
 #include "AltDirector.h"
 #include "VisualCapture.h"
-#include "K1Export.h"
 #include "axmol/base/LatencyProbe.h"
 #include "GameLevelManager.h"
 #include "DeathMarkerLayer.h"
@@ -513,12 +514,20 @@ Scene* PlayLayer::scene(GJGameLevel* level)
 	return scene(level, false, !syncLoadRequested());
 }
 
+// PlayLayer::scene (0x503930): the bool goes straight to init
+Scene* PlayLayer::scene(GJGameLevel* level, bool dontCreateObjects)
+{
+	return scene(level, false, dontCreateObjects);
+}
+
 // PlayLayer::scene (2.2091 0x503930): a new scene holding a new PlayLayer, init(level, useReplay, dontCreateObjects)
 Scene* PlayLayer::scene(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 {
 	Scene* scene = Scene::create();
 	PlayLayer* layer = new (std::nothrow) PlayLayer();
-	if (layer && !layer->init(level, useReplay, dontCreateObjects))
+	if (layer)
+		layer->_useReplay = useReplay;
+	if (layer && !layer->init(level, dontCreateObjects))
 	{
 		delete layer;
 		layer = nullptr;
@@ -665,17 +674,32 @@ float PlayLayer::groundHeightFor(PlayerGamemode m, PlayerObject* player) const
 	return std::max(h, base(otherKind));
 }
 
+namespace
+{
+	// the height a surface has beyond GD's 320, and how much of the current band height came from it
+	float tallSurfaceExtra()
+	{
+		const float H = Director::getInstance()->getVisibleSize().height;
+		return H > 320.f ? H - 320.f : 0.f;
+	}
+	float s_bandExtra = 0.f;
+}
+
 // GJBaseGameLayer::updateDualGround (:451158): the band is measured from the dual portal while dual mode has one, else
 // from the camera portal (+844); outside dual a cube/robot has no band. bottom = floor((y - h/2)/30)*30, at least 90.
 void PlayLayer::updateDualGround(PlayerGamemode m, bool modePortal, Vec2 portalPos, PlayerObject* player)
 {
-	const float h = modePortal ? groundHeightFor(m, player) : groundHeightFor(PlayerGamemodeCube, player);
+	const float base = modePortal ? groundHeightFor(m, player) : groundHeightFor(PlayerGamemodeCube, player);
 	// :451168: a free camera (+689, the portal's Free Mode) animates the ground out whatever the mode is
-	if (_freeCameraMode || (h == 270.f && m != PlayerGamemodeSpider && !_isDualMode))
+	if (_freeCameraMode || (base == 270.f && m != PlayerGamemodeSpider && !_isDualMode))
 	{
 		endBandCamera(_cameraInstant);
 		return;
 	}
+	// not GD: a surface taller than GD's 320 adds the extra height to the band, so the floor and ceiling keep their
+	// landscape thickness instead of filling the screen (the walls move with them)
+	s_bandExtra = tallSurfaceExtra();
+	const float h = base + s_bandExtra;
 	if (_isDualMode && _hasDualPortal) portalPos = _dualPortalPos;
 	else if (_hasCameraPortal) portalPos = _cameraPortalPos;
 	// animateInDualGroundNew :451068: snapped down to 30 unless +690 (Disable Grid Snap)
@@ -796,7 +820,7 @@ void PlayLayer::toggleDualMode(bool on, GameObject* portal, PlayerObject* player
 			}
 		}
 		// removePlayer2 (:420913): hidden (opacity 0), buttons released, particles off, streak off
-		_player2->releaseButton();
+		_player2->releaseJumpInput();
 		_player2->toggleVisibility(false);   // removePlayer2 :420922: streaks forced off, particles off
 		_player2->setVisible(false);
 		_player2->setOpacity(0);
@@ -1059,15 +1083,38 @@ void PlayLayer::levelComplete()
 	writeRecording("COMPLETE", _player1);
 	_levelCompleted = true;   // +11304 (canPauseGame is false from here on)
 	// levelComplete (:92580): nothing is saved from a start position or after Ignore Damage / noclip. Not ported: the <
-	// 10 s "cheated" rule for rated online levels, platformer best points, the leaderboard entry, achievements.
+	// 10 s "cheated" rule for rated online levels, the leaderboard entry, achievements.
 	const bool ignoreDamage = noclip || _usedIgnoreDamage;
 	if (_level && !_replay.active && !ignoreDamage && !_isTestMode)
 	{
-		_level->savePercentage(100, _isPracticeMode);                     // :92779
+		// levelComplete 0x5061b0: m_clicks, the attempt's wall-clock seconds and +0x3958 (set only by the verify-damage
+		// object, which OpenDash levels do not have)
+		_level->savePercentage(100, _isPracticeMode, _taps, attemptWallTime(), false);
 		// GameManager::reportPercentageForLevel (0x278580): main / tower level achievements
 		if (_level->_levelType == 1) AchievementManager::reportPercentageForLevel(_level->_levelID, 100, _isPracticeMode);
-		// a platformer run's time becomes the level's record (2.2081 :401420)
-		if (m_platformerMode && !_isPracticeMode) _level->saveNewScore(getPlayTimerMilli(), false);
+		// 2.2091 levelComplete: a normal-mode platformer run is remembered on GameManager, loses a point per ms unless
+		// kA43, then its points (when the level has any) and its time are saved; a classic run saves its time too
+		if (!_isPracticeMode)
+		{
+			const int ms = getPlayTimerMilli();
+			if (m_platformerMode)
+			{
+				auto* gm = GameManager::getInstance();
+				gm->_lastRunLevelMID = _level->_mID;
+				gm->_lastRunTime = ms;
+				if (_hasPoints)
+				{
+					if (!_levelSettings.noTimePenalty) _points -= ms;
+					_level->saveNewScore(_points, true, false, _runUserCoins);
+					gm->_lastRunPoints = _points;
+				}
+				else
+					gm->_lastRunPoints = 0;
+				_level->saveNewScore(ms, false, false, _runUserCoins);
+			}
+			else   // a classic run replaces the best time when it has at least its user coins
+				_level->saveNewScore(ms, false, _runUserCoins >= _level->_bestTimeCoins, _runUserCoins);
+		}
 		// (:401262) the user coins picked up on a normal-mode run are verified; an editor level whose coins are all verified is
 		// verified (it can be uploaded)
 		if (!_isPracticeMode)
@@ -1131,9 +1178,9 @@ void PlayLayer::levelComplete()
 		}
 	}
 	showCompleteEffect();
-	// :88966-88973: setLoopCount(0) on the song, and kA16 "Fade Out" -> fadeOutMusic(2.0)
-	if (_levelSettings.fadeOut && _songAudioID != -1)
-		startMusicFade(-1);
+	// showCompleteEffect: setLoopCount(0) on music 0, and kA16 "Fade Out" (or level 3001) -> fadeOutMusic(2.0)
+	_fa.setMusicLoop(0, false);
+	if (_levelSettings.fadeOut || (getLevel() && getLevel()->_levelID == 3001)) GameManager::fmodFadeOutMusic(2.f, 0);
 	if (_practiceMusicID != -1) AudioEngine::setLoop(_practiceMusicID, false);   // (the music channel holds the practice music)
 }
 
@@ -1156,7 +1203,7 @@ void PlayLayer::showCompleteEffect()
 	const EffectGameObject* t = _platformerEndTrigger;
 	const bool noEffects = t && t->pB(460), noSfx = t && t->pB(461);
 	const bool textNow = noEffects && noSfx && t && t->pB(487);
-	if (!noSfx) GameToolbox::playEffect("endStart_02.ogg", 1.f);
+	if (!noSfx) GameManager::fmodPlayEffect("endStart_02.ogg");
 	float count = 8.f, offX = 30.f, angle = -90.f, spread = 45.f, ts = 1.f;
 	if (isPlatformer() || t)
 	{
@@ -1175,7 +1222,7 @@ void PlayLayer::showCompleteEffect()
 			_objectLayer->addChild(flash, BaseGameLayer::kTrailLocalZ);
 			flash->playEffect(getEndPosition() + ax::Vec2(offX, 0.f), _player1->fireColor1(), 1.f, 0.f, 30.f, 20.f,
 							  diag + offX + 10.f, 0.18f * ts, 0.04f * ts, 0.195f * ts, 0.04f * ts, 0.04f * ts, angle, spread,
-							  155.f, 100.f, (int)count, 0.4f);
+							  155.f, 100.f, (int)count, false, false, 0.4f);
 		}
 		count += 2.f;
 		const float shake = count * 0.195f * ts;
@@ -1290,7 +1337,7 @@ int PlayLayer::sectionForPos(float x)
 // An id made by the plain path of loadObjectString (no trigger, no editor-only frame), with its frames: the name work of that
 // path, once per id (per level: the sheets are the level's)
 namespace {
-struct PlainId { bool fast = false; ax::SpriteFrame* frame = nullptr; ax::SpriteFrame* glow = nullptr; };
+struct PlainId { bool fast = false; ax::SpriteFrame* frame = nullptr; };
 std::unordered_map<int, PlainId> s_plainIds;
 const PlainId& plainId(int id)
 {
@@ -1303,8 +1350,6 @@ const PlainId& plainId(int id)
 	auto* cache = SpriteFrameCache::getInstance();
 	p.frame = cache->getSpriteFrameByName(fmt::format("{}.png", frame));
 	if (!p.frame) return p;
-	const std::string glow = GameObject::getGlowFrame(id);
-	if (!glow.empty()) p.glow = cache->getSpriteFrameByName(fmt::format("{}.png", glow));
 	p.fast = true;
 	return p;
 }
@@ -1350,6 +1395,7 @@ void PlayLayer::loadLevelBegin(std::string_view levelStr)
 	_levelSettings.songOffset = GameToolbox::stof(value("kA13"));   // +344
 	_levelSettings.fadeIn = boolValue("kA15");                      // +348
 	_levelSettings.fadeOut = boolValue("kA16");                     // +349
+	_levelSettings.dontReset = boolValue("kA46");                   // +0x15e
 	_levelSettings.gamemode = static_cast<PlayerGamemode>(intValue("kA2"));   // +328
 	_levelSettings.mini = boolValue("kA3");                         // +336
 	_levelSettings.dual = boolValue("kA8");                         // +337
@@ -1381,6 +1427,7 @@ void PlayLayer::loadLevelBegin(std::string_view levelStr)
 	_levelSettings.fixRadiusCollision = boolValue("kA39");          // +463
 	_levelSettings.spawnGroup = intValue("kA36");                   // +452
 	_levelSettings.decreaseBoostSlide = boolValue("kA45");          // +469
+	_levelSettings.noTimePenalty = boolValue("kA43");               // +438
 
 	// the colours, unless kA9 (+368) is set: kS38 when the header has it, else the 1.9 channel strings kS29-kS37 when it
 	// has kS29, else the plain RGB keys (setupColorsFromLegacyMode) when it has kS1
@@ -1555,7 +1602,21 @@ void PlayLayer::abandonLoad(const std::string& why)
 }
 
 
-// GD PlayLayer::processCreateObjectsFromSetup (2.2081 0x3ad0f0): creates the next `count` objects of the level
+// PlayLayer::processCreateObjectsFromSetup (2.2091 0x50ba30): the next ceil(N / min(round(N / 1000) + 10, 100)) of the
+// level's N objects
+void PlayLayer::processCreateObjectsFromSetup()
+{
+	loadLevelObjects(createObjectsChunk());
+}
+
+size_t PlayLayer::createObjectsChunk() const
+{
+	const size_t n = _loadObjData.size();
+	const float div = std::min(100.f, std::round(static_cast<float>(n / 1000)) + 10.f);
+	return std::max<size_t>(1, static_cast<size_t>(std::ceil(static_cast<float>(n) / div)));
+}
+
+// processCreateObjectsFromSetup's object loop: creates the next `count` objects of the level
 void PlayLayer::loadLevelObjects(size_t count)
 {
 	auto& objData = _loadObjData;
@@ -1589,7 +1650,7 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 
 	GameObject* obj = nullptr;
 
-	// GameObject::objectFromVector (IDA :183874-183884): with the level's Low Detail Mode on (+409, k73) an object
+	// GameObject::objectFromVector (:183874-183884): with the level's Low Detail Mode on (+409, k73) an object
 	// marked High Detail (key 103) is not created at all
 	if (ldmOn)
 	{
@@ -1603,7 +1664,7 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 	bool legacyLine = false;   // a 1.x Line trigger (104) loaded as a Colour trigger on 1002
 	int legacyColTarget = 0;   // a 1.x Col1-4 trigger (221/717/718/743) loaded as 899 on channel 1-4
 	int legacyColorType = 0;   // 1.x per-object key 19
-	// scale/flip keys, applied after the loop in objectFromVector's order (IDA :184078-184110, :184204)
+	// scale/flip keys, applied after the loop in objectFromVector's order (:184078-184110, :184204)
 	bool flipX = false, flipY = false;
 	float customScaleX = 0.f, customScaleY = 0.f, customScale = 0.f;
 	float rot131 = 0.f, rot132 = 0.f;   // 2.2 per-axis rotation (objectFromVector :184207)
@@ -1664,7 +1725,7 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 				// (PlayLayer::processCreateObjectsFromSetup's user coin rule, as below)
 				if (id == 1329 && ++userCoinCount > 3)
 					continue;
-				obj = GameObject::createFast(plain.frame, plain.glow);
+				obj = GameObject::createFast(plain.frame);
 			}
 			else
 			{
@@ -1720,10 +1781,10 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 				// editor icon frame (not in the play sheets) -> any loaded frame; the quad is never drawn
 				if (!SpriteFrameCache::getInstance()->getSpriteFrameByName(fmt::format("{}.png", frame)))
 					frame = "square_01_001";
-				obj = GameObject::create(frame, "");   // object.json dont_draw_root: never drawn, still collides
+				obj = GameObject::create(frame);   // object.json dont_draw_root: never drawn, still collides
 			}
 			else
-				obj = GameObject::create(frame, GameObject::getGlowFrame(id));
+				obj = GameObject::create(frame);
 			}
 
 			if (obj == nullptr)
@@ -1735,7 +1796,7 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 			obj->setActive(true);
 			obj->setID(id);
 			obj->customSetup();
-			// default target channels: 915 (Line) -> 1002 (IDA :302448), 900 (G2) -> 1009 (:302332-302337)
+			// default target channels: 915 (Line) -> 1002 (:302448), 900 (G2) -> 1009 (:302332-302337)
 			if (id == 915) static_cast<EffectGameObject*>(obj)->_targetColorId = 1002;
 			else if (id == 900) static_cast<EffectGameObject*>(obj)->_targetColorId = 1009;
 
@@ -1850,11 +1911,11 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 			}
 			break;
 		}
-		case 23:   // target colour channel - only a value > 1 overrides the id's default (IDA :299797)
+		case 23:   // target colour channel - only a value > 1 overrides the id's default (:299797)
 			if (obj->_isTrigger && GameToolbox::stoi(d[i + 1]) > 1)
 				dynamic_cast<EffectGameObject*>(obj)->_targetColorId = GameToolbox::stoi(d[i + 1]);
 			break;
-		case 15:   // colour trigger "Player Color 1": a one-shot snapshot of player colour 1 (IDA :186648)
+		case 15:   // colour trigger "Player Color 1": a one-shot snapshot of player colour 1 (:186648)
 			if (obj->_isTrigger && GameToolbox::stoi(d[i + 1])) dynamic_cast<EffectGameObject*>(obj)->_usePlayerCol = 1;
 			break;
 		case 16:   // "Player Color 2"
@@ -2194,7 +2255,7 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 			else obj->cold()._camNoGridSnap = GameToolbox::stoi(d[i + 1]) != 0;
 			break;
 		}
-		case 372:  // "No Audio Scale" (editor byte@825, IDA :96000, :308663): gates the ring
+		case 372:  // "No Audio Scale" (editor byte@825, :96000, :308663): gates the ring
 			// music breathe AND remaps the pop-down target from 0.4x to 1.0x startScale.
 			obj->_noAudioScale = GameToolbox::stoi(d[i + 1]);
 			break;
@@ -2285,7 +2346,7 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 			}
 		}
 		// key 121 is the same byte (+1042) as the editor's "No Touch": GameObject::saveActiveColors
-		// (IDA :173309, run on every object at level setup) makes such an object a decoration (type 7)
+		// (:173309, run on every object at level setup) makes such an object a decoration (type 7)
 		if (freeRotate && !obj->_isTrigger)
 			obj->setGameObjectType(kGameObjectTypeDecoration);
 		// legacy key 19 (objectFromVector :184333): colour type 1..8 = P1, P2, Col1, Col2, LBG, Col3, Col4, 3DL, on the DETAIL
@@ -2375,6 +2436,8 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 			obj->_obbAngle = -obj->getRotation() * 0.017453292f;
 		}
 		obj->_invisibleBlock = GameObject::isInvisibleBlockId(obj->getID());
+		// GameObject::objectFromVector (0x29b39f): addGlow with the object's frame, after its keys
+		obj->addGlow(GameObject::frameForId(obj->getID()) + ".png");
 		// GJEffectManager holds a ColorAction for every channel 1-999 (white, opacity 1), so an undefined channel colours its
 		// objects white: give the object's channels that default (in _originalColors too: the snapshot is taken already)
 		for (const int c : {obj->_mainColorChannel, obj->_secColorChannel})
@@ -2394,6 +2457,11 @@ GameObject* PlayLayer::loadObjectString(std::string_view data, bool ldmOn, int& 
 void PlayLayer::loadLevelEnd()
 {
 	scenetime::mark("loadLevelEnd");
+	loadLevelEndBody();
+}
+
+void PlayLayer::loadLevelEndBody()
+{
 	_loadObjData.clear();
 	_loadObjData.shrink_to_fit();
 	_giantLevel = _pObjects.size() >= 1000000;
@@ -2419,7 +2487,7 @@ void PlayLayer::loadLevelEnd()
 	scenetime::mark("buildSpeedObjects done");
 	dtSetupLevel();   // setupHasCompleted (2.2091 0x707868): the death data + marker cells, live markers
 	// OPENDASH_GROUPDUMP=<file with {id}>: one "M <group> <objectID> <x> <y>" line per group (our tryGetMainObject's
-	// answer), for tools/gdlvl_maincheck.py
+	// answer)
 	if (const char* gd = odGetenv("OPENDASH_GROUPDUMP"))
 	{
 		std::string path(gd);
@@ -2434,7 +2502,7 @@ void PlayLayer::loadLevelEnd()
 		for (auto& [g, o] : _groupParents) if (!_groups.contains(g)) emit(g);
 	}
 	// OPENDASH_OBJDUMP=<file with {id}>: every object's id, position, type and collision rect in GD
-	// coordinates (bounds - 15), for tools/objdata_check.py against the reference .gdlvl dumps.
+	// coordinates (bounds - 15).
 	if (const char* od = odGetenv("OPENDASH_OBJDUMP"))
 	{
 		std::string path(od);
@@ -2473,7 +2541,7 @@ void PlayLayer::createPlayer()
 
 	// GJBaseGameLayer::createPlayer: player 2 swaps the colours (main = colour 2, secondary = colour 1)
 	_player2->applyGameManagerIcons(true);
-	// practice: createPlayer (IDA :417941) m_quickCheckpointMode = gv 0068 "Quick-Checkpoints"; PlayerObject::init (:162178)
+	// practice: createPlayer (:417941) m_quickCheckpointMode = gv 0068 "Quick-Checkpoints"; PlayerObject::init (:162178)
 	// +1675 m_practiceDeathEffect = gv 0100 "Death Effect"
 	for (PlayerObject* p : {_player1, _player2})
 	{
@@ -2503,13 +2571,14 @@ void PlayLayer::addToGroups(GameObject* obj, bool duplicateTrigger)
 	}
 }
 
-// GJBaseGameLayer::addToSection (0x226500): files the object in the section of its x (m_outerSectionIndex); OpenDash does it for
-// every level object once the level length is known (setupHasCompleted), nothing before that or when already filed.
-void PlayLayer::addToSection(GameObject* obj)
+// GJBaseGameLayer::addToSection (0x32f280): files the object in the section of its x (m_outerSectionIndex); OpenDash does it for
+// every level object once the level length is known (setupHasCompleted)
+void BaseGameLayer::addToSection(GameObject* obj)
 {
-	if (!obj || obj->_section >= 0 || _sectionObjects.empty() || _loadingObjects) return;
-	const int section = sectionForPos(obj->gdSectionX());
-	obj->_section = section - 1 < 0 ? 0 : section - 1;
+	if (!obj) return;
+	const int section = static_cast<PlayLayer*>(this)->sectionForPos(obj->gdSectionX());
+	obj->_section = section - 1 < 0 ? 0 : section - 1;   // (MOVE re-bucketing never indexes _sectionObjects[-1])
+	// a rod ball (excluded from the level length) can sit past the last section
 	if ((size_t)obj->_section >= _sectionObjects.size()) _sectionObjects.resize(obj->_section + 1);
 	_sectionObjects[obj->_section].push_back(obj);
 }
@@ -2518,7 +2587,7 @@ void PlayLayer::addToSection(GameObject* obj)
 // built like loadLevel's key-1 path and registered in _pObjects + the source's groups.
 GameObject* PlayLayer::spawnLinkedObject(GameObject* src, int id, const char* frame)
 {
-	GameObject* o = GameObject::create(frame, GameObject::getGlowFrame(id));
+	GameObject* o = GameObject::create(frame);
 	if (!o) return nullptr;
 	AX_SAFE_RETAIN(o);
 	o->setStretchEnabled(false);
@@ -2739,12 +2808,17 @@ void PlayLayer::clearGameManagerLayers() {
 static bool syncLoadRequested()
 {
 	static const bool s_syncLoad = odGetenv("OPENDASH_REPLAY") || odGetenv("OPENDASH_REPLAY_QUEUE") ||
-		odGetenv("OPENDASH_CAPTURE_DIR") || odGetenv("OPENDASH_LEVEL") || odGetenv("OPENDASH_K1EXPORT");
+		odGetenv("OPENDASH_CAPTURE_DIR") || odGetenv("OPENDASH_LEVEL");
 	return s_syncLoad;
 }
 
 // PlayLayer::init (2.2081 0x3a5b00): useReplay = GD's own replay playback (false from every OpenDash caller);
 // dontCreateObjects: the objects are created over the next frames (processCreateObjectsFromSetup), not inside init
+bool PlayLayer::init(GJGameLevel* level, bool dontCreateObjects)
+{
+	return init(level, _useReplay, dontCreateObjects);
+}
+
 bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 {
 	_useReplay = useReplay;
@@ -2754,7 +2828,11 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 	scenetime::Scope _sceneTime("PlayLayer::init");
 	if (!BaseGameLayer::init())
 		return false;
+	// CCLayer::init: the window's size (the anchor stays at the origin: the camera transform is about it)
+	setAnchorPoint(ax::Vec2(0.f, 0.f));
+	setContentSize(ax::Director::getInstance()->getVisibleSize());
 	resetEnterCodes();
+	setupAudio();
 	
 	// the replay harness builds a bare level: give a main level (1-22) the fields LevelTools::getLevel sets -
 	// level type 1 (the forced 2.2 changes of level 22) and the timestamp the percentage is measured by
@@ -2766,7 +2844,7 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 		}
 	setLevel(level);
 	gdResetCamera();   // the GD camera slots (zoom 1, gameplay offset 75, ...) before anything steps the camera
-	// PlayLayer::init (IDA :106909-106917): GameManager +670 = (level LDM && Extra LDM gv 0136) || Low Detail (+669),
+	// PlayLayer::init (:106909-106917): GameManager +670 = (level LDM && Extra LDM gv 0136) || Low Detail (+669),
 	// before the objects are created (their glow reads it)
 	{
 		auto gm = GameManager::getInstance();
@@ -2792,7 +2870,7 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 		GameToolbox::reseedRandom(1u);
 		GameToolbox::csrand(1u);   // (the per-thread CRT rand(): visual-only rolls - shader time, animation picks)
 	}
-	// tools/visual_compare.py: the reset seed real GD drew for the captured attempt (<OPENDASH_CAPTURE_DIR>/<id>/rng.txt);
+	// frame captures: the reset seed real GD drew for the captured attempt (<OPENDASH_CAPTURE_DIR>/<id>/rng.txt);
 	// GD's resetLevel seeds fast_rand with it (2.2081 :403896), so every reset of the replay reseeds with it
 	if (const char* cd = odGetenv("OPENDASH_CAPTURE_DIR"); cd && level)
 	{
@@ -2817,9 +2895,13 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 	}
 
 	_effectManager = EffectManager::create();
+	_effectManager->_gameLayer = this;
 	this->addWorldChild(_effectManager);
 
 	setInstance();
+	// GJBaseGameLayer::init (0x30ce90) makes the UILayer before any object exists
+	m_pHudLayer = UILayer::create();
+	this->addWorldChild(m_pHudLayer, 1000);
 
 	// the hitbox overlay (debug window "Hitboxes"): the outer bounds it draws carry a +15 offset, which its position takes off
 	dn = ax::DrawNode::create();
@@ -2854,6 +2936,9 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 		_glitter->setStartColor({c1.r / 255.f, c1.g / 255.f, c1.b / 255.f, 1.f});
 		_glitter->setEndColor({0.f, 0.f, 0.f, 1.f});
 	}
+	// PlayLayer::init (2.2091 0x5039e0): after the glitter, the debug draw node (m_debugDrawNode) and the hitbox trail's
+	// node, its child, exist for the whole level (shown by toggleDebugDraw)
+	createDebugDraw();
 	// "Attempt 1" label: bigFont, object layer z 1400 (above every level layer). PlayLayer::setupHasCompleted only - a
 	// LevelEditorLayer (edit view or playtest) has none
 	if (!_isEditor) _attemptLabel = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "Attempt 1");
@@ -2899,15 +2984,29 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 			const size_t last = levelStr.find_last_not_of(" \t\r\n");
 			levelStr = first == std::string::npos ? std::string() : levelStr.substr(first, last - first + 1);
 			if (!levelStr.empty() && levelStr.at(0) != 'k') levelStr = GJGameLevel::decompressLvlStr(levelStr);
+			// PlayLayer::init 0x5039e0: a main level's decompressed string is checked; other level types are not
+			if (!_isEditor && level->_levelType == 1)
+			{
+				_levelIntegrityOK = LevelTools::verifyLevelIntegrity(levelStr, level->_levelID);
+				if (!_levelIntegrityOK)
+				{
+					const auto ws = Director::getInstance()->getVisibleSize();
+					auto failed = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "Load Failed!");
+					failed->setPosition(ws.width * 0.5f, ws.height * 0.5f);
+					addChild(failed, 100);
+				}
+			}
 			_loadStr = std::move(levelStr);
 			{ scenetime::Scope _st("loadLevelBegin"); loadLevelBegin(_loadStr); }
 			if (std::string why; loadWouldRunOut(why)) abandonLoad(why);
 			if (!dontCreateObjects || _loadAbandoned)
 			{
 				scenetime::Scope _st("loadLevelObjects (all)");
-				try { loadLevelObjects(_loadObjData.size()); }
+				// PlayLayer::init (2.2091 0x504437): processCreateObjectsFromSetup until every object exists
+				// (the editor's load skips the hookable PlayLayer steps: GD's LevelEditorLayer loads without them)
+				try { while (_loadNext < _loadObjData.size()) { if (_isEditor) loadLevelObjects(createObjectsChunk()); else processCreateObjectsFromSetup(); } }
 				catch (const std::bad_alloc&) { abandonLoad("This level needs more memory than this device has free."); }
-				loadLevelEnd();
+				if (_isEditor) loadLevelEndBody(); else loadLevelEnd();
 			}
 			else
 				deferLoad = true;
@@ -2920,13 +3019,10 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 		// round(N / 1000) + 10)) a frame, then createObjectsFromSetupFinished; the layer stays hidden until done.
 		_loadingObjects = true;
 		setVisible(false);
-		const size_t n = _loadObjData.size();
-		const float div = std::min(100.f, std::round(static_cast<float>(n / 1000)) + 10.f);
-		const size_t chunk = std::max<size_t>(1, static_cast<size_t>(std::ceil(static_cast<float>(n) / div)));
-		schedule([this, chunk](float) {
+		schedule([this](float) {
 			{
-				scenetime::Scope _st(fmt::format("loadLevelObjects chunk {} at {}", chunk, _loadNext));
-				try { loadLevelObjects(chunk); }
+				scenetime::Scope _st(fmt::format("loadLevelObjects chunk at {}", _loadNext));
+				try { processCreateObjectsFromSetup(); }
 				catch (const std::bad_alloc&) { abandonLoad("This level needs more memory than this device has free."); }
 			}
 			if (_loadNext < _loadObjData.size())
@@ -2942,7 +3038,7 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 		}, "od_load_objects");
 		return true;
 	}
-	finishInit();
+	if (_isEditor) finishInitBody(); else finishInit();
 	return true;
 }
 
@@ -2950,6 +3046,11 @@ bool PlayLayer::init(GJGameLevel* level, bool useReplay, bool dontCreateObjects)
 void PlayLayer::finishInit()
 {
 	scenetime::mark("finishInit");
+	finishInitBody();
+}
+
+void PlayLayer::finishInitBody()
+{
 	flushLevelTeardown();   // (a quit level still being freed: done before this one runs)
 	GJGameLevel* level = getLevel();
 	// setupHasCompleted (2.2091 0x504a40-0x504a5e): updateLayerCapacity(m_level->m_capacityString), before any object
@@ -3039,11 +3140,7 @@ void PlayLayer::finishInit()
 									  object->getGameObjectType() != kGameObjectTypeDecoration;
 			if (object->_inExtendedList)
 				_extendedObjects.push_back(object);
-			int section = sectionForPos(object->gdSectionX());
-			object->_section = section - 1 < 0 ? 0 : section - 1;  // needed so MOVE re-bucketing doesn't index _sectionObjects[-1]
-			// a rod ball (excluded from the level length) can sit past the last section
-			if ((size_t)object->_section >= _sectionObjects.size()) _sectionObjects.resize(object->_section + 1);
-			_sectionObjects[object->_section].push_back(object);
+			addToSection(object);   // (PlayLayer::addObject's addToSection)
 
 			// an additive channel draws with {SRC_ALPHA, ONE} (:434866+): the main colour on the object's own sprite, the
 			// detail colour on its child sprites
@@ -3068,7 +3165,6 @@ void PlayLayer::finishInit()
 		scenetime::mark("visibility groups done");
 	}
 
-	m_pHudLayer = UILayer::create();
 	_musicMuted = GameManager::getInstance()->_bgVolume <= 0.f;   // setupHasCompleted :106283
 	// the level's sound effects (SFX triggers 3602, key 392) that this install does not have: fetch them now, during the
 	// start delay, as GD downloads a level's SFX before playing it (MusicDownloadManager::downloadSFX)
@@ -3135,7 +3231,7 @@ void PlayLayer::finishInit()
 	m_pPercentage->setPosition({winSize.width * 0.5f + 110.f, winSize.height - 8.f});
 	m_pPercentage->setAnchorPoint({0.f, 0.5f});
 	_decimalPercent = GameManager::getInstance()->getGameVariable("0126");
-	updateProgressbar();
+	if (!_isEditor) updateProgressbar(); else if (!isPlatformer()) updateProgressbarBody();
 	toggleProgressbar();
 
 	// the info label: chatFont, z 1000, anchored top-left at (5, H - 10), opacity 150, scale 0.5
@@ -3146,8 +3242,6 @@ void PlayLayer::finishInit()
 	_infoLabel->setOpacity(150);
 	_infoLabel->setScale(0.5f);
 	toggleInfoLabel();
-
-	this->addWorldChild(m_pHudLayer, 1000);
 
 	// ShaderLayer::init (:661569) + PC setupShader (0x481da0): the GL frame, a clock starting at 10000-10100 s
 	{
@@ -3256,12 +3350,13 @@ void PlayLayer::finishInit()
 	scenetime::mark("resetLevel");
 	resetLevel();
 	scenetime::mark("resetLevel done");
-	K1Export::dumpLevel(this, level ? level->_levelID : 0);   // OPENDASH_K1EXPORT only
+	if (!_isEditor) prepareMusic();   // setupHasCompleted (PlayLayer only): the level song loaded (paused) at its offset
+	updateProximityVolumeEffects();
 
 	setGameplayCursor(true);
 	_clickBetweenSteps = GameManager::getInstance()->getGameVariable("0177");
 	_clickOnSteps = GameManager::getInstance()->getGameVariable("0176");
-	// OPENDASH_LATTEST (tools/latency_test.py): injected presses, noclip; OPENDASH_LATTEST_CBF=0/1 forces Click Between Steps
+	// OPENDASH_LATTEST: injected presses, noclip; OPENDASH_LATTEST_CBF=0/1 forces Click Between Steps
 	if (odGetenv("OPENDASH_LATTEST"))
 	{
 		if (const char* c = odGetenv("OPENDASH_LATTEST_CBF")) _clickBetweenSteps = c[0] == '1';
@@ -3382,6 +3477,11 @@ void PlayLayer::stepStartDelay(float dt)
 		return;
 	}
 	_startDelayActive = false;
+	if (!_levelIntegrityOK)
+	{
+		onQuit();   // setupHasCompleted 0x504710: onQuit replaces startGame
+		return;
+	}
 	startGame();
 }
 
@@ -3698,11 +3798,11 @@ void PlayLayer::updateGame(float dt)
 	OdPool::get().wake();   // (the frame's parallel phases start: workers parked by the last visit spin again - OdPool::park)
 	if (!ax::g_axOdTickProbe) ax::g_axOdTickProbe = [] { return (int)GameObject::s_physTick; };   // (OPENDASH_FRAMETL)
 #ifdef __EMSCRIPTEN__
-	// web stutter probe (OPENDASH_WEB_FRAMELOG=1, tools/web_stutter.py): the camera x the previous frame drew, its frame
+	// web stutter probe (OPENDASH_WEB_FRAMELOG=1): the camera x the previous frame drew, its frame
 	// delta and the time, per rendered frame (Module.odFrameLog) and as Module.odCamX for a per-refresh observer
 	if (static const bool s_frameLog = odGetenv("OPENDASH_WEB_FRAMELOG") != nullptr; s_frameLog)
 		EM_ASM({ Module['odCamX'] = $0; if (Module['odFrameLog']) Module['odFrameLog'].push(performance.now(), $0, $1);
-				 if (Module['odMarks']) performance.mark('odf'); }, m_obCamPos.x, dt);   // (odf: tools/web_latency.py)
+				 if (Module['odMarks']) performance.mark('odf'); }, m_obCamPos.x, dt);
 #endif
 	VisualCapture::profilerStart();   // (no-op unless OPENDASH_PROFILE is set)
 	VisualCapture::profilerFrame(Director::getInstance()->getTotalFrames());
@@ -3794,7 +3894,7 @@ void PlayLayer::updatePerfless(float dt)
 	if (_replay.active)
 	{
 		VisualCapture::muteIfRequested();
-		// visual_compare: one fixed capture-clock frame (g_axFixedDelta) per rendered frame; a zero-delta frame (startGame) advances nothing, as in GD.
+		// frame captures: one fixed capture-clock frame (g_axFixedDelta) per rendered frame; a zero-delta frame (startGame) advances nothing, as in GD.
 		// OPENDASH_REPLAY_FFTO=<tick>: fixed virtual frames, 64 per rendered frame, up to that tick.
 		static const int ffTo = odGetenv("OPENDASH_REPLAY_FFTO") ? atoi(odGetenv("OPENDASH_REPLAY_FFTO")) : 0;
 		auto fastForward = [&] {
@@ -3821,6 +3921,40 @@ void PlayLayer::updatePerfless(float dt)
 		static const int pauseAt = odGetenv("OPENDASH_REPLAY_PAUSE_AT") ? atoi(odGetenv("OPENDASH_REPLAY_PAUSE_AT")) : 0;
 		// OPENDASH_REPLAY_REALDT: step by the real frame time like normal play (not deterministic)
 		static const bool realDt = odGetenv("OPENDASH_REPLAY_REALDT") != nullptr;
+		// OPENDASH_TEST_RESIZE=<tick>:<W>x<H>[,<tick>:<W>x<H>...]: resize the window once the replay reaches each tick
+		// (a window resize mid-level, at a reproducible point)
+		static std::vector<std::pair<int, ax::Vec2>> resizes = [] {
+			std::vector<std::pair<int, ax::Vec2>> v;
+			if (const char* e = odGetenv("OPENDASH_TEST_RESIZE"))
+			{
+				std::string s = e;
+				for (size_t at = 0; at < s.size();)
+				{
+					const size_t end = std::min(s.find(',', at), s.size());
+					int t = 0;
+					float w = 0.f, h = 0.f;
+					if (std::sscanf(s.substr(at, end - at).c_str(), "%d:%fx%f", &t, &w, &h) == 3) v.push_back({t, {w, h}});
+					at = end + 1;
+				}
+			}
+			return v;
+		}();
+		while (!resizes.empty() && _replay.tick >= resizes.front().first)
+		{
+			if (auto view = Director::getInstance()->getRenderView())
+				view->setWindowSize(resizes.front().second.x, resizes.front().second.y);
+			if (_replay.trace)
+				(*_replay.trace) << fmt::format("# resize at tick {}: window {}x{}\n", _replay.tick, resizes.front().second.x,
+												resizes.front().second.y);
+			resizes.erase(resizes.begin());
+		}
+		// (the trace notes each change of the visible size: when the level was laid out again)
+		if (static ax::Size shown; _replay.trace && odGetenv("OPENDASH_TEST_RESIZE") &&
+									!shown.equals(Director::getInstance()->getVisibleSize()))
+		{
+			shown = Director::getInstance()->getVisibleSize();
+			(*_replay.trace) << fmt::format("# visible {}x{} at tick {}\n", shown.width, shown.height, _replay.tick);
+		}
 		// (benchmarks: perf frames are not recorded before the fast-forward tick)
 		if (_replay.tick < ffTo)
 		{
@@ -3889,14 +4023,14 @@ void PlayLayer::replayBeginTick()
 			// one button drives both players in dual. A toggle flips the BUTTON: a
 			// control-locked player (2899 key 165) stays not-holding, so m_bIsHolding cannot tell press from release.
 			const bool down = _replay.held = !_replay.held;
-			if (down) _player1->pushButton();
-			else _player1->releaseButton();
+			if (down) _player1->pushJumpInput();
+			else _player1->releaseJumpInput();
 			if (_isDualMode)
 			{
 				// (unguarded, like GD handleButton: player 2 is spawned with player 1's
 				// buffered jump but not its held button, so its release must reach it whatever it thinks it holds)
-				if (down) _player2->pushButton();
-				else _player2->releaseButton();
+				if (down) _player2->pushJumpInput();
+				else _player2->releaseJumpInput();
 			}
 			buttonEdge(down);
 		}
@@ -3913,16 +4047,16 @@ void PlayLayer::applyButton(bool down)
 		// (guarded by the held-button map, GD m_holdingButtons: m_bIsHolding stays false while controls are locked, so a
 		// release made during a lock would be lost and the unlock would re-press a button that is up)
 		if (!_player1->_holdingJumpButton)
-			_player1->pushButton();
+			_player1->pushJumpInput();
 		if (_isDualMode)   // unguarded (see replayBeginTick)
-			_player2->pushButton();
+			_player2->pushJumpInput();
 	}
 	else
 	{
 		if (_player1->_holdingJumpButton)
-			_player1->releaseButton();
+			_player1->releaseJumpInput();
 		if (_isDualMode)
-			_player2->releaseButton();
+			_player2->releaseJumpInput();
 	}
 	buttonEdge(down);
 }
@@ -3971,7 +4105,7 @@ void PlayLayer::applyDirection(bool down, int button, bool player1)
 	// press in a two-player level, else 1 (gameEventTriggered(event, 0, n))
 	if (acted) gameEvent(down ? (button == 2 ? 71 : 73) : (button == 2 ? 72 : 74), 0, (two && p2) ? 2 : 1);
 	// ...then every button reaches the touch triggers while player 1 is alive (0x233ac2)
-	if (!_player1->isDead()) playerButton(down, player1);
+	if (!_player1->isDead()) _effectManager->playerButton(down, player1);
 	if (down) _taps++;   // +0x3080 counts every press
 }
 
@@ -4001,7 +4135,7 @@ void PlayLayer::handleButton(bool down, int button, bool isPlayer1)
 	else if (!_dualTouchTrigger) dualTouch = false;
 	if (!isPlayer1 && dualTouch)
 	{
-		if (!_player1->isDead()) playerButton(down, isPlayer1);
+		if (!_player1->isDead()) _effectManager->playerButton(down, isPlayer1);
 		if (down) _taps++;   // m_clicks (+0x3080)
 		return;
 	}
@@ -4036,7 +4170,7 @@ void PlayLayer::applyAnyButton(int button, bool down, bool player1)
 	};
 	if (player1 || !two) act(_player1);
 	if (_isDualMode && !_p2ButtonBlocked && (!player1 || !two)) act(_player2);
-	if (!_player1->isDead()) playerButton(down, player1);
+	if (!_player1->isDead()) _effectManager->playerButton(down, player1);
 	if (down) _taps++;
 }
 
@@ -4049,16 +4183,16 @@ void PlayLayer::handleJumpButton(bool down, bool player1)
 	if (down) _jumping = true;   // handleButton (2.2081 :138939): a jump press
 	if (player1 || !two)
 	{
-		if (down) { if (!_player1->_holdingJumpButton) _player1->pushButton(); }
-		else if (_player1->_holdingJumpButton) _player1->releaseButton();
+		if (down) { if (!_player1->_holdingJumpButton) _player1->pushJumpInput(); }
+		else if (_player1->_holdingJumpButton) _player1->releaseJumpInput();
 	}
 	if (_isDualMode && !_p2ButtonBlocked && (!player1 || !two))
 	{
-		if (down) _player2->pushButton();
-		else _player2->releaseButton();
+		if (down) _player2->pushJumpInput();
+		else _player2->releaseJumpInput();
 	}
 	if (player1) buttonEdge(down);
-	else if (!_player1->isDead()) playerButton(down, false);
+	else if (!_player1->isDead()) _effectManager->playerButton(down, false);
 }
 
 void PlayLayer::releaseAllDirections()
@@ -4140,7 +4274,7 @@ void PlayLayer::buttonEdge(bool down)
 	_buttonHeld = down;
 	// a press between ticks lands in the next physics tick = the harness's toggle at that tick (applied at its start)
 	if (!_replay.active) _recToggles.push_back(_inQueuedButton ? _recTick : _recTick + 1);
-	if (_player1 && !_player1->isDead()) playerButton(down, true);
+	if (_player1 && !_player1->isDead()) _effectManager->playerButton(down, true);
 }
 
 void PlayLayer::replayEndTick()
@@ -4152,14 +4286,14 @@ void PlayLayer::replayEndTick()
 				  p->getPositionY(), p->getYVel(), (int)p->isOnGround(), (int)p->m_bIsHolding, (int)p->_currentGamemode,
 				  p->getRotation(), p->_vehicleSize);
 	(*_replay.trace) << buf;
-	// ground / slope state (the gdcapture trace's "| og os ws sv st csy" columns)
+	// ground / slope state (the GD capture trace's "| og os ws sv st csy" columns)
 	std::snprintf(buf, sizeof(buf), "  slope og%d os%d ws%d sv%.3f st%d csy%.3f\n", (int)p->isOnGround(), (int)p->_onSlope, (int)p->_wasOnSlope,
 				  p->_slopeVelocity, (int)p->_isCurrentSlopeTop, p->_currentSlopeYVelocity);
 	(*_replay.trace) << buf;
-	// camera (bottom-left), the band edges in use and the gravity flag (tools/camera_check.py)
+	// camera (bottom-left), the band edges in use and the gravity flag
 	std::snprintf(buf, sizeof(buf), "  cam %.3f %.3f band %.1f %.1f up %d z%.4f a%.3f\n", m_obCamPos.x, m_obCamPos.y,
 				  _bandActive ? _bandBottom : 90.f, _bandActive ? _bandBottom + _bandHeight : 90.f, (int)p->isGravityFlipped(),
-				  cameraZoom(), cameraAngle());   // (zoom / angle: tools/camera_compare.py)
+				  cameraZoom(), cameraAngle());   // (z zoom, a angle)
 	(*_replay.trace) << buf;
 	if (_isDualMode)   // player 2 while dual (indented: the compare parser only reads tick lines)
 	{
@@ -4190,9 +4324,9 @@ void PlayLayer::replayFinish(const char* what, PlayerObject* p)
 	// The queue swaps scenes directly (no exit(), which is what stops the song in normal play), so the
 	// level's song and effects must be stopped here or every level's song keeps playing on top.
 	AudioEngine::stopAll();
+	_fa.stopEverything();
 	_songAudioID = -1;
 	_musicRunning = false;
-	_songResumePending = false;
 	GameToolbox::effectIds().clear();
 	auto& q = replayQueue();
 	if (!q.empty() && s_replayQueueIdx + 1 < q.size())
@@ -4228,15 +4362,15 @@ void PlayLayer::updateFrame(float dt)
 	}
 	// OPENDASH_AUTOHOLD: keep the button held (testing aid for hold/dash orbs).
 	if (odGetenv("OPENDASH_AUTOHOLD") && _player1 && !_player1->m_bIsHolding)
-		_player1->pushButton();
+		_player1->pushJumpInput();
 	// OPENDASH_AUTOCLICK: tap the button rhythmically (6 frames held / 6 released) — produces the
 	// fresh presses orbs need, unlike AUTOHOLD whose single press the first ground jump consumes.
 	if (odGetenv("OPENDASH_AUTOCLICK") && _player1)
 	{
 		static int s_clickN = 0;
 		int phase = (s_clickN++ / 6) % 2;
-		if (phase == 0 && !_player1->m_bIsHolding) _player1->pushButton();
-		else if (phase == 1 && _player1->m_bIsHolding) _player1->releaseButton();
+		if (phase == 0 && !_player1->m_bIsHolding) _player1->pushJumpInput();
+		else if (phase == 1 && _player1->m_bIsHolding) _player1->releaseJumpInput();
 	}
 	// OPENDASH_XLOG: print player/camera X every 30 frames (progress probe for crash hunting).
 	if (odGetenv("OPENDASH_XLOG") && _player1) {
@@ -4305,26 +4439,19 @@ void PlayLayer::updateFrame(float dt)
 	}
 	if (m_freezePlayer)
 	{
-		AudioEngine::pauseAll();
+		pauseAudio();
 		_resumeAudioPending = true;   // un-freezing resumes it
 		return;
 	}
-	else if (_resumeTimer <= 0 && (_resumeAudioPending || _songResumePending))
+	else if (_resumeTimer <= 0 && _resumeAudioPending && _gameStarted)
 	{
-		// tryResumeAudio (:430193): once the zero-delta frames have run out
-		if (_resumeAudioPending) AudioEngine::resumeAll();
-		if (_songAudioID != -1 && _player1->isDead()) AudioEngine::pause(_songAudioID);   // dead: the song stays paused
-		else if (_songResumePending && _songAudioID != -1)
-		{
-			AudioEngine::resume(_songAudioID);
-			_musicRunning = true;
-		}
+		// tryResumeAudio (GJBaseGameLayer::update 0x3406d0): once the zero-delta frames have run out (they only count down
+		// once the level has started)
+		resumeAudio();
 		_resumeAudioPending = false;
-		_songResumePending = false;
+		if (_player1->isDead() && !_ags.audioOnDeath && practiceAudioGate()) _fa.pauseMusicNotDontReset();   // (dead: it stays paused)
 	}
-	stepMusicFade(dt);
-	stepSongSegment(dt);   // a Song trigger's segment (key 410) ends the channel
-	stepAudioVoices(dt);   // SFX / extra music channels: segments, fades, Edit tweens
+	stepGameAudio(dt);
 
 	_lastFrameDt = dt;
 	_animClock += dt;   // GJBaseGameLayer +792 (not reset on respawn)
@@ -4395,6 +4522,7 @@ void PlayLayer::updateFrame(float dt)
 		{
 			_playTimer += dt;
 			_attemptTime += dt;   // PlayLayer::updateAttemptTime (Android 0x6f4e98), with the level clock
+			if (_attemptWallStart <= 0.0) _attemptWallStart = wallSeconds();
 		}
 		const int ticks = std::min((int)std::lround((double)modDt * 240.0), 240);
 		const float moveDt = 1.f / 240.f * (_timeWarp < 1.f ? _timeWarp : 1.f);
@@ -4520,6 +4648,7 @@ void PlayLayer::updateFrame(float dt)
 				{
 					_playTimer += static_cast<double>(static_cast<float>(baseStep / 60.f));
 					_attemptTime += static_cast<double>(static_cast<float>(baseStep / 60.f));   // updateAttemptTime
+					if (_attemptWallStart <= 0.0) _attemptWallStart = wallSeconds();
 				}
 			}
 			if (firstSub && half != 2)
@@ -4628,6 +4757,7 @@ void PlayLayer::updateFrame(float dt)
 
 			if (!(dualAtStart && _isDualMode))
 			{
+				if (half != 1) checkRepellPlayer();   // GJBaseGameLayer::update (0x3415bf): the tick's last half only
 				stepCamera(step);   // GD: updateTweenActions + updateCamera at the end of every substep
 				practiceUpdateEnd();
 				if (half != 1 && !frameDone()) { extraNext = true; goto substepEnd; }
@@ -4654,7 +4784,7 @@ void PlayLayer::updateFrame(float dt)
 			_player2->updateGroundRotation(step);
 			_prevMaxPortalY = gdMaxPortalY();
 			recordHitboxTrails();
-			checkRepellPlayer();   // after both players' collisions
+			if (half != 1) checkRepellPlayer();   // after both players' collisions (0x3415bf: the tick's last half only)
 			stepCamera(step);
 			practiceUpdateEnd();
 			if (half != 1 && !frameDone()) { extraNext = true; goto substepEnd; }
@@ -4697,6 +4827,7 @@ void PlayLayer::updateFrame(float dt)
 	updateFlip(dt);
 	this->updateVisibility(_lastFrameDt);
 	updateTextLabels();
+	if (_gameStarted && !resumeFrozen && modDt > 0.f) audioAfterStep(modDt);
 	_flipRestore = false;
 	// (a parked benchmark: the camera follows the parked position, not this frame's physics step: no view jitter)
 	if (g_parkActive)
@@ -4758,6 +4889,12 @@ void PlayLayer::lightningFlash(ax::Vec2 from, ax::Vec2 to, ax::Color32 color, fl
 	}
 }
 
+// GJBaseGameLayer::playerTouchedRing (0x31f5a0): the player's ring touch (PlayerObject::touchRing)
+void PlayLayer::playerTouchedRing(PlayerObject* player, GameObject* ring)
+{
+	player->touchRing(ring);
+}
+
 // GJBaseGameLayer::getPortalTarget (:422931): the linked orange portal, else a member of target group key 51 (the only one, or picked
 // with GD's LCG seed*214013+2531011, (seed>>16)&0x7FFF over 32767, 1.0 -> 0). The group holds the portal backs too (copyGroups).
 GameObject* PlayLayer::getPortalTarget(GameObject* portal)
@@ -4794,7 +4931,7 @@ void PlayLayer::checkCameraLimitAfterTeleport(PlayerObject* player, float margin
 	}
 }
 
-// GJBaseGameLayer::teleportPlayer (gd-ida-decomp.cpp:462274). Portal 747 keeps the
+// GJBaseGameLayer::teleportPlayer (:462274). Portal 747 keeps the
 // player's x and lands at the entrance's current y + key 54; every other form lands on the target's position.
 void PlayLayer::teleportPlayer(GameObject* portal, PlayerObject* player)
 {
@@ -4956,7 +5093,7 @@ void PlayLayer::updateTextLabels()
 			if (obj->coldc()._textKerning != 0)
 				obj->coldc()._textLabel->setAdditionalKerning(static_cast<float>(obj->coldc()._textKerning) / Director::getInstance()->getContentScaleFactor());
 			obj->cold()._labelValue = itemCount(obj->_itemID);
-			// LabelGameObject::createLabel -> updateLabelAlign (IDA :310875): a counter anchored at its left / right end
+			// LabelGameObject::createLabel -> updateLabelAlign (:310875): a counter anchored at its left / right end
 			if (obj->getID() == 1615)
 				obj->coldc()._textLabel->setAnchorPoint({obj->coldc()._labelAlign == 1 ? 0.f : obj->coldc()._labelAlign == 2 ? 1.f : 0.5f, 0.5f});
 			layerFor(obj)->addChild(obj->coldc()._textLabel, odLogicalZ(obj));
@@ -5217,7 +5354,7 @@ void PlayLayer::pickupItem(GameObject* item)
 	if (item) _pickedUpItems[item->coldc()._coinIndex] = item;
 }
 
-// GameObject::playDestroyObjectAnim, coin branch (gd-ida-decomp.cpp:622600) + playPickupAnimation (:621962)
+// GameObject::playDestroyObjectAnim, coin branch (:622600) + playPickupAnimation (:621962)
 void PlayLayer::playCoinDestroyAnim(GameObject* coin)
 {
 	const bool hasUniqueCoin = this->hasUniqueCoin(coin);
@@ -5377,6 +5514,7 @@ void PlayLayer::currencyWillExit()
 
 void PlayLayer::toggleGlitter(bool on)
 {
+	if (_isEditor) return;   // LevelEditorLayer keeps GJBaseGameLayer's empty toggleGlitter
 	if (GameManager::getInstance()->_performanceMode) return;   // toggleGlitter (:87779): not in Low Detail
 	_glitterEnabled = on;                                      // :87782 the +12028 byte
 	if (!_glitter) return;
@@ -5443,8 +5581,8 @@ ax::Color32 PlayLayer::getLightBG()
 	return lbg;
 }
 
-// Load this song's hand-authored beat timetable (GD LevelTools::getAudioString, extracted from
-// the game into audioEffects.json as { "<track>": "time~value~time~value~..." }).
+// Load this song's hand-authored beat timetable (GD LevelTools::getAudioString, kept
+// in audioEffects.json as { "<track>": "time~value~time~value~..." }).
 void PlayLayer::loadAudioEffectsTimeline()
 {
 	_audioFx.clear();
@@ -5473,7 +5611,7 @@ void PlayLayer::loadAudioEffectsTimeline()
 	GameToolbox::log("audio beat timetable: {} entries (track {})", (int)_audioFx.size(), key);
 }
 
-// AudioEffectsLayer::audioStep (IDA :329769, PC 0x84dd0): the song clock is the accumulated dt since resetAudioVars,
+// AudioEffectsLayer::audioStep (:329769, PC 0x84dd0): the song clock is the accumulated dt since resetAudioVars,
 // NOT the audio position; at most ONE entry per frame, strictly "entry time < clock"; practice pops without triggering
 void PlayLayer::audioStep(float dt)
 {
@@ -5504,7 +5642,7 @@ void PlayLayer::stepAudioTween(float realDt)
 	}
 }
 
-// AudioEffectsLayer::triggerEffect (IDA :329701, PC 0x84ed4-0x84fda, f32 compares): target = min(1.1, audioScale + value*0.2);
+// AudioEffectsLayer::triggerEffect (:329701, PC 0x84ed4-0x84fda, f32 compares): target = min(1.1, audioScale + value*0.2);
 // accepted while decaying or when it reaches the last target; restarts the tween from the current scale.
 void PlayLayer::triggerAudioEffect(float value)
 {
@@ -5597,11 +5735,11 @@ void PlayLayer::buildAudioEnvelope()
 	_audioEnvBuilt = true;
 }
 
-// FMODAudioEngine::update (PC 0x553c0, IDA :74799 + sub_2F35E8 :62965-63009): one detector step when the accumulated real dt reaches
+// FMODAudioEngine::update (PC 0x553c0, :74799 + sub_2F35E8 :62965-63009): one detector step when the accumulated real dt reaches
 // f32(1/60), remainder dropped. State is set once at level setup, never reset per attempt (the paused bus reads silence).
 void PlayLayer::stepMetering(float realDt)
 {
-	// under tools/gdcapture (FMOD master group muted) real GD's meter never steps: match the harness, not the audible game
+	// captures: with FMOD's master group muted real GD's meter never steps; match that, not the audible game
 	if (VisualCapture::enabled()) return;
 	if (_musicRunning) _songClock += realDt;
 	_meterAcc += realDt;
@@ -5665,11 +5803,16 @@ void PlayLayer::destroyPlayer(PlayerObject* player, GameObject* object)
 		if (_attempts < _replay.attempt) _replay.retrying = true;   // an earlier attempt: die and retry, no result
 		else replayFinish("DEAD", player);
 	}
-	_musicRunning = false;       // the song stops (GD pauses it): the meter reads silence
-	// destroyPlayer :93286-93297: pauseAllMusic + stopAllEffects (the song stays loaded; resetLevel repositions it)
-	if (_songAudioID != -1) AudioEngine::pause(_songAudioID);
-	for (const AudioVoice& v : _audioVoices)
-		if (v.music) AudioEngine::pause(v.audioId);
+	// destroyPlayer 0x512390: without the Options trigger's "audio on death" (575) every music without dontReset pauses
+	// (outside practice or with Practice Music Sync) and the effects stop; explode_11 unless 576 "no death sfx"
+	if (!_ags.audioOnDeath)
+	{
+		if (practiceAudioGate()) _fa.pauseMusicNotDontReset();
+		_fa.stopAllEffects();
+		GameToolbox::stopAllEffects();
+	}
+	if (!_ags.noDeathSFX) GameManager::fmodPlayEffect("explode_11.ogg", 1.f, 0.f, 0.65f);
+	_musicRunning = _fa.isMusicPlaying(0) && !_fa.allPaused;
 	player->playDeathEffect();   // fades the icon out (FadeTo 0.05, tag 4) instead of hiding it
 	// GJEffectManager::playerDied (:482265): the on-death triggers toggle their group, activating also spawns it; in
 	// practice mode gv 0212 "Skip Death Triggers" skips them and the extra respawn time (2.2091 destroyPlayer 0x5124a3)
@@ -5722,7 +5865,7 @@ void PlayLayer::destroyPlayer(PlayerObject* player, GameObject* object)
 		}
 		const float oldNormal = _level->_normalPercent, oldPractice = _level->_practicePercent;
 		const int oldOrb = _level->_orbCompletion, oldNp2 = _level->_newNormalPercent2;
-		_level->savePercentage(p, practice);                                   // :93240
+		_level->savePercentage(p, practice, _taps, attemptWallTime(), false);   // destroyPlayer 0x512390
 		if (_level->_levelType == 1 && !m_platformerMode)                       // reportPercentageForLevel (0x278580)
 			AchievementManager::reportPercentageForLevel(_level->_levelID, p, practice);
 		progressChanged = oldNormal != _level->_normalPercent || oldPractice != _level->_practicePercent ||
@@ -5866,7 +6009,7 @@ void PlayLayer::showNewBest(bool newReward, int orbs, int diamonds, bool demonKe
 				s->setScale(0.55f);
 				root->addChild(s);
 				if (!demonKey)
-					GameToolbox::playEffect("gold02.ogg");
+					GameManager::fmodPlayEffect("gold02.ogg");
 				const float lw = l->getContentSize().width * l->getScale();
 				const float x = orbs > 0 ? 40.f : -((lw + 1.f + s->getContentSize().width * s->getScale()) * 0.5f - lw * 0.5f);
 				l->setPosition(x + xShift, -62.f);
@@ -5883,7 +6026,7 @@ void PlayLayer::showNewBest(bool newReward, int orbs, int diamonds, bool demonKe
 				root->addChild(l);
 				s->setAnchorPoint({0.f, 0.5f});
 				root->addChild(s);
-				GameToolbox::playEffect("magicExplosion.ogg");
+				GameManager::fmodPlayEffect("magicExplosion.ogg");
 				const float lw = l->getContentSize().width * l->getScale();
 				const float x = diamonds > 0 ? -40.f : -((lw + 5.f + s->getContentSize().width * s->getScale()) * 0.5f - lw * 0.5f);
 				l->setPosition(x + xShift, -62.f);
@@ -5905,7 +6048,7 @@ void PlayLayer::showNewBest(bool newReward, int orbs, int diamonds, bool demonKe
 		{
 			m_pHudLayer->addChild(crl, 101);
 			if (demonKey)
-				GameToolbox::playEffect("secretKey.ogg");
+				GameManager::fmodPlayEffect("secretKey.ogg");
 			if (!noRetry)
 				crl->_delegate = [this](CurrencyRewardLayer*) { currencyWillExit(); };
 		}
@@ -5957,7 +6100,9 @@ void PlayLayer::updateCamera(float dt)
 	(void)player;
 
 	// camera shake: active while the duration is positive; it counts down by the frame time
-	const bool shaking = _shakeDuration > 0.f;
+	// (GJBaseGameLayer::update 0x3406d0 sets m_cameraShakeEnabled and counts down; updateCamera shakes with it)
+	_cameraShakeEnabled = _shakeDuration > 0.f;
+	const bool shaking = _cameraShakeEnabled;
 	_shakeClock += _lastFrameDt;
 	if (shaking)
 	{
@@ -6074,8 +6219,7 @@ void PlayLayer::updateCamera(float dt)
 	// position -(camera + shake) * zoom; the Camera Rotate angle is a local rotation about the world point under the centre.
 	{
 		const float z = cameraZoom();
-		setScale(z);
-		setPosition(-(this->m_obCamPos + shakeOff) * z);
+		applyCameraTransform(-(this->m_obCamPos + shakeOff) * z, z);
 		cameraFollow->setPosition(m_obCamPos + shakeOff);
 		cameraFollow->setScale(1.f / z);
 		if (_gradScreenBelow)
@@ -6180,16 +6324,28 @@ bool PlayLayer::ang0Bg(float floorScreen, float ceilScreen, float H, ax::Vec2 sh
 	return true;
 }
 
-// PlayLayer::updateInvisibleBlock (:91356-91440), called from updateVisibility (:96028): near-transparent around the
-// player, fading in towards the far right; the edge fade is getRelativeMod (:91303, k 0.014286 left / 0.02 right).
+// updateVisibility (2.2091 0x50ec37): the invisible-block arguments, (winW / 2 - 75) + 110, winW / 2 - 75, the screen right
+// past that - 90, winW / 2 - 105, and colour 1007 on a dark BG (channel 1000's sum under 150), else white
 void PlayLayer::updateInvisibleBlock(GameObject* obj)
+{
+	const auto win = ax::Director::getInstance()->getVisibleSize();
+	const float v16 = win.width * 0.5f - 75.f;
+	const float v18 = (win.width - (v16 + 110.f)) - 90.f;
+	const auto bg = _colorChannels.contains(1000) ? _colorChannels[1000].shown() : ax::Color32::white;
+	ax::Color32 a7 = ax::Color32::white;   // word_98116C
+	if (static_cast<float>(bg.r + bg.g + bg.b) < 150.f && _colorChannels.contains(1007)) a7 = _colorChannels[1007].shown();
+	updateInvisibleBlock(obj, v16 + 110.f, v16, v18, v16 - 30.f, a7);
+}
+
+// PlayLayer::updateInvisibleBlock (2.2091 0x50ee60), called from updateVisibility: near-transparent around the
+// player, fading in towards the far right; the edge fade is getRelativeMod (:91303, k 0.014286 left / 0.02 right).
+void PlayLayer::updateInvisibleBlock(GameObject* obj, float rightFadeBound, float leftFadeBound, float rightFadeWidth,
+									 float leftFadeWidth, ax::Color32 const& lbgColor)
 {
 	const auto win = ax::Director::getInstance()->getVisibleSize();
 	const float halfW = win.width * 0.5f;          // +11008 (zoom 1)
 	const float camLeft = m_obCamPos.x;            // +1028
 	const float camCentre = camLeft + halfW;       // +11004
-	const float v16 = win.width * 0.5f - 75.f;
-	const float v18 = (win.width - (v16 + 110.f)) - 90.f;
 
 	// a2[176] = +704 m_fadeMargin: a wide object is measured from its near edge - the getObjectTextureRect margin
 	// updateEdgeFade just refreshed (width/2 - 15 for a rotated rect wider than 30, kept once written)
@@ -6206,18 +6362,16 @@ void PlayLayer::updateInvisibleBlock(GameObject* obj)
 		rel = rel < 0.f ? 0.f : (rel > 1.f ? 1.f : rel);
 	}
 	const float v19 = rel * 255.f;
-	const bool le = px <= camLeft + (v16 + 110.f);
-	float a5 = le ? (v16 - 30.f) : v18;
-	const float v21 = le ? (camLeft + v16) - px : (px - camLeft) - (v16 + 110.f);
+	const bool le = px <= camLeft + rightFadeBound;
+	float a5 = le ? leftFadeWidth : rightFadeWidth;
+	const float v21 = le ? (camLeft + leftFadeBound) - px : (px - camLeft) - rightFadeBound;
 	if (a5 < 1.f) a5 = 1.f;
 	float v22 = v21 / a5;
 	v22 = v22 >= 1.f ? 1.f : (v22 <= 0.f ? 0.f : v22);
 	const float op = std::min((v22 * 0.95f + 0.05f) * 255.f, v19);
 	const float glow = std::min((v22 * 0.85f + 0.15f) * 255.f, v19);
 
-	const auto bg = _colorChannels.contains(1000) ? _colorChannels[1000].shown() : ax::Color32::white;
-	ax::Color32 a7 = ax::Color32::white;   // word_98116C
-	if (static_cast<float>(bg.r + bg.g + bg.b) < 150.f && _colorChannels.contains(1007)) a7 = _colorChannels[1007].shown();
+	const ax::Color32 a7 = lbgColor;
 	const float o = static_cast<float>(static_cast<uint8_t>(op)) / 255.f;
 	ax::Color32 col = _glowLightBG;   // +11040
 	if (o > 0.8f)
@@ -6236,8 +6390,7 @@ void PlayLayer::updateInvisibleBlock(GameObject* obj)
 	obj->_invisActive = true;
 }
 
-// GameObject::customSetup's m_intrinsicDontFade / m_isSolidColorBlock ids, read out of the PC 2.2081 binary by
-// emulating customSetup for every id (tools/gd_customsetup_emu.py).
+// GameObject::customSetup's m_intrinsicDontFade / m_isSolidColorBlock ids (PC 2.2081).
 bool PlayLayer::isIntrinsicDontFade(int id)
 {
 	switch (id)
@@ -7023,6 +7176,14 @@ void PlayLayer::generateVisibilityGroups()
 
 void PlayLayer::updateVisibility(float dt)
 {
+	// PlayLayer::updateVisibility (2.2091) reads AudioEffectsLayer::m_audioScale here, once for the whole pass (the
+	// editor has no AudioEffectsLayer)
+	if (!_isEditor) _audioScaleFrame = sampleAudioScale();
+	updateVisibilityBody(dt);
+}
+
+void PlayLayer::updateVisibilityBody(float dt)
+{
 	const float keep = _lastFrameDt;
 	_lastFrameDt = dt;
 	updateVisibility();
@@ -7139,6 +7300,17 @@ void PlayLayer::updateVisibility()
 	const ax::Rect viewRect = visibleWorldRect();   // the zoomed / turned view (Camera Zoom / Rotate)
 	int prevSection = floorf(viewRect.getMinX() / 100) - 2.0f;
 	int nextSection = ceilf(viewRect.getMaxX() / 100) + 1.0f;
+	{
+		// preUpdateVisibility (0x33f0f0): floor(min * factor) - 1 .. ceil(max * factor) + 1, each at least 0, with GD's
+		// section factors (x 0.01; y 0.01 in a platformer level or with dynamic height, else 0)
+		const float yf = (_levelSettings.platformer || _levelSettings.dynamicHeight) ? 0.01f : 0.f;
+		auto low = [](float v, float f) { const float t = floorf(fminf(v, 10000000.f) * f) - 1.f; return (int)(t < 0.f ? 0.f : t); };
+		auto high = [](float v, float f) { const float t = ceilf(fminf(v, 10000000.f) * f) + 1.f; return (int)(t < 0.f ? 0.f : t); };
+		m_leftSectionIndex = low(viewRect.getMinX(), 0.01f);
+		m_rightSectionIndex = high(viewRect.getMaxX(), 0.01f);
+		m_bottomSectionIndex = low(viewRect.getMinY(), yf);
+		m_topSectionIndex = high(viewRect.getMaxY(), yf);
+	}
 
 	// This frame's candidates: the sections around the camera, then (GD's second pass, :452853) the UI objects, tested
 	// against the screen box (0,0)-(W,H) (:452867): never culled unless group-toggled off. (Reused vector.)
@@ -9809,12 +9981,9 @@ void PlayLayer::playerWillSwitchMode(PlayerObject* player, GameObject* obj)
 	}
 }
 
-// GJBaseGameLayer::updateCamera (IDA :449342-450821), classic gameplay at zoom 1, per substep.
+// GJGameState::updateTweenActions + GJBaseGameLayer::updateCamera, classic gameplay at zoom 1, per substep.
 void PlayLayer::stepCamera(float a2)
 {
-	auto winSize = Director::getInstance()->getVisibleSize();
-	const float H = winSize.height;
-	PlayerObject* p = _player1;
 	const float sec = a2 / 60.f;
 
 	// GJGameState::updateTweenActions runs before updateCamera in the same substep (:469988-469990): the camera
@@ -9831,6 +10000,20 @@ void PlayLayer::stepCamera(float a2)
 		_groundFactor = _gfFrom + (_gfTo - _gfFrom) * ease(t, _gfRate);
 		if (t >= 1.f) _gfActive = false;
 	}
+	cameraSubstep(a2);
+}
+
+// GJBaseGameLayer::updateCamera (:449342-450821, 2.2091 0x345c60)
+void PlayLayer::cameraSubstep(float a2)
+{
+	auto winSize = Director::getInstance()->getVisibleSize();
+	const float H = winSize.height;
+	PlayerObject* p = _player1;
+	const float sec = a2 / 60.f;
+	auto ease = [](float t, float rate) {
+		t *= 2.f;
+		return t < 1.f ? 0.5f * powf(t, rate) : 1.f - 0.5f * powf(2.f - t, rate);
+	};
 	// the player's +2076 (hitGround / jumps write the position): the zoom floor pin
 	if (p->isOnGround()) _lastGroundedPosCam = p->getPosition();
 
@@ -9884,7 +10067,9 @@ void PlayLayer::startBandCamera(float center, float height, bool instant)
 	else if (gfDur > 0.f)
 	{
 		float f = std::max(0.f, _groundFactor);
-		if (f > 0.f) f = ((161.f - oldH * 0.5f) * f) / (161.f - height * 0.5f);
+		// (animateInDualGroundNew 0x31a690: the factor that keeps the floor node where it is, from the window height)
+		const float half = winSize.height * 0.5f;
+		if (f > 0.f) f = (((1.f - oldH * 0.5f) + half) * f) / ((1.f - height * 0.5f) + half);
 		_gfFrom = f; _gfTo = 1.f; _gfDur = gfDur; _gfElapsed = 0.f; _gfRate = 2.f; _gfActive = true;
 	}
 	// animateInDualGroundNew (:451120-451135): the band's centre becomes the static camera's Y (EaseInOut rate 2,
@@ -9900,7 +10085,6 @@ void PlayLayer::startBandCamera(float center, float height, bool instant)
 	_bandActive = true;
 	_bandCenter = center;
 	_bandHeight = height;
-	(void)winSize;
 }
 
 // animateOutGroundNew (:448965): ground factor -> 0 over 0.4 s (EaseInOut 1.5); the static Y is
@@ -9931,8 +10115,9 @@ void PlayLayer::updatePlayerBounds(PlayerObject* player)
 	player->setInnerBounds(Rect(c - Vec2(inner, inner) * 0.5f, Vec2(inner, inner)));
 }
 
-// getMinPortalY (IDA :420443): centre - (height/2)/zoom, at least 90; getMaxPortalY (:420494) = that + height/zoom. With a Static Camera
-// Y (+476 = _cf[119]) not owned by the band (+576) it is camera bottom + updateCameraBGArt's floor/ceiling node y (:420450-420466, :431201-431228).
+// getMinPortalY (0x31a980): centre - (height/2)/zoom, at least 90; getMaxPortalY (0x31aa60) = that + height/zoom. With a Static Camera
+// Y (+476 = _cf[119]) not owned by the band (+576) it is camera bottom + updateCameraBGArt's floor/ceiling node y, which is placed
+// from the window height H: floor (H/2 + 1 - h/2) * f, ceiling H - (H/2 + 1 - h/2) * f.
 bool PlayLayer::screenBand() const { return _cf[119] != 0.f && !_cb576; }
 float PlayLayer::gdMinPortalY() const
 {
@@ -9940,7 +10125,8 @@ float PlayLayer::gdMinPortalY() const
 	if (screenBand())
 	{
 		const float camY = m_obCamPos.y;
-		float node = (161.f - 0.5f * _bandHeight) * _groundFactor;
+		const float H = Director::getInstance()->getVisibleSize().height;
+		float node = (H * 0.5f + 1.f - 0.5f * _bandHeight) * _groundFactor;
 		const float floorY = (91.f - camY) * zoom;
 		if (node <= floorY) node = floorY;
 		const float v = camY + (node - 1.f) / zoom;
@@ -9953,7 +10139,10 @@ float PlayLayer::gdMaxPortalY() const
 {
 	const float zoom = _cf[82] > 0.f ? _cf[82] : 1.f;
 	if (screenBand())
-		return m_obCamPos.y + (320.f - (161.f - 0.5f * _bandHeight) * _groundFactor + 1.f) / zoom;
+	{
+		const float H = Director::getInstance()->getVisibleSize().height;
+		return m_obCamPos.y + (H - (H * 0.5f + 1.f - 0.5f * _bandHeight) * _groundFactor + 1.f) / zoom;
+	}
 	return gdMinPortalY() + _bandHeight / zoom;
 }
 
@@ -9972,7 +10161,7 @@ float PlayLayer::bandCeilPosY(PlayerObject* player)
 	return _ceiling->getPositionY() - (225.f + player->collisionHalfSize()) + m_fCameraYCenter - 12.f;
 }
 
-// GJBaseGameLayer::staticObjectsInRect (IDA :419454): solids, breakables and
+// GJBaseGameLayer::staticObjectsInRect (:419454): solids, breakables and
 // every slope (spike slopes too) whose rect meets `r`, from the sections around it and the extended list.
 void PlayLayer::staticSolidsInRect(const ax::Rect& r, std::vector<GameObject*>& out)
 {
@@ -9994,7 +10183,7 @@ void PlayLayer::staticSolidsInRect(const ax::Rect& r, std::vector<GameObject*>& 
 	for (GameObject* o : _extendedObjects) consider(o);
 }
 
-// GD spider test jump / surface / collect (IDA :154650-155230), in BOUNDS space (GD + 15),
+// GD spider test jump / surface / collect (:154650-155230), in BOUNDS space (GD + 15),
 // along the TRAVEL axis: y, or x when rotated (m_isSideways picks each rect half). Returns the new position (GD).
 float PlayLayer::spiderTeleportY(PlayerObject* player)
 {
@@ -10042,7 +10231,7 @@ float PlayLayer::spiderTeleportY(PlayerObject* player)
 	else    { aFrom = aOrigin + aSize - 2.f; aLen = hi - aFrom; }
 	if (aLen < 0.f) aLen = 0.f;
 	// solids: the FORWARD half of the box + 1 (mirrored when reversed, +1970); hazards: a vehicleSize*8 column centred on the
-	// player; retry: the box + 4. Platformer (+2336, IDA :154853): the whole box less a unit on each side.
+	// player; retry: the box + 4. Platformer (+2336, :154853): the whole box less a unit on each side.
 	const bool fullColumn = player->m_bIsPlatformer;
 	const float nLen = fullColumn ? cSize - 2.f : cSize * 0.5f + 1.f;
 	const float nFrom = fullColumn ? cOrigin + 1.f
@@ -10237,7 +10426,7 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 				if (trigger->_touchTriggered)
 				{
 					const bool inside = !trigger->_spawnTriggered && playerOuterBounds.intersectsRect(objBounds) && gdRotatedOverlap(player, obj);
-					// GJBaseGameLayer::playerTouchedTrigger (IDA :456782): a MULTI touch trigger (+1476) is re-armed only when the
+					// GJBaseGameLayer::playerTouchedTrigger (:456782): a MULTI touch trigger (+1476) is re-armed only when the
 					// player was not touching it on the previous tick (touch map, layer +992).
 					bool armed = !trigger->_wasTriggerActivated;
 					if (inside && trigger->_multiTriggered)
@@ -10375,7 +10564,7 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 					break;
 
 				case kGameObjectTypeSwingPortal:   // 41: switchToFlyMode(..., 41) (:420198)
-					if (_levelSettings.platformer) break;   // IDA :463816: there is no swing in platformer
+					if (_levelSettings.platformer) break;   // :463816: there is no swing in platformer
 					player->setPortalP(obj->getPosition());
 					player->setPortalObject(obj);
 
@@ -10387,7 +10576,7 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 					break;
 
 				case kGameObjectTypeWavePortal:
-					if (_levelSettings.platformer) break;   // IDA :463734: there is no wave in platformer
+					if (_levelSettings.platformer) break;   // :463734: there is no wave in platformer
 					player->setPortalP(obj->getPosition());
 					player->setPortalObject(obj);
 
@@ -10397,7 +10586,7 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 					{
 						player->spawnPortalCircle({255, 200, 0}, 50.f);
 						// toggleDartMode PC 0x39b15f-0x39b24c: fireColour1, object layer z 0
-						if (auto ring = CircleWave::create(0.4f, player->fireColor1(), 10.f, 60.f, false, false, 4.f))
+						if (auto ring = player->playEffects() ? CircleWave::create(0.4f, player->fireColor1(), 10.f, 60.f, false, false, 4.f) : nullptr)
 						{
 							ring->setPosition(obj->getPosition());
 							_objectLayer->addChild(ring, BaseGameLayer::kTrailLocalZ);
@@ -10489,7 +10678,7 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 
 				case kGameObjectTypeSpiderPad:
 				{
-					// Spider pad (3005, IDA PlayerObject::bumpPlayer :157048): no bump velocity, pre-flip by the
+					// Spider pad (3005, PlayerObject::bumpPlayer :157048): no bump velocity, pre-flip by the
 					// pad's facing, then the spider teleport; kills a robot boost.
 					player->setPortalP(obj->getPosition() - Vec2(0.f, 10.f));
 					player->setPortalObject(obj);
@@ -10529,7 +10718,7 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 					player->setPortalP(obj->getPosition());
 					player->setPortalObject(obj);
 
-					player->touchRing(obj);
+					playerTouchedRing(player, obj);
 					break;
 				case kGameObjectTypeTeleportPortal:
 					// collision case 0x1C (:463753): teleportPlayer, then
@@ -10553,8 +10742,8 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 					if (!obj->_shineDone) { obj->_shineDone = true; obj->playShineEffect(); }
 					// (the speed-change particle: updateTimeMod, when the queued speed is applied)
 					_queuedSpeedNoEffects = obj->_noEffects;
-					// GD queues the speed (+984) and applies it in updateTimeMod at the START of the next substep (IDA
-					// :469847): the rest of this tick's collisions still see the old speed
+					// GD queues the speed (+984) and applies it in updateTimeMod at the START of the next substep
+					// (:469847): the rest of this tick's collisions still see the old speed
 					switch (obj->getID())
 					{
 					case 201: _queuedSpeed = 0; break;
@@ -10614,7 +10803,7 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 					if (!obj->_destroyed) solids.push_back(obj);
 					break;
 				case kGameObjectTypeCollectible:
-					// collision case 0x1E (:463762), once per object: EffectGameObject::triggerObject type 30 (IDA :314857): pickup count
+					// collision case 0x1E (:463762), once per object: EffectGameObject::triggerObject type 30 (:314857): pickup count
 					// (clamped 0..9999), toggle of group 51 (+ spawn when turned on), points; then destroyObject.
 					if (!obj->_destroyed)
 					{
@@ -10648,6 +10837,9 @@ void PlayLayer::collisionCheckObjects(PlayerObject* player, std::vector<GameObje
 							spawnGroup(obj->coldc()._teleportTargetGroup, 0.f, 0.0);
 						destroyObject(obj);
 						if (!hasUniqueCoin(obj)) pickupItem(obj);   // GJBaseGameLayer::pickupItem (:420607)
+						// every coin of the run, collected before or not (0x31d670 into +0x3310): the user coins are counted
+						if (obj->getGameObjectType() == kGameObjectTypeUserCoin) ++_runUserCoins;
+						_runCoins.push_back(obj);
 					}
 					break;
 				default:
@@ -10671,12 +10863,12 @@ int PlayLayer::checkCollisions(PlayerObject* player, float dt, bool ignoreDamage
 		const auto gmode = player->_currentGamemode;
 		const bool flying = gmode == PlayerGamemodeShip || gmode == PlayerGamemodeUFO || gmode == PlayerGamemodeWave ||
 							gmode == PlayerGamemodeSwing;
-		// IDA :464691: the free camera (+689) skips the fly band entirely; a cube/robot is
+		// :464691: the free camera (+689) skips the fly band entirely; a cube/robot is
 		// bounded while the level is dual
 		const bool bounded = !_freeCameraMode && (flying || gmode == PlayerGamemodeBall || gmode == PlayerGamemodeSpider || _isDualMode);
 		const bool teleportedThisTick = player->_wasTeleported;   // +1168, consumed here
 		player->_wasTeleported = false;
-		// IDA :464708: in platformer the left edge is a wall at x -30 (x velocity stopped, player put back on it).
+		// :464708: in platformer the left edge is a wall at x -30 (x velocity stopped, player put back on it).
 		// m_isOutOfBounds: last check's value, cleared (2.2081 :131793); `oob` is this check's (cVar4).
 		const bool wasOOB = player->_isOutOfBounds;
 		player->_isOutOfBounds = false;
@@ -10695,7 +10887,7 @@ int PlayLayer::checkCollisions(PlayerObject* player, float dt, bool ignoreDamage
 		const float floorCenter = player->groundBoxHalf() + 90.f - player->groundMiniAdj();
 		if (y >= floorCenter || bounded)
 		{
-			// IDA :464731: y > miniAdj + m_maxGameplayY - out of bounds (2.2081 :131823)
+			// :464731: y > miniAdj + m_maxGameplayY - out of bounds (2.2081 :131823)
 			if (y > player->groundMiniAdj() + _maxGameplayY) oob = true;
 		}
 		else if (player->isGravityFlipped())
@@ -10769,7 +10961,7 @@ int PlayLayer::checkCollisions(PlayerObject* player, float dt, bool ignoreDamage
 						const float oldVy = static_cast<float>(player->getYVel());   // (fVar17)
 						const bool stick = !flipped && !ringHold && bandDelta != 0.f;
 						// one unit up while the camera zoom is still easing to its target (m_cameraZoom != the target,
-						// GJGameState +0x1a8 / +0x1ac; IDA :464838 v80)
+						// GJGameState +0x1a8 / +0x1ac; :464838 v80)
 						const float lift = (!push && ringHold && _cf[82] != _cf[83]) ? 1.f : 0.f;
 						player->setPositionY(bandFloor + lift);
 						if (push) pushDown();
@@ -10914,14 +11106,45 @@ int PlayLayer::checkCollisions(PlayerObject* player, float dt, bool ignoreDamage
 	return 0;
 }
 
+// GJBaseGameLayer::resetLevelVariables (2.2091 0x344fa0): the per-attempt variables of the layer. OpenDash resets the rest of
+// GD's list in resetLevel itself
+void PlayLayer::resetLevelVariables()
+{
+	_pauseCount = 0;           // GJBaseGameLayer::resetLevelVariables :462902
+	// resetLevelVariables (2.2091 0x23b741): m_playerStreakBlend back on, the players' streaks additive again (inlined
+	// updateStreakBlend(true))
+	if (!_playerStreakBlend)
+	{
+		_playerStreakBlend = true;
+		if (_player1) _player1->applyStreakBlend(true);
+		if (_player2) _player2->applyStreakBlend(true);
+	}
+	_levelTime = 0.0;          // resetLevelVariables (2.2081 :149777) m_levelTime
+	_unlinkDualGravity = false;   // resetLevelVariables 0x23b040 (+0x860)
+	updateSpecialLabels();        // resetLevelVariables (2.2081 :149730) - before updateAttempts: -3 shows the last count
+	// GJBaseGameLayer::resetLevelVariables (2.2081 :149777-149782): the queue is dropped unless platformer, then both
+	// players let go of every button (no events); the harness drives its own button state
+	if (!isPlatformer()) _queuedButtons.clear();
+	if (!_replay.active)
+	{
+		if (_player1) _player1->releaseAllButtons();
+		if (_player2) _player2->releaseAllButtons();
+		_buttonHeld = false;
+	}
+}
+
 void PlayLayer::resetLevel()
 {
 	// Practice mode: the last checkpoint goes back on after the reset (2.2081 resetLevel :404004-404007) and the level does not
 	// start (no reset-time triggers, start position or music, :404092). Outside practice only a platformer Checkpoint places one.
-	LevelCheckpoint* const ckpt = lastCheckpoint();
+	resetLevelBody(lastCheckpoint());
+}
+
+void PlayLayer::resetLevelBody(CheckpointObject* const ckpt)
+{
 	// a start position (2.2091 resetLevel 0x711020): its cached checkpoint (+0x37a0, taken when the music first started from
 	// it) or, the first time, the fast-forward (loadStartPosObject) - never over a practice checkpoint
-	LevelCheckpoint* spCkpt = nullptr;
+	CheckpointObject* spCkpt = nullptr;
 	if (!ckpt && _activeStartPos)
 		if (auto it = _startPosCheckpoints.find(_activeStartPos->_uniqueID); it != _startPosCheckpoints.end()) spCkpt = it->second.first;
 	const bool spFresh = !ckpt && _activeStartPos && !spCkpt;
@@ -10965,7 +11188,7 @@ void PlayLayer::resetLevel()
 	{
 		// the retry of an earlier attempt (OPENDASH_REPLAY_DIR/<id>-attempt.txt): the replayed attempt starts here
 		_replay.retrying = false;
-		if (_replay.held) { _replay.held = false; _player1->releaseButton(); if (_isDualMode) _player2->releaseButton(); buttonEdge(false); }
+		if (_replay.held) { _replay.held = false; _player1->releaseJumpInput(); if (_isDualMode) _player2->releaseJumpInput(); buttonEdge(false); }
 		if (_replay.dir != 0) { applyDirection(false, _replay.dir == 1 ? 2 : 3, true); _replay.dir = 0; }
 		if (_replay.dir2 != 0) { applyDirection(false, _replay.dir2 == 1 ? 2 : 3, false); _replay.dir2 = 0; }
 		_replay.dirNext = _replay.dir2Next = 0;
@@ -10976,28 +11199,10 @@ void PlayLayer::resetLevel()
 	}
 	_levelCompleted = false;   // resetLevel :105805
 	_playTimer = 0.0;          // :105896
-	_pauseCount = 0;           // GJBaseGameLayer::resetLevelVariables :462902
-	// resetLevelVariables (2.2091 0x23b741): m_playerStreakBlend back on, the players' streaks additive again (inlined
-	// updateStreakBlend(true))
-	if (!_playerStreakBlend)
-	{
-		_playerStreakBlend = true;
-		if (_player1) _player1->applyStreakBlend(true);
-		if (_player2) _player2->applyStreakBlend(true);
-	}
-	_levelTime = 0.0;          // resetLevelVariables (2.2081 :149777) m_levelTime
-	_unlinkDualGravity = false;   // resetLevelVariables 0x23b040 (+0x860)
-	updateSpecialLabels();        // resetLevelVariables (2.2081 :149730) - before updateAttempts: -3 shows the last count
+	resetLevelVariables();     // PlayLayer::resetLevel (0x518e39)
 	_taps = 0;                 // resetLevel :105832
-	// GJBaseGameLayer::resetLevelVariables (2.2081 :149777-149782): the queue is dropped unless platformer, then both
-	// players let go of every button (no events); the harness drives its own button state
-	if (!isPlatformer()) _queuedButtons.clear();
-	if (!_replay.active)
-	{
-		if (_player1) _player1->releaseAllButtons();
-		if (_player2) _player2->releaseAllButtons();
-		_buttonHeld = false;
-	}
+	_attemptWallStart = 0.0;   // (0x518c00)
+	_pausedWall = 0.0;
 	if (m_pHudLayer) { m_pHudLayer->enableMenu(); m_pHudLayer->toggleMenuVisibility(true); }   // :105831 (+ showEndLayer hid it)
 	_endCamStatic = false;   // the end flight's static camera Y (updateStaticCameraPos) is cleared with the camera state
 	_endCamTweening = false;
@@ -11028,6 +11233,8 @@ void PlayLayer::resetLevel()
 	// coins / rewards (resetLevelVariables :463046, :105803-105826): picked-up items, award flags, m_hasJumped, armed
 	// reset; stat "2" and m_attempts += 1 after updateAttempts (_attempts++, below); never saved by the harness
 	_pickedUpItems.clear();
+	_runUserCoins = 0;
+	_runCoins.clear();
 	_isNewStarLevel = false;
 	_orbsAwarded = 0;
 	_diamondsAwarded = 0;
@@ -11307,46 +11514,25 @@ void PlayLayer::resetLevel()
 	for (GroundLayer* ground : {_bottomGround, _ceiling})
 		ground->update(0.f);
 
-	// resetLevel (:105770-105779): stopAllEffects + pauseAudio (the song stays loaded), then preResumeGame (2 zero-delta frames,
-	// tryResumeAudio after them); none in the replay harness (exact tick timing).
-	GameToolbox::stopAllEffects();
-	stopAudioVoices(true, true);   // the effects + the Song trigger's extra channels
-	_songSpeed = 1.f;
-	_songVolTw.on = _songSpTw.on = false;
-	// what the last attempt's Song / Song Edit triggers set on channel 0 goes too: their volume, speed, end stop and
-	// fade, prepared songs, and the metering of a song file that is not the level's (startMusic replays the level song)
-	_musicVolume = 1.f;
-	_songStopAt = -1.f;
-	_songStopFade = 0.f;
-	_songStopping = false;
-	_musicFadeSeconds = 2.f;
-	_preparedSongs.clear();
-	if (_songAudioID != -1) AudioEngine::setPitch(_songAudioID, 1.f);
-	if (_songAudioPath != getLevel()->getAudioPath())
-	{
-		_useMetering = getLevel()->_songID != 0 || getLevel()->_officialSongID >= 20;
-		_audioEnvBuilt = false;
-	}
-	// only outside practice or with Practice Music Sync is the song paused (2.2081 :403823-403850); in a platformer
-	// level only the effect channels are (:403836-403849): the song plays on through the respawn
-	const bool practiceMusic = _isPracticeMode && !_practiceMusicSync;
+	// resetLevel 0x518c00: unless reset from the start the effects stop and the music pauses (outside practice or with
+	// Practice Music Sync; in a platformer level only the music without dontReset), then preResumeGame (2 zero-delta
+	// frames, tryResumeAudio after them; none in the replay harness: exact tick timing) and resetLevelVariables
 	const bool platformerReset = m_platformerMode;
-	if (_songAudioID != -1 && !practiceMusic && !platformerReset) AudioEngine::pause(_songAudioID);
-	if (!platformerReset) _musicRunning = false;
-	if (_gameStarted && !_replay.active)
+	if (!_resetFromStart)
 	{
-		_resumeTimer = 2;
-		_resumeAudioPending = true;
+		_fa.stopAllEffects();
+		GameToolbox::stopAllEffects();
+		if (practiceAudioGate())
+		{
+			if (platformerReset) _fa.pauseMusicNotDontReset();
+			else pauseAudio();
+		}
 	}
-	// resetLevel :105997 / 2.2081 :404092: the music only restarts once the game has started, and not onto a checkpoint (loadAudioState).
-	// :404150-404158: a platformer level is not started again here (+0x3258 m_started goes off, see the end).
+	resetAudioVariables();
+	if (_gameStarted && !_replay.active) _resumeTimer = 2;
+	// :404150-404158: a platformer level is not started again here (+0x3258 m_started goes off, see the end)
 	const bool wasStarted = _gameStarted || _platformerStartPending;
-	if (!platformerReset)
-	{
-		if (_gameStarted && !ckpt && !_activeStartPos) startMusic();   // (from a start position: after its fast-forward, below)
-	}
-	else
-		_gameStarted = false;
+	if (platformerReset) _gameStarted = false;
 
 	// AudioEffectsLayer::resetAudioVars (:329531, from resetLevel :105891): the FULL table back and
 	// time 0 - no song-offset skip, and the scale / goingDown / running tween are left alone.
@@ -11368,7 +11554,7 @@ void PlayLayer::resetLevel()
 	_camNoGridSnap = false;
 	_cameraInstant = true;   // setupLevelStart: updateDualGround(instant) - no ground/camera tweens
 	{
-		// GJBaseGameLayer::setupLevelStart (IDA :462751): a platformer level
+		// GJBaseGameLayer::setupLevelStart (:462751): a platformer level
 		// cannot START as a wave or a swing (neither exists in platformer - their portals are ignored too): a cube
 		PlayerGamemode startMode = _levelSettings.gamemode;
 		if (_levelSettings.platformer && (startMode == PlayerGamemodeWave || startMode == PlayerGamemodeSwing))
@@ -11388,9 +11574,9 @@ void PlayLayer::resetLevel()
 		p->setScaleY(p->_vehicleSize);   // updatePlayerScale (:147988): always positive; the gravity flip lives on the art layer
 		p->updatePlayerArt();
 	}
-	// resetLevelVariables (IDA :462939): m_disablePlayerSqueeze = !(setting || platformer)
+	// resetLevelVariables (:462939): m_disablePlayerSqueeze = !(setting || platformer)
 	_player1->_disablePlayerSqueeze = _player2->_disablePlayerSqueeze = !(_levelSettings.playerSqueeze || _levelSettings.platformer);
-	// resetPlayer (IDA :425077): player +2072 = kA45 ^ 1 (updateMove's brake once the input is let go of)
+	// resetPlayer (:425077): player +2072 = kA45 ^ 1 (updateMove's brake once the input is let go of)
 	_player1->_decreaseBoostSlide = _player2->_decreaseBoostSlide = !_levelSettings.decreaseBoostSlide;
 	// (:462937-462966) layer +1547 = kA40, forced on for a platformer level or the official (level type 1) level 22
 	// - Dash's own string has kA40 0 - and the players get +2497 = !that, +1169 = kA32, +1170 = kA42
@@ -11409,10 +11595,15 @@ void PlayLayer::resetLevel()
 		}
 	}
 	changePlayerSpeed(_levelSettings.speed);
-	// PlayLayer::resetLevel (IDA :105962, fresh start): checkSpawnObjects with the player at its start, BEFORE updateCamera(0) and
+	// PlayLayer::resetLevel (:105962, fresh start): checkSpawnObjects with the player at its start, BEFORE updateCamera(0) and
 	// tick 1: every trigger left of the start fires in the reset. The checkpoint base is recorded once here.
 	if (!ckpt && !ckptBaseValid()) captureCheckpointBase();
-	if (!ckpt && !_activeStartPos) firePositionTriggers(0.f);   // (a start position fast-forwards instead)
+	// (resetLevel: the Song / SFX triggers met here wait for startMusic)
+	if (!ckpt && !_activeStartPos)
+	{
+		_queueAudioTriggers = true;
+		firePositionTriggers(0.f);   // (a start position fast-forwards instead)
+	}
 	// PlayLayer::updateAttempts (2.2081 0x3b9ba0) runs AFTER checkSpawnObjects (:404124 vs :404088): the reset-time
 	// triggers read the PREVIOUS attempt count (getItemValue mode 5 = 0 on the first attempt)
 	updateAttempts();
@@ -11455,6 +11646,8 @@ void PlayLayer::resetLevel()
 		_lastRenderedCamY = m_obCamPos.y;
 		if (_gameStarted) startMusic();
 	}
+	updateProximityVolumeEffects();
+	if (!platformerReset && _gameStarted && !ckpt && !_activeStartPos) startMusic();
 	// GD's resetLevel camera snap is a full updateCamera(0): apply the snapped camera to the layer
 	// offset / ground / BG now, so the frame drawn right after the reset never shows a stale view
 	updateCamera(0.f);
@@ -11493,109 +11686,26 @@ void PlayLayer::resetLevel()
 			_gameStarted = true;
 		}
 	}
+	_queueAudioTriggers = false;   // (the queue keeps its triggers for startMusic)
+	_resumeAudioPending = true;
 	_resetFromStart = false;   // resetLevel :106010
 	toggleDebugDraw();   // resetLevel (2.2081 :403862-403866): the death's hitboxes go again
 	dtResetLevel(false);   // 2.2091 resetLevel (0x711020, after updateCamera): session, start %, held buttons
 	scheduleUpdate();
 }
 
-// PlayLayer::startMusic (:105384): the song from its offset (prepareMusic positions it, startMusic fades in, kA15).
-// A song kept from the last attempt is seeked in place, else created at the offset (setCurrentTime fails mid-load).
-void PlayLayer::startMusic()
-{
-	// 2.2091 PlayLayer::startMusic (Android 0x710ddc): from a start position the music's first start also takes the start
-	// position's checkpoint (+0x37a0), which every later respawn there loads instead of fast-forwarding again
-	if (_activeStartPos && !_startPosCheckpoints.contains(_activeStartPos->_uniqueID) && !_player1->isDead())
-		_startPosCheckpoints[_activeStartPos->_uniqueID] = {createCheckpoint(), _startPosSongTime};
-	// prepareMusic (2.2081 0x3ba8e0): the level song is loaded only outside practice mode or with Practice Music Sync
-	if (_isPracticeMode && !_practiceMusicSync) return;
-	// LevelEditorLayer::onPlaytest 0x3fe7e0: gv 0002 "Playtest Music" (the editor's own music button plays anyway)
-	if (_isEditor && !_editorMusicForced && !GameManager::getInstance()->getGameVariable("0002")) return;
-	if (_useMetering) buildAudioEnvelope();
-	const std::string song = getLevel()->getAudioPath();
-	// start offset + an active Jukebox NONG's start offset + FMODAudioEngine's m_musicOffset (2.209 0x64340: +0x26c,
-	// the Settings "Offset" in ms); from a start position the song starts where the fast-forward ended
-	const float spTime = _activeStartPos ? _startPosSongTime : _editorSongStart;
-	const float offset = _levelSettings.songOffset + spTime + (float)jukebox::startOffsetMsForSong(song) / 1000.f +
-						 (float)GameManager::getInstance()->_musicOffset / 1000.f;
-	bool ready = false;
-	// channel 0 still holding a Song trigger's file: the attempt starts the level's own song again, not the triggered
-	// one
-	if (_songAudioID != -1 && _songAudioPath != song)
-	{
-		AudioEngine::stop(_songAudioID);
-		_songAudioID = -1;
-	}
-	if (_songAudioID != -1)
-	{
-		const auto st = AudioEngine::getState(_songAudioID);
-		if (st == AudioEngine::AudioState::PAUSED || st == AudioEngine::AudioState::PLAYING)
-		{
-			AudioEngine::pause(_songAudioID);
-			ready = AudioEngine::setCurrentTime(_songAudioID, offset);   // false: still loading / not seekable
-		}
-		if (!ready)
-		{
-			AudioEngine::stop(_songAudioID);
-			_songAudioID = -1;
-		}
-	}
-	if (_songAudioID == -1 && !song.empty())
-	{
-		// (prepareMusic 0x3ba8e0: FMODAudioEngine::loadMusic(..., loop = +0x309e) - a platformer level's song loops)
-		_songAudioID = GameToolbox::playMusic(song, m_platformerMode, kLevelMusicGain, offset);
-		if (_songAudioID == AudioEngine::INVALID_AUDIO_ID) _songAudioID = -1;
-		if (_songAudioID != -1 && _editorMusicSpeed != 1.f) AudioEngine::setPitch(_songAudioID, songPitch());
-		_songAudioPath = song;
-	}
-	_songClock = offset;
-	_musicFade = 1.f;
-	_musicFadeDir = 0;
-	// :105404-105410: songOffset <= 0 and kA15 "Fade In" -> fadeInMusic(2.0)
-	if (_songAudioID != -1 && _levelSettings.songOffset <= 0.f && spTime <= 0.f && _levelSettings.fadeIn)
-		startMusicFade(+1);
-	applyMusicVolume();
-	// the song runs from now (first start) or when the 2 resume frames are over (respawn: update resumes it)
-	if (_songAudioID != -1)
-	{
-		if (_resumeTimer <= 0) AudioEngine::resume(_songAudioID);
-		else AudioEngine::pause(_songAudioID);
-	}
-	_songResumePending = _songAudioID != -1 && _resumeTimer > 0;
-	_musicRunning = _songAudioID != -1 && !_songResumePending;
-}
-
-// FMODAudioEngine::fadeInMusic / fadeOutMusic(2.0): a linear volume ramp of the song over 2 s
-void PlayLayer::startMusicFade(int dir)
-{
-	_musicFadeDir = dir;
-	_musicFadeSeconds = 2.f;
-	_musicFade = dir > 0 ? 0.f : 1.f;
-	applyMusicVolume();
-}
-
-void PlayLayer::stepMusicFade(float realDt)
-{
-	if (_musicFadeDir == 0) return;
-	_musicFade += (float)_musicFadeDir * realDt / (_musicFadeSeconds > 0.f ? _musicFadeSeconds : 2.f);
-	if (_musicFade >= 1.f) { _musicFade = 1.f; _musicFadeDir = 0; }
-	else if (_musicFade <= 0.f) { _musicFade = 0.f; _musicFadeDir = 0; }
-	applyMusicVolume();
-}
-
-void PlayLayer::applyMusicVolume()
-{
-	if (_songAudioID != -1)
-		AudioEngine::setVolume(_songAudioID,
-							   kLevelMusicGain * _musicVolume * GameManager::getInstance()->_bgVolume * _musicFade);
-}
-
 // ==================================== GD 2.2 song / sfx triggers ====================================
-// FMODAudioEngine::pitchForIdx (2.2081 win 0x569e0): semitones -> frequency ratio 2^(i/12), -12..12, else 1.
-static float gdPitchForIdx(int i)
+// FMODAudioEngine::pitchForIdx (0x5f550): semitones -12..12 -> GD's frequency ratio table (+2 is 1.12256205, not 2^(2/12)), else 1
+float gdPitchForIdx(int i)
 {
-	if (i == 0 || i < -12 || i > 12) return 1.f;
-	return std::pow(2.f, (float)i / 12.f);
+	static const uint32_t kBits[25] = {0x3f000000, 0x3f079c7d, 0x3f0facd6, 0x3f1837f0, 0x3f214518, 0x3f2adc08, 0x3f3504f3,
+									   0x3f3fc887, 0x3f4b2ff5, 0x3f5744fd, 0x3f6411f0, 0x3f71a1bf, 0x3f800000, 0x3f879c7d,
+									   0x3f8fb01d, 0x3f9837f0, 0x3fa14518, 0x3faadc08, 0x3fb504f3, 0x3fbfc887, 0x3fcb2ff5,
+									   0x3fd744fd, 0x3fe411f0, 0x3ff1a1bf, 0x40000000};
+	if (i < -12 || i > 12) return 1.f;
+	float f;
+	std::memcpy(&f, &kBits[i + 12], sizeof f);
+	return f;
 }
 
 // A cut of [startMs, endMs) of a sound file as a 16-bit WAV (cached in the temp dir), so a looping SFX / song segment
@@ -11654,360 +11764,16 @@ std::string PlayLayer::sfxSegmentFile(const std::string& path, int startMs, int 
 	return out;
 }
 
-// FMODAudioEngine::playEffectAdvanced (0x56f30) / startMusic (0x5a620): speed = setPitch(pitchForIdx(404)), volume capped at 2, start = setPosition(408 ms).
-// Non-looping stops (end - start) / speed s later with fades 409 / 411 ms; looping uses setLoopPoints(start, end) (fade in only).
-PlayLayer::AudioVoice* PlayLayer::startAudioVoice(const std::string& path, bool music, float speed, float volume, int startMs,
-												  int endMs, int fadeInMs, int fadeOutMs, bool loop)
-{
-	if (endMs > 0 && endMs <= startMs) return nullptr;
-	AudioVoice v;
-	v.music = music;
-	v.speed = speed > 0.f ? speed : 1.f;
-	v.vol = std::min(volume, 2.f);
-	v.fadeIn = fadeInMs > 0 ? fadeInMs * 0.001f : 0.f;
-	std::string file = path;
-	float startSec = startMs > 0 ? startMs * 0.001f : 0.f;
-	if (loop && (startMs > 0 || endMs > 0))
-	{
-		const std::string seg = sfxSegmentFile(path, startMs, endMs);
-		if (!seg.empty()) { file = seg; startSec = 0.f; }
-	}
-	else if (!loop)
-	{
-		if (endMs > 0)
-			v.length = (endMs - startMs) * 0.001f / v.speed;
-		v.fadeOut = fadeOutMs > 0 ? fadeOutMs * 0.001f : 0.f;
-		if (v.fadeOut > 0.f && v.length < 0.f) v.length = -2.f;   // to the file end: known once the file is loaded
-		if (!music && endMs > 0)
-		{
-			// a short SFX cut ends exactly (per-frame polling would overrun it by up to a frame)
-			const std::string seg = sfxSegmentFile(path, startMs, endMs);
-			if (!seg.empty()) { file = seg; startSec = 0.f; }
-		}
-	}
-	ax::AudioPlayerSettings st;
-	st.loop = loop;
-	st.volume = 0.f;
-	st.time = startSec;
-	v.audioId = AudioEngine::play2d(file, st);
-	if (v.audioId == AudioEngine::INVALID_AUDIO_ID) return nullptr;
-	if (!music) GameToolbox::effectIds().push_back(v.audioId);
-	AudioEngine::setPitch(v.audioId, v.speed);
-	_audioVoices.push_back(v);
-	stepAudioVoices(0.f);
-	return _audioVoices.empty() ? nullptr : &_audioVoices.back();
-}
+std::string gdSfxSegmentFile(const std::string& path, int startMs, int endMs) { return PlayLayer::sfxSegmentFile(path, startMs, endMs); }
 
-void PlayLayer::stepAudioVoices(float realDt)
-{
-	auto stepTween = [realDt](AudioTween& tw, float& val) {
-		if (!tw.on) return;
-		tw.t += realDt;
-		const float k = tw.dur > 0.f ? std::clamp(tw.t / tw.dur, 0.f, 1.f) : 1.f;
-		val = (tw.to - tw.from) * k + tw.from;
-		if (k >= 1.f) tw.on = false;
-	};
-	auto* gm = GameManager::getInstance();
-	for (size_t i = 0; i < _audioVoices.size();)
-	{
-		AudioVoice& v = _audioVoices[i];
-		if (AudioEngine::getState(v.audioId) == AudioEngine::AudioState::ERROR)   // finished / stopped
-		{
-			_audioVoices.erase(_audioVoices.begin() + i);
-			continue;
-		}
-		if (AudioEngine::getState(v.audioId) == AudioEngine::AudioState::PAUSED)   // the music is paused (death)
-		{
-			i++;
-			continue;
-		}
-		v.age += realDt;
-		stepTween(v.volTw, v.vol);
-		stepTween(v.spTw, v.speed);
-		if (v.length == -2.f)
-		{
-			const float d = AudioEngine::getDuration(v.audioId);
-			if (d > 0.f) v.length = (d - AudioEngine::getCurrentTime(v.audioId)) / v.speed + v.age;
-		}
-		if (v.length >= 0.f && v.age >= v.length)
-		{
-			AudioEngine::stop(v.audioId);
-			_audioVoices.erase(_audioVoices.begin() + i);
-			continue;
-		}
-		float env = 1.f;
-		if (v.fadeIn > 0.f) env *= std::clamp(v.age / v.fadeIn, 0.f, 1.f);
-		if (v.fadeOut > 0.f && v.length >= 0.f) env *= std::clamp((v.length - v.age) / v.fadeOut, 0.f, 1.f);
-		const float slider = v.music ? kLevelMusicGain * gm->_bgVolume : gm->_sfxVolume;
-		AudioEngine::setVolume(v.audioId, v.vol * env * slider);
-		AudioEngine::setPitch(v.audioId, v.speed);
-		i++;
-	}
-	// channel 0 (the level song): its updateChannel tweens
-	const float oldVol = _musicVolume, oldSp = _songSpeed;
-	stepTween(_songVolTw, _musicVolume);
-	stepTween(_songSpTw, _songSpeed);
-	if (_musicVolume != oldVol) applyMusicVolume();
-	if (_songSpeed != oldSp && _songAudioID != -1) AudioEngine::setPitch(_songAudioID, songPitch());
-}
-
-void PlayLayer::stopAudioVoices(bool music, bool effects)
-{
-	for (size_t i = 0; i < _audioVoices.size();)
-	{
-		if (_audioVoices[i].music ? music : effects)
-		{
-			AudioEngine::stop(_audioVoices[i].audioId);
-			_audioVoices.erase(_audioVoices.begin() + i);
-		}
-		else
-			i++;
-	}
-}
-
-// GJBaseGameLayer::applySFXEditTrigger (0x242130): key 417 (+0x7b8) / 414 (+0x787) stop; 419 (+0x7ba) tweens speed to pitchForIdx(404),
-// 418 (+0x7b9) volume to 406 (0 when absent, as customObjectSetup reads it) over key 10 s; duration <= 0 sets at once.
-void PlayLayer::applySFXEdit(AudioVoice* v, bool mainSong, EffectGameObject* t)
-{
-	const float dur = t->pF(10);
-	auto tween = [dur](AudioTween& tw, float cur, float to, float& val) {
-		if (dur <= 0.f) { tw.on = false; val = to; return; }
-		tw = {cur, to, 0.f, dur, true};
-	};
-	if (t->pB(417) || t->pB(414))
-	{
-		if (mainSong)
-		{
-			if (_songAudioID != -1) AudioEngine::stop(_songAudioID);
-			_songAudioID = -1;
-			_musicRunning = false;
-			_songResumePending = false;
-		}
-		else if (v)
-		{
-			AudioEngine::stop(v->audioId);
-			v->length = 0.f;   // removed on the next step
-		}
-		return;
-	}
-	if (t->pB(419))
-	{
-		const float to = gdPitchForIdx(t->pI(404));
-		if (mainSong) tween(_songSpTw, _songSpeed, to, _songSpeed);
-		else if (v) tween(v->spTw, v->speed, to, v->speed);
-	}
-	if (t->pB(418))
-	{
-		const float to = t->pF(406);
-		if (mainSong) tween(_songVolTw, _musicVolume, to, _musicVolume);
-		else if (v) tween(v->volTw, v->vol, to, v->vol);
-	}
-	if (mainSong)
-	{
-		applyMusicVolume();
-		if (_songAudioID != -1) AudioEngine::setPitch(_songAudioID, songPitch());
-	}
-}
-
-// GJBaseGameLayer::activateSongTrigger (0x2415c0) -> FMODAudioEngine::queueStartMusic / startMusic on channel key 432. Keys: 392 id,
-// 404 speed, 406 vol, 408-411 start/end/fades, 413 loop, 399 prep, 400 play prepared. Channel 0 is the level song; others are separate voices.
-void PlayLayer::songTrigger(EffectGameObject* t)
-{
-	const int channel = t->pI(432);
-	if (t->pB(400))
-	{
-		auto it = _preparedSongs.find(channel);
-		if (it == _preparedSongs.end()) return;
-		EffectGameObject* prep = it->second;
-		_preparedSongs.erase(it);
-		if (prep && prep != t) { _playingPrepared = true; songTrigger(prep); _playingPrepared = false; }
-		return;
-	}
-	if (t->pB(399) && !_playingPrepared)
-	{
-		_preparedSongs[channel] = t;
-		return;
-	}
-	const int songID = t->pI(392);
-	if (songID <= 0) return;
-	const std::string path = MusicDownloadManager::getInstance()->existingSongPath(songID);
-	if (path.empty()) return;   // real GD downloads the song first, then plays it
-	const int startMs = t->pI(408), endMs = t->pI(410), fadeInMs = t->pI(409), fadeOutMs = t->pI(411);
-	const bool timed = startMs > 0 || endMs > 0 || fadeInMs > 0 || fadeOutMs > 0;
-	const bool loop = timed ? t->pB(413) : true;
-	const float speed = gdPitchForIdx(t->pI(404));
-	const float volume = t->pF(406);
-	if (channel != 0)
-	{
-		for (size_t i = 0; i < _audioVoices.size(); i++)
-			if (_audioVoices[i].music && _audioVoices[i].channel == channel)
-			{
-				AudioEngine::stop(_audioVoices[i].audioId);
-				_audioVoices.erase(_audioVoices.begin() + i);
-				break;
-			}
-		if (AudioVoice* v = startAudioVoice(path, true, speed, volume, startMs, endMs, fadeInMs, fadeOutMs, loop))
-			v->channel = channel;
-		return;
-	}
-	if (_songAudioID != -1)
-	{
-		AudioEngine::stop(_songAudioID);
-		_songAudioID = -1;
-	}
-	_musicVolume = std::min(volume, 2.f);
-	_songVolTw.on = _songSpTw.on = false;
-	_songSpeed = speed;
-	const float start = startMs > 0 ? startMs * 0.001f : 0.f;
-	_songAudioID = GameToolbox::playMusic(path, loop, kLevelMusicGain * _musicVolume, start);
-	if (_songAudioID == AudioEngine::INVALID_AUDIO_ID) _songAudioID = -1;
-	_songAudioPath = path;
-	if (_songAudioID != -1) AudioEngine::setPitch(_songAudioID, songPitch());
-	_songClock = start;
-	_songStopAt = (!loop && endMs > 0) ? endMs * 0.001f : -1.f;
-	_songStopFade = fadeOutMs > 0 ? fadeOutMs * 0.001f : 0.f;
-	_songStopping = false;
-	// the authored fades are in ms; GD's own music fades (startMusic / level end) stay 2 s
-	_musicFadeDir = 0;
-	_musicFade = 1.f;
-	if (fadeInMs > 0) { _musicFadeSeconds = fadeInMs * 0.001f; startMusicFade(+1); }
-	else applyMusicVolume();
-	_songResumePending = false;
-	_musicRunning = _songAudioID != -1;
-	// the song changed: the metering envelope belongs to the old file
-	_audioEnvBuilt = false;
-	_useMetering = songID != 0 || (getLevel() && getLevel()->_officialSongID >= 20);
-}
-
-// GJBaseGameLayer::activateSongEditTrigger (0x241940): applySFXEditTrigger on the music channel key 432
-void PlayLayer::songEditTrigger(EffectGameObject* t)
-{
-	const int channel = t->pI(432);
-	if (channel == 0)
-	{
-		applySFXEdit(nullptr, true, t);
-		return;
-	}
-	for (AudioVoice& v : _audioVoices)
-		if (v.music && v.channel == channel)
-			applySFXEdit(&v, false, t);
-}
-
-// GJBaseGameLayer::activateSFXTrigger (0x241c50) -> GameManager::playSFXTrigger (0x17bcc0) -> playEffectAdvanced; voice kept under the
-// unique id (+0x768 map). Not modelled: 405 pitch-shift DSP, 407/502 reverb, 412 FFT, 434 min interval, 51 proximity.
-void PlayLayer::playSFX(EffectGameObject* t)
-{
-	const int sfxID = t->pI(392);
-	if (sfxID <= 0) return;
-	const std::string path = MusicDownloadManager::getInstance()->existingSFXPath(sfxID);
-	if (path.empty()) MusicDownloadManager::getInstance()->downloadSFX(sfxID);   // (GD: download, then play)
-	auto rnd = [] { return (float)GameToolbox::crand() / 32767.f; };   // MSVC rand(), consumed in GD's order
-	const int sIdx = t->pI(404);
-	float speed = gdPitchForIdx(sIdx);
-	float volume = t->pF(406);
-	const bool steps = t->pB(599);
-	if (const int var = t->pI(596); var > 0)
-	{
-		if (!steps)
-		{
-			const float lo = gdPitchForIdx(sIdx - var), hi = gdPitchForIdx(sIdx + var);
-			speed = rnd() * (hi - lo) + lo;
-		}
-		else
-		{
-			const float r = rnd();
-			speed = gdPitchForIdx((int)(std::round((r + r - 1.f) * (float)var) + (float)sIdx));
-		}
-	}
-	if (t->pI(597) > 0)   // the pitch variance: drawn (RNG order) but the pitch DSP is not modelled
-		(void)rnd();
-	if (const float var = t->pF(598); var > 0.f)
-	{
-		float r = rnd();
-		if (std::min((r + r - 1.f) * var + volume, 2.f) >= 0.f)
-		{
-			r = rnd();
-			volume = std::min((r + r - 1.f) * var + volume, 2.f);
-		}
-		else
-			volume = 0.f;
-	}
-	if (path.empty()) return;   // not in this build's library (GD downloads it on demand)
-	const bool loop = t->pB(413);
-	if (GameManager::getInstance()->_sfxVolume <= 0.f && !loop) return;   // playEffectAdvanced: effect volume 0 plays nothing
-	int uniqueId = 0;
-	if (t->pB(415)) uniqueId = t->pI(416) >= 1 ? t->pI(416) : -t->_uniqueID;
-	if (uniqueId != 0)
-	{
-		auto it = std::find_if(_audioVoices.begin(), _audioVoices.end(), [&](const AudioVoice& v) { return !v.music && v.uniqueId == uniqueId; });
-		if (it != _audioVoices.end())
-		{
-			if (!t->pB(420)) return;   // already playing, no override
-			AudioEngine::stop(it->audioId);
-			_audioVoices.erase(it);
-		}
-	}
-	AudioVoice* v = startAudioVoice(path, false, speed, volume, t->pI(408), t->pI(410), t->pI(409), t->pI(411), loop);
-	if (!v) return;
-	v->trigUid = t->_uniqueID;
-	v->uniqueId = uniqueId;
-	v->group = t->pI(455);
-}
-
-// GJBaseGameLayer::activateSFXEditTrigger (0x241e50): edit the channels started by every SFX trigger (3602) in
-// group key 457, the channels of sfx group key 455, and the channel with unique id key 416.
-void PlayLayer::sfxEditTrigger(EffectGameObject* t)
-{
-	if (const int g = t->pI(457); g > 0)
-	{
-		auto it = _groups.find(std::clamp(g, 0, 9999));
-		if (it != _groups.end())
-		{
-			std::set<int> uids;
-			for (GameObject* o : it->second._objects)
-				if (o && o->getID() == 3602) uids.insert(o->_uniqueID);
-			for (AudioVoice& v : _audioVoices)
-				if (!v.music && uids.count(v.trigUid)) applySFXEdit(&v, false, t);
-		}
-	}
-	if (const int sg = t->pI(455); sg > 0)
-		for (AudioVoice& v : _audioVoices)
-			if (!v.music && v.group == sg) applySFXEdit(&v, false, t);
-	if (const int u = t->pI(416); u > 0)
-		for (AudioVoice& v : _audioVoices)
-			if (!v.music && v.uniqueId == u) applySFXEdit(&v, false, t);
-}
-
-// The Song trigger's segment end: GD stops the channel at key 410's time (after key 411's fade).
-void PlayLayer::stepSongSegment(float realDt)
-{
-	(void)realDt;
-	if (_songStopAt < 0.f || _songAudioID == -1) return;
-	// the engine's own position (the metering clock only runs on levels that drive the beat pulse)
-	const float played = AudioEngine::getCurrentTime(_songAudioID);
-	if (played <= 0.f && _songClock <= 0.f) return;
-	if ((played > 0.f ? played : _songClock) < _songStopAt) return;
-	if (!_songStopping && _songStopFade > 0.f)
-	{
-		_songStopping = true;
-		_musicFadeSeconds = _songStopFade;
-		startMusicFade(-1);
-		return;
-	}
-	if (_songStopping && _musicFade > 0.f) return;   // still fading
-	AudioEngine::stop(_songAudioID);
-	_songAudioID = -1;
-	_songStopAt = -1.f;
-	_musicRunning = false;
-}
-
-// PlayLayer::resetLevelFromStart (2.2081 0x3b8d10): every checkpoint goes and the music stops (FMOD channel 0 / the
-// queued song lists), then the reset from the very start (+0x3231)
+// PlayLayer::resetLevelFromStart (2.2091 0x518a50): every checkpoint goes and the music stops, then the reset from the
+// very start (+0x3329)
 void PlayLayer::resetLevelFromStart()
 {
 	removeAllCheckpoints();
 	removePendingCheckpoint();
 	stopPracticeMusic();   // (FMOD's music channel holds the practice music in practice mode)
+	if (practiceAudioGate()) _fa.stopAllMusic(true);   // 0x518a50: the music group stops, its volume / pitch maps go
 	_resetFromStart = true;   // :107431
 	resetLevel();
 }
@@ -12240,6 +12006,25 @@ bool PlayLayer::loopSkippable(float pendingDt)
 }
 static const bool s_loopSkipHook = (ax::g_axLoopSkippable = &PlayLayer::loopSkippable, true);
 
+// the web frame pacing (Application-wasm.cpp): the Director delta is scaled by the scheduler's time scale over the applied
+// warp before getModifiedDelta rounds it
+bool PlayLayer::stepCarry(double& stepSec, double& carrySec)
+{
+	PlayLayer* pl = s_current;
+	if (!pl || !pl->isRunning() || pl->_isEditor || pl->_loadingObjects || !pl->_gameStarted || pl->_isPaused ||
+		pl->m_freezePlayer || pl->_exitStarted || pl->_appliedWarp <= 0.f)
+		return false;
+	const double scale = (double)(Director::getInstance()->getScheduler()->getTimeScale() / pl->_appliedWarp);
+	if (scale <= 0.0) return false;
+	stepSec = 0.00416666688 / scale;
+	carrySec = pl->_modDtCarry / scale;
+	return true;
+}
+#ifdef __EMSCRIPTEN__
+namespace ax { extern bool (*g_axStepCarry)(double&, double&); }
+static const bool s_stepCarryHook = (ax::g_axStepCarry = &PlayLayer::stepCarry, true);
+#endif
+
 // the rest of any pending teardown, now (a level about to start must not share its frames with it)
 void PlayLayer::flushLevelTeardown()
 {
@@ -12343,6 +12128,28 @@ void PlayLayer::showRetryLayer()
 	retry->showLayer(GameManager::getInstance()->getGameVariable("0168"));
 }
 
+void PlayLayer::setPosition(const ax::Vec2& pos)
+{
+	_outerPos = pos;
+	applyCameraTransform(_cameraPos, _cameraScale);
+}
+
+void PlayLayer::setScale(float scale)
+{
+	_outerScale = scale;
+	applyCameraTransform(_cameraPos, _cameraScale);
+}
+
+// the outer transform scales about the window centre (GD's CCLayer anchor); this node's anchor stays at its origin
+void PlayLayer::applyCameraTransform(const ax::Vec2& pos, float scale)
+{
+	_cameraPos = pos;
+	_cameraScale = scale;
+	const ax::Vec2 centre = getContentSize() / 2.f;
+	BaseGameLayer::setScale(_outerScale * scale);
+	BaseGameLayer::setPosition(_outerPos + centre * (1.f - _outerScale) + pos * _outerScale);
+}
+
 // PlayLayer::pauseGame (:93439-93474)
 void PlayLayer::pauseGame(bool unfocused)
 {
@@ -12350,23 +12157,24 @@ void PlayLayer::pauseGame(bool unfocused)
 	if (!canPauseGame() || _isPaused)   // AppDelegate +9: already paused
 		return;
 	_isPaused = true;                   // +12031
+	_pauseWallStart = wallSeconds();    // pauseGame 0x51a370
 	dtFlushCells();                     // 2.2091 pauseGame (0x6f71e8)
 	dtCommitPlaytime();
 	// processQueuedButtons + releaseAllButtons (player 1; OpenDash mirrors its input to player 2)
-	_player1->releaseButton();
-	if (_isDualMode) _player2->releaseButton();
+	_player1->releaseJumpInput();
+	if (_isDualMode) _player2->releaseJumpInput();
 	releaseAllDirections();
 	_queuedButtons.clear();
 	_buttonHeld = false;
 	_jumpPointersHeld.clear();   // (the pause menu takes the touches / keys that end now)
 	_jumpKeysHeld.clear();
-	AudioEngine::pauseAll();            // GJBaseGameLayer::pauseAudio (:430103)
+	pauseAudio();                       // GJBaseGameLayer::pauseAudio 0x340330
 	_resumeAudioPending = false;
 	m_pHudLayer->toggleMenuVisibility(false);
 	setGameplayCursor(false);
 	setSubtreePaused(this, true);       // vtable +352: onExit
-	// PauseLayer::create: GD adds it at z 10 of the PlayLayer's parent; here in the screen-locked HUD (camera scrolls)
-	m_pHudLayer->addChild(PauseLayer::create(unfocused), 10000);
+	// PauseLayer::create, added at z 10 of the PlayLayer's parent (the scene)
+	getParent()->addChild(PauseLayer::create(unfocused), 10);
 }
 
 // PlayLayer::resume (:93497-93568)
@@ -12384,12 +12192,13 @@ void PlayLayer::resume()
 	if (_clickBetweenSteps || _clickOnSteps)
 		GameToolbox::startInputTimestamps();
 	_isPaused = false;
+	_pausedWall = wallSeconds() - _pauseWallStart + _pausedWall;   // resume 0x51aa00
 	setSubtreePaused(this, false);      // vtable +344: onEnter
 	// 2.209 PlayLayer::resume 0x517004: "Disable Player/Wave Trail" from the pause menu stops the streaks at once
 	_player1->applyTrailDisable();
 	if (_isDualMode && _player2) _player2->applyTrailDisable();
-	_player1->releaseButton();
-	if (_isDualMode) _player2->releaseButton();
+	_player1->releaseJumpInput();
+	if (_isDualMode) _player2->releaseJumpInput();
 	releaseAllDirections();
 	m_pHudLayer->toggleMenuVisibility(true);
 	setGameplayCursor(true);
@@ -12399,16 +12208,25 @@ void PlayLayer::resume()
 void PlayLayer::resumeAndRestart(bool fromStart)
 {
 	// (2.2081 0x3ba3c0: the audio is reset outside practice mode or with Practice Music Sync)
-	if (!_isPracticeMode || _practiceMusicSync)
+	// 0x51a750: resetAudio, or in a platformer level restarted from a checkpoint stopAllEffects + stopAllMusic(false) (the
+	// dontReset songs play on)
+	if (practiceAudioGate())
 	{
-		AudioEngine::stopAll();          // GJBaseGameLayer::resetAudio
+		if (fromStart || !isPlatformer()) resetAudio();
+		else
+		{
+			_fa.stopAllEffects();
+			GameToolbox::stopAllEffects();
+			_fa.stopAllMusic(false);
+		}
+		_musicPrepared = false;
 		_musicMuted = GameManager::getInstance()->_bgVolume <= 0.f;
 	}
 	_isPaused = false;
 	_resumeTimer = 0;
 	_resumeAudioPending = false;
-	_player1->releaseButton();
-	if (_isDualMode) _player2->releaseButton();
+	_player1->releaseJumpInput();
+	if (_isDualMode) _player2->releaseJumpInput();
 	releaseAllDirections();
 	m_pHudLayer->toggleMenuVisibility(true);
 	setGameplayCursor(true);
@@ -12444,15 +12262,12 @@ void PlayLayer::setEditorSpeeds(float timeSpeed, float musicSpeed)
 	_editorTimeSpeed = timeSpeed;
 	_editorMusicSpeed = musicSpeed;
 	_timeSpeedPending = true;
-	if (_songAudioID != -1) AudioEngine::setPitch(_songAudioID, songPitch());
 }
 
 
 void PlayLayer::setMusicVolume(float volume)
 {
-	GameManager::getInstance()->_bgVolume = volume;
-	if (_songAudioID != -1)
-		applyMusicVolume();
+	GameManager::getInstance()->_bgVolume = volume;   // (the music channels take it on the next update)
 }
 
 // PlayLayer::createObjectsFromSetupFinished (:102161-102172): the end of the level (= the end portal
@@ -12470,7 +12285,7 @@ float PlayLayer::getCurrentPercent() const
 {
 	// 2.2091 PC 0x512300: a platformer level's percentage is the Progress trigger's (GJEffectManager +0x3f0)
 	if (isPlatformer()) return (float)_platformerProgress;
-	// IDA getCurrentPercent: with a level timestamp (+784) it is the processCommands tick count (+824) over it
+	// getCurrentPercent: with a level timestamp (+784) it is the processCommands tick count (+824) over it
 	float p = (_level && _level->_timestamp > 0) ? ((float)_tickCount / (float)_level->_timestamp) * 100.f
 												 : (_player1->getPositionX() / levelLength()) * 100.f;
 	if (p <= 0.f) p = 0.f;
@@ -12496,6 +12311,23 @@ void PlayLayer::relayoutForWindow()
 	if (_bottomGround) _bottomGround->scaleGround(z);
 	if (_ceiling) _ceiling->scaleGround(z);
 	if (_mg && _mg->m_scale != 0.f) _mg->scaleGround(_mg->m_scale);
+	// the band takes the new extra height at once, about its centre (the bottom at least 90, as updateDualGround)
+	if (_bandActive)
+	{
+		const float extra = tallSurfaceExtra();
+		if (extra != s_bandExtra)
+		{
+			const float h = _bandHeight - s_bandExtra + extra;
+			s_bandExtra = extra;
+			float bottom = _bandCenter - h * 0.5f;
+			if (bottom <= 90.f) bottom = 90.f;
+			_bandBottom = bottom;
+			_pendingBandHeight = h;
+			m_fCameraYCenter = bottom + h * 0.5f;
+			_spiderBandBottom = bottom;
+			startBandCamera(bottom + h * 0.5f, h, true);
+		}
+	}
 	// the shader target is the GL frame
 	auto* view = Director::getInstance()->getRenderView();
 	const ax::Size frame = view ? view->getFrameSize() : win;
@@ -12525,7 +12357,7 @@ void PlayLayer::toggleProgressbar()
 	m_pPercentage->setVisible(label);
 	m_pPercentage->setPositionX(offset + w * 0.5f);
 	m_pPercentage->setAnchorPoint({bar || isPlatformer() ? 0.f : 0.5f, 0.5f});
-	updateProgressbar();
+	if (!_isEditor) updateProgressbar(); else if (!isPlatformer()) updateProgressbarBody();
 	if (isPlatformer() && label) updatePlatformerTime();
 }
 
@@ -12541,6 +12373,11 @@ void PlayLayer::updateProgressbar()
 {
 	if (isPlatformer())
 		return;
+	updateProgressbarBody();
+}
+
+void PlayLayer::updateProgressbarBody()
+{
 	const float pct = getCurrentPercent();
 	const float f = pct <= 0.01f ? 0.0001f : pct / 100.f;
 	float w = _progressWidth;
@@ -12636,200 +12473,13 @@ void PlayLayer::tickPauseCount()
 	}
 }
 
-// the one-shot keybind actions held down (action -> the key that fired it): cleared when that key goes up
-static std::unordered_map<int, int>& heldActionKeys()
-{
-	static std::unordered_map<int, int> m;
-	return m;
-}
-
+// the keyboard reaches the UILayer as GD's does (UILayer::keyDown / keyUp -> handleKeypress); F stays OpenDash's debug
+// overlay
 void PlayLayer::onKeyPressed(EventKeyboard::KeyCode keyCode, Event* event)
 {
 	if (_loadingObjects) return;
-	// GJKeybindManager (2.209 binds): the pressed key with the modifiers held -> the actions it fires. Only the
-	// gameplay actions OpenDash has are dispatched here; F stays OpenDash's debug overlay and Escape the GD hard key.
-	const int vk = GameToolbox::vkForKeyCode(keyCode);
-	bool ctrl = false, alt = false, shift = false;
-	GameToolbox::modifiersDown(ctrl, alt, shift);
-	const std::vector<int> actions = vk ? GJKeybindManager::sharedState()->actionsForKey(GJKeybindManager::keyWithModifiers(vk, ctrl, alt, shift))
-										: std::vector<int>{};
-	bool jump = false;
-	// (the one-shot actions fire on the press only - a held key's auto-repeat comes through here again)
-	for (int action : actions)
-	{
-		if (action > 0x2717)
-		{
-			if (heldActionKeys().contains(action)) continue;
-			heldActionKeys()[action] = vk;
-		}
-		switch (action)
-		{
-		case 0x2711:   // Jump P1
-		case 0x2712:   // Jump P2 (OpenDash's applyButton drives both players in dual mode)
-			jump = true;
-			break;
-		case 0x2713:   // Move Left P1
-		case 0x2714:   // Move Right P1
-		case 0x2715:   // Move Left P2
-		case 0x2716:   // Move Right P2
-			// GJBaseGameLayer::handleKeypress -> handleButton(down, 2 / 3, isPlayer1); a held key's auto-repeat is not a
-			// new press (the held map already has it)
-			if (isPlatformer())
-			{
-				const int button = (action == 0x2713 || action == 0x2715) ? 2 : 3;
-				const bool p1 = action == 0x2713 || action == 0x2714;
-				PlayerObject* p = (p1 || !_levelSettings.twoPlayer) ? _player1 : _player2;
-				const bool held = button == 2 ? p->_heldLeft : p->_heldRight;
-				if (!held && !queueButton(true, false, vk, button, p1)) handleButton(true, button, p1);
-			}
-			break;
-		// UILayer::handleAction (Android 2.2091 0x6f0d40) for the rest: the key-down edge only; several show a text alert
-		// (UILayer::showTextAlert: "<name>: On" / "Off")
-		case 0x2719:   // Pause (UILayer::onPause, as Escape)
-			m_pHudLayer->onPause();
-			break;
-		case 0x271a:   // Restart Level (canPauseGame: resetUINodeState, resetLevel - in practice mode onto the last checkpoint)
-			if (canPauseGame())
-			{
-				m_pHudLayer->resetUINodeState();
-				resetLevel();
-			}
-			break;
-		case 0x271b:   // Full Reset (canPauseGame: resetUINodeState, PlayLayer::fullReset)
-			if (canPauseGame())
-			{
-				m_pHudLayer->resetUINodeState();
-				fullReset();
-			}
-			break;
-		case 0x2717:   // Place Checkpoint ('Z': onCheck, once per press - the key repeat does not place more)
-			if (!m_pHudLayer->_checkKeyDown)
-			{
-				m_pHudLayer->_checkKeyDown = true;
-				if (_isPracticeMode) m_pHudLayer->onCheck();
-			}
-			break;
-		case 0x2718:   // Delete Checkpoint ('X')
-			if (_isPracticeMode) removeCheckpoint(false);
-			break;
-		case 0x271c:   // Practice Hitboxes ('P': gv 0166 in practice mode, updateDebugDrawSettings)
-			if (_isPracticeMode)
-			{
-				const bool on = GameManager::getInstance()->toggleGameVariable("0166");
-				toggleDebugDraw();
-				m_pHudLayer->showTextAlert("Practice Hitboxes: ", on, false);
-			}
-			break;
-		case 0x271d:   // Practice Mode
-			if (canPauseGame())
-			{
-				if (!_isPracticeMode) GameManager::getInstance()->_openedPracticeMode = true;
-				togglePracticeMode(!_isPracticeMode);
-			}
-			break;
-		case 0x2720:   // Start Pos: Previous
-		case 0x2721:   // Start Pos: Next
-		case 0x2722:   // Start Pos: None
-			if (canPauseGame())
-			{
-				// the start positions of the mode (getStartPosObjectsForCurrentMode): from the active one the previous /
-				// next, past either end none; none active -> Next takes the first, Previous the last
-				if (action == 0x2722)
-				{
-					if (_activeStartPos)
-					{
-						m_pHudLayer->resetUINodeState();
-						switchToStartPosObject(nullptr);
-						m_pHudLayer->showTextAlert("Start Pos: None", false, true);
-					}
-					break;
-				}
-				const std::vector<GameObject*> list = getStartPosObjectsForCurrentMode();
-				if (list.empty()) break;
-				const int n = (int)list.size();
-				int idx = -1;
-				const auto it = _activeStartPos ? std::find(list.begin(), list.end(), _activeStartPos) : list.end();
-				if (it != list.end()) idx = (int)(it - list.begin()) + (action == 0x2721 ? 1 : -1);
-				else idx = action == 0x2721 ? 0 : n - 1;
-				m_pHudLayer->resetUINodeState();
-				if (idx < 0 || idx >= n)
-				{
-					switchToStartPosObject(nullptr);
-					m_pHudLayer->showTextAlert("Start Pos: None", false, true);
-					break;
-				}
-				switchToStartPosObject(list[idx]);
-				m_pHudLayer->showTextAlert(fmt::format("Start Pos {}: {}", idx + 1, startPosDisplayName(list[idx])), false, true);
-			}
-			break;
-		case 0x2723:   // Auto-Checkpoints
-			m_pHudLayer->showTextAlert("Auto-Checkpoints: ", GameManager::getInstance()->toggleGameVariable("0027"), false);
-			break;
-		case 0x2724:   // Platformer Checkpoints (gv 0146 "Disable Checkpoints", shown the other way round)
-			m_pHudLayer->showTextAlert("Checkpoints: ", !GameManager::getInstance()->toggleGameVariable("0146"), false);
-			break;
-		// (0x2725 Ignore Damage and 0x2726 / 0x2727 Time Speed: editor levels only - OpenDash plays none)
-		case 0x2728:   // Hitbox On Death
-		{
-			const bool on = GameManager::getInstance()->toggleGameVariable("0179");
-			toggleDebugDraw();
-			m_pHudLayer->showTextAlert("Hitbox On Death: ", on, false);
-			break;
-		}
-		case 0x2729:   // All Death Markers (gv 0207 = markers off: the shown layers go)
-		{
-			const bool off = GameManager::getInstance()->toggleGameVariable("0207");
-			if (off) dtRemoveMarkerLayers();
-			dtLiveMarkersChanged();
-			m_pHudLayer->showTextAlert("Death Markers: ", !off, false);
-			break;
-		}
-		case 0x272a:   // Global Death Markers
-			m_pHudLayer->showTextAlert("Global Markers: ", GameManager::getInstance()->toggleGameVariable("0202"), false);
-			dtLiveMarkersChanged();
-			break;
-		case 0x272b:   // Local Death Markers
-			m_pHudLayer->showTextAlert("Local Markers: ", GameManager::getInstance()->toggleGameVariable("0200"), false);
-			dtLiveMarkersChanged();
-			break;
-		case 0x272c:   // Death Marker Labels (gv 0208 = labels hidden)
-		{
-			const bool hidden = GameManager::getInstance()->toggleGameVariable("0208");
-			if (_localMarkers) _localMarkers->setLabelsVisible(!hidden);
-			if (_globalMarkers) _globalMarkers->setLabelsVisible(!hidden);
-			m_pHudLayer->showTextAlert("Marker Labels: ", !hidden, false);
-			break;
-		}
-		case 0x272e:   // Live Death Markers
-			m_pHudLayer->showTextAlert("Live Practice Markers: ", GameManager::getInstance()->toggleGameVariable("0216"), false);
-			dtLiveMarkersChanged();
-			break;
-		case 0x272f:   // Hitbox Trail
-		{
-			const bool on = GameManager::getInstance()->toggleGameVariable("0213");
-			toggleDebugDraw();
-			m_pHudLayer->showTextAlert("Hitbox Trail: ", on, false);
-			break;
-		}
-		case 0x2730:   // Trail On Death
-		{
-			const bool on = GameManager::getInstance()->toggleGameVariable("0214");
-			toggleDebugDraw();
-			m_pHudLayer->showTextAlert("Trail On Death: ", on, false);
-			break;
-		}
-		default:
-			break;
-		}
-	}
-	if (jump) _jumpKeysHeld.insert(vk);   // (UILayer +0x242)
-	if (jump && ax::latprobe::on())
-		ax::latprobe::record('C', ax::latprobe::g_frame.load(), ax::latprobe::now());
-	if (jump && !queueButton(true, false, vk))
-	{
-		handleButton(true, 1, true);
-		_latPending = ax::latprobe::on();
-	}
+	if (m_pHudLayer)
+		m_pHudLayer->handleKeypress(static_cast<ax::gd::enumKeyCodes>(GameToolbox::vkForKeyCode(keyCode)), true, 0.0);
 
 	if (keyCode == EventKeyboard::KeyCode::KEY_F)
 	{
@@ -12837,45 +12487,15 @@ void PlayLayer::onKeyPressed(EventKeyboard::KeyCode keyCode, Event* event)
 		showDebugWindow(_showDebugImgui);
 	}
 	else if (keyCode == EventKeyboard::KeyCode::KEY_ESCAPE)
-		m_pHudLayer->onPause();   // UILayer::handleKeypress (:84936): Escape key down -> onPause
+		m_pHudLayer->handleAction(0x2719, true, 0.0);   // UILayer::keyDown (2.2091 0x6711b0): Escape -> handleAction(Pause)
 }
 
 void PlayLayer::onKeyReleased(EventKeyboard::KeyCode keyCode, Event* event)
 {
 	_jumpKeysHeld.erase(GameToolbox::vkForKeyCode(keyCode));   // (even while loading: a key let go of is up)
 	if (_loadingObjects) return;
-	// releases match the plain key: a Ctrl / Shift still held from the press must not strand a jump or a move
-	const int vk = GameToolbox::vkForKeyCode(keyCode);
-	std::erase_if(heldActionKeys(), [vk](const auto& kv) { return kv.second == vk; });
-	const std::vector<int> actions = vk ? GJKeybindManager::sharedState()->actionsForKey(vk) : std::vector<int>{};
-	bool jump = false;
-	for (int action : actions)
-	{
-		switch (action)
-		{
-		case 0x2711:   // Jump P1
-		case 0x2712:   // Jump P2
-			jump = true;
-			break;
-		case 0x2713:   // Move Left P1
-		case 0x2714:   // Move Right P1
-		case 0x2715:   // Move Left P2
-		case 0x2716:   // Move Right P2
-			if (isPlatformer())
-			{
-				const int button = (action == 0x2713 || action == 0x2715) ? 2 : 3;
-				const bool p1 = action == 0x2713 || action == 0x2714;
-				if (!queueButton(false, false, vk, button, p1)) handleButton(false, button, p1);
-			}
-			break;
-		default:
-			break;
-		}
-	}
-	for (int action : actions)
-		if (action == 0x2717) m_pHudLayer->_checkKeyDown = false;   // (UILayer +0x244: the key went up)
-	if (jump && !queueButton(false, false, vk))
-		handleButton(false, 1, true);
+	if (m_pHudLayer)
+		m_pHudLayer->handleKeypress(static_cast<ax::gd::enumKeyCodes>(GameToolbox::vkForKeyCode(keyCode)), false, 0.0);
 }
 
 // PlayLayer::fullReset (2.2081 0x3b8bf0): the attempt / jump counts and the clocks start over, then the level from the
@@ -12929,7 +12549,7 @@ void PlayLayer::changePlayerSpeed(int speed, bool noEffects)
 // unless noEffects (portal Disable Effects) or m_maybeReducedEffects (checkpoint restore).
 void PlayerObject::updateTimeMod(float speed, bool noEffects)
 {
-	if (inPlayLayer && !noEffects && speed != getPlayerSpeed() && isVisible())
+	if (_playEffects && !noEffects && speed != getPlayerSpeed() && isVisible())
 		if (auto* pl = dynamic_cast<PlayLayer*>(gameLayer)) pl->playSpeedParticle(speed);
 	const SpeedRow* r = nullptr;
 	for (const SpeedRow& row : kSpeedRows)
@@ -12939,11 +12559,11 @@ void PlayerObject::updateTimeMod(float speed, bool noEffects)
 	setPlayerSpeed(r->speed);
 	setSpeedPhysics(r->gravity, r->yStart);
 	updateRobotAnimationSpeed();
-	// updateTimeMod tail (IDA :150570): a BALL restarts its rotate action (its spin rate depends on the speed)
+	// updateTimeMod tail (:150570): a BALL restarts its rotate action (its spin rate depends on the speed)
 	if (_currentGamemode == PlayerGamemodeBall) runRotateAction();
 }
 
-// GravityEffectSprite::init (gd-ida-decomp.cpp:107683): 22 additive gravityLine_001.png strips across the screen
+// GravityEffectSprite::init (:107683): 22 additive gravityLine_001.png strips across the screen
 // width with GD's random jitter; the CSF factors undo the texture's /CSF content size, as in GD
 static ax::Node* createGravityEffectSprite()
 {
@@ -12974,7 +12594,7 @@ static ax::Node* createGravityEffectSprite()
 // touched it in the previous update, so a multi pad fires again only when landed on anew. Others: always true here.
 bool PlayLayer::multiActivateTouch(GameObject* obj, PlayerObject* player)
 {
-	// canMultiActivate(m_isPlatformer) (IDA :164106): key 99 in a classic level, !key 444 in a platformer one
+	// canMultiActivate(m_isPlatformer) (:164106): key 99 in a classic level, !key 444 in a platformer one
 	if (!obj->canMultiActivate(_levelSettings.platformer)) return true;
 	// rings never reach canBeActivatedByPlayer (collisionCheckObjects, decomp :133211): a multi-activate ring is touched
 	// on every tick of the overlap
@@ -12995,6 +12615,7 @@ bool PlayLayer::multiActivateTouch(GameObject* obj, PlayerObject* player)
 
 void PlayLayer::playGravityEffect(bool flipped)
 {
+	if (_isEditor) return;   // LevelEditorLayer keeps GJBaseGameLayer's empty playGravityEffect
 	// 2.2091 PlayLayer::playGravityEffect (0x510ae0): off with gv 0072 "Disable Gravity Effect" or Low Detail mode
 	auto gm = GameManager::getInstance();
 	if (gm->getGameVariable("0072") || gm->_performanceMode) return;
@@ -13058,6 +12679,12 @@ void PlayLayer::changeGravity(PlayerObject* player, bool gravityFlipped)
 	flipGravityShared(player, gravityFlipped, false);
 }
 
+double PlayLayer::wallSeconds()
+{
+	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+	return (double)(ms % 1000) / 1000.0 + (double)(int)(ms / 1000);
+}
+
 PlayLayer* PlayLayer::getInstance()
 {
 	return s_current;
@@ -13084,7 +12711,7 @@ void PlayLayer::updateAttempts()
 }
 
 // PlayLayer::checkForEnd (2.2081 0x3b4cf0, virtual): a classic level ends once player 1 reaches the end portal's spawn
-// pos (portal x - 300; IDA :87607) - EndPortalObject::triggerObject -> playEndAnimationToPos
+// pos (portal x - 300; :87607) - EndPortalObject::triggerObject -> playEndAnimationToPos
 void PlayLayer::checkForEnd()
 {
 	if (!isPlatformer() && _player1->getPositionX() >= endPortalPosition().x - 300.f && !m_bEndAnimation && !_playerLocked)
@@ -13118,7 +12745,7 @@ void PlayLayer::setGroundHidden(bool hidden)
 }
 
 // ================================================ GD camera ================================================
-// GJBaseGameLayer::updateCamera (IDA :449342); _cf[i] is the layer's slot i (byte offset / 4).
+// GJBaseGameLayer::updateCamera (:449342); _cf[i] is the layer's slot i (byte offset / 4).
 
 float PlayLayer::gdEasedValue(float t, int ease, float rate)
 {
@@ -13253,7 +12880,7 @@ void PlayLayer::firePositionTriggers(float dt)
 		const bool sw = (size_t)ci < _channelAxis.size() && _channelAxis[ci].first;
 		const bool rev = (size_t)ci < _channelAxis.size() && _channelAxis[ci].second;
 		const float tv = sw ? t->getStartPosition().y : t->getStartPositionX();
-		// platformer: posForTime(levelTime) = (t * 311.58, 0) (IDA :454460), so the triggers fire at fixed times
+		// platformer: posForTime(levelTime) = (t * 311.58, 0) (:454460), so the triggers fire at fixed times
 		const float pv = isPlatformer() ? (sw ? 0.f : static_cast<float>(_playTimer) * 311.58f)
 										: (sw ? _player1->getPositionY() : _player1->getPositionX());
 		if (!(rev ? tv >= pv : tv <= pv)) break;
@@ -13262,7 +12889,7 @@ void PlayLayer::firePositionTriggers(float dt)
 	}
 }
 
-// LevelTools::sortChannelOrderObjects (IDA :120294): position triggers per channel (key 170), sorted by (int)(order 115 +/- pos), then uniqueID.
+// LevelTools::sortChannelOrderObjects (:120294): position triggers per channel (key 170), sorted by (int)(order 115 +/- pos), then uniqueID.
 // Filter is GameObject::isTrigger of the id (2.2091 0x50c9c2), not _isTrigger (also set for invisible non-triggers).
 void PlayLayer::buildChannelTriggers()
 {
@@ -13366,7 +12993,7 @@ void PlayLayer::gdUpdateStaticCameraPos(Vec2 pos, bool x, bool y, bool noTween, 
 void PlayLayer::gdUpdateStaticCameraPosToGroup(int group, bool x, bool y, bool follow, float followEasing, float dur, int ease,
 											   float rate, bool smooth, float velMod)
 {
-	// :451473 - a null tryGetMainObject is a TOTAL no-op (the IDA returns before touching _cf)
+	// :451473 - a null tryGetMainObject is a TOTAL no-op (GD returns before touching _cf)
 	GameObject* main = tryGetMainObject(group);
 	if (!main) return;
 	// vtable +672 = the real (move-trigger) position, not the node's: an enter effect must not move the camera target
@@ -14227,7 +13854,7 @@ LABEL_POST:
 		_cf[101] = v146;
 		break;
 	}
-	if (!v134) goto LABEL_382;   // (unreachable shape kept from the decompile: the loop leaves with v134 = 1)
+	if (!v134) goto LABEL_382;   // (unreachable: the loop leaves with v134 = 1)
 	v232 = v222; v233 = v223;
 	v222 += _cf[100]; v223 += _cf[101];
 	limitCamera(v222, v223);
@@ -14426,7 +14053,7 @@ void PlayLayer::addChild(ax::Node* child, int localZOrder, std::string_view name
 
 // GJBaseGameLayer::visit -> ShaderLayer::visit (PC 0x488a60): the layers in [min, max] render into the frame-sized RT,
 // which then draws with GD's shader; below / above draw around it in the usual order
-void PlayLayer::visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags)
+void PlayLayer::axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags)
 {
 	if (_loadingObjects) return;   // half-built: nothing to draw yet
 	if (_visPending)
@@ -14457,7 +14084,7 @@ void PlayLayer::visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, u
 	auto& S = _shader;
 	if (!S.m_visible || !_shaderRender.ok || !_visible)
 	{
-		BaseGameLayer::visit(renderer, parentTransform, parentFlags);
+		BaseGameLayer::axVisit(renderer, parentTransform, parentFlags);
 		return;
 	}
 	const int minL = S.m_minBlendingLayer, maxL = S.m_maxBlendingLayer;
@@ -14481,15 +14108,14 @@ void PlayLayer::visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, u
 		const int z = gdZOrderOfObjectChild(n);
 		int b = z < minZ ? 0 : (z <= maxZ ? 1 : 2);
 		// a loose effect child added since the last reparent stays in the base container: under the shader, or inside it
-		// when the range starts at layer 1 (:424851). The ghost copies are added one by one in GD: always fresh.
-		if (isLooseEffectChild(n) && ((_player1 && n == _player1->_ghostTrail) || (_player2 && n == _player2->_ghostTrail) || !_shaderSnapshot.count(n)))
+		// when the range starts at layer 1 (:424851). The ghost copies (GhostTrailEffect::trailSnapshot) are such children.
+		if (isLooseEffectChild(n) && !_shaderSnapshot.count(n))
 			b = minL <= 1 ? 1 : 0;
 		return b;
 	};
 	ol->sortAllChildren();
-	// (recomputed only when something bandOf reads changed: the children / their z, the range, the snapshot, the ghosts)
-	const OlBandsKey bandsKey{ol->structureEpoch(), _shaderSnapshotVer, static_cast<size_t>(ol->getChildrenCount()), minZ, maxZ, minL,
-							  _player1 ? _player1->_ghostTrail : nullptr, _player2 ? _player2->_ghostTrail : nullptr};
+	// (recomputed only when something bandOf reads changed: the children / their z, the range, the snapshot)
+	const OlBandsKey bandsKey{ol->structureEpoch(), _shaderSnapshotVer, static_cast<size_t>(ol->getChildrenCount()), minZ, maxZ, minL};
 	if (!(bandsKey == _olBandsKey) || _olBands.size() != ol->getChildrenCount())
 	{
 		_olBandsKey = bandsKey;
@@ -14515,12 +14141,12 @@ void PlayLayer::visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, u
 				ol->bands = &_olBands;
 				ol->band = (uint8_t)which;
 				ol->filter = [&](ax::Node* n) { return bandOf(n) == which; };   // (if the children changed meanwhile)
-				c->visit(renderer, mv, flags);
+				c->axVisit(renderer, mv, flags);
 				ol->bands = nullptr;
 				ol->filter = nullptr;
 			}
 			else if (band(layerOf(c)) == which)
-				c->visit(renderer, mv, flags);
+				c->axVisit(renderer, mv, flags);
 		}
 	};
 	pass(0, _modelViewTransform);
@@ -14554,7 +14180,7 @@ void PlayLayer::visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, u
 	pass(1, contentMV);
 	_shaderRender.rt->end();
 	_shaderRender.push(S);
-	_shaderRender.sprite->visit(renderer, parentTransform, FLAGS_TRANSFORM_DIRTY);
+	_shaderRender.sprite->axVisit(renderer, parentTransform, FLAGS_TRANSFORM_DIRTY);
 	pass(2, _modelViewTransform);
 	_director->popMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
 }
@@ -14944,7 +14570,7 @@ void PlayLayer::resetArtState()
 	if (_groundID != _levelGroundID) swapGround(_levelGroundID);
 }
 
-// GJBaseGameLayer::updatePlatformerTime (IDA :446122; 2.2081 0x2396c0): label and -1 counters get "%i.%02d", or seconds only (key 389).
+// GJBaseGameLayer::updatePlatformerTime (:446122; 2.2081 0x2396c0): label and -1 counters get "%i.%02d", or seconds only (key 389).
 void PlayLayer::updatePlatformerTime()
 {
 	const int milli = static_cast<int>(_playTimer * 1000.0);
@@ -14957,7 +14583,7 @@ void PlayLayer::updatePlatformerTime()
 		if (obj->getID() == 1615 && obj->coldc()._labelSpecial == -1) obj->cold()._specialText = obj->coldc()._labelSecondsOnly ? secs : full;
 }
 
-// PlayLayer::updateTimeLabel (IDA :87024; 2.2081 0x3b2560): only while the label is shown in a platformer level; x =
+// PlayLayer::updateTimeLabel (:87024; 2.2081 0x3b2560): only while the label is shown in a platformer level; x =
 // half the window width - 5 per character (anchored left by toggleProgressbar)
 void PlayLayer::updateTimeLabel(int seconds, int centis, bool decimals)
 {
@@ -14995,7 +14621,7 @@ std::string PlayLayer::pointsToString(int points)
 	return (points < 0 ? "-" : "") + out;
 }
 
-// GJBaseGameLayer::updateSpecialLabels (IDA :446203): the time; the points (-2) when they changed since the last call
+// GJBaseGameLayer::updateSpecialLabels (:446203): the time; the points (-2) when they changed since the last call
 // (+11308); the attempts (-3)
 void PlayLayer::updateSpecialLabels()
 {
@@ -15013,15 +14639,59 @@ void PlayLayer::updateSpecialLabels()
 }
 
 // GJBaseGameLayer::getStartPosObjectsForCurrentMode (Android 0x99d7f0)
-std::vector<GameObject*> PlayLayer::getStartPosObjectsForCurrentMode() const
+// GJBaseGameLayer::getStartPosObjectsForCurrentMode (0x3190f0)
+static std::vector<GameObject*> gdStartPosObjectsForCurrentMode(const PlayLayer* pl)
 {
-	if (isEditorLevel()) return _startPosObjects;
+	if (pl->isEditorLevel()) return pl->_startPosObjects;
 	std::vector<GameObject*> out;
-	if (!_isPracticeMode) return out;
-	for (GameObject* sp : _startPosObjects)
+	if (!pl->_isPracticeMode) return out;
+	for (GameObject* sp : pl->_startPosObjects)
 		if (sp->coldc()._startPos && sp->coldc()._startPos->allowInPractice) out.push_back(sp);   // settings +0x1d1 (kA50)
 	return out;
 }
+
+std::vector<GameObject*> PlayLayer::startPosObjectsForCurrentMode() const
+{
+#ifdef OD_GEODE_HOST
+	std::vector<GameObject*> out;
+	if (cocos2d::CCArray* arr = const_cast<PlayLayer*>(this)->getStartPosObjectsForCurrentMode())
+		for (unsigned int i = 0; i < arr->count(); i++) out.push_back(static_cast<GameObject*>(arr->objectAtIndex(i)));
+	return out;
+#else
+	return gdStartPosObjectsForCurrentMode(this);
+#endif
+}
+
+#ifdef OD_GEODE_HOST
+// GD's PlayLayer keeps CCLayer::onEnterTransitionDidFinish
+void PlayLayer::onEnterTransitionDidFinish()
+{
+	ax::Layer::onEnterTransitionDidFinish();
+}
+
+cocos2d::CCArray* PlayLayer::getStartPosObjectsForCurrentMode()
+{
+	auto* arr = cocos2d::CCArray::create();
+	for (GameObject* sp : gdStartPosObjectsForCurrentMode(this)) arr->addObject(sp);
+	return arr;
+}
+
+// GJBaseGameLayer::createCustomParticle (0x34a9f0): particleFromStruct, tag 0, stopped and hidden. OpenDash keeps no
+// per-key pool (GD's m_customParticles): with dontAdd false nothing is filed and minimum is not counted. The system
+// schedules its own update, as OpenDash's other game particles do.
+GDParticleSystem* PlayLayer::createCustomParticle(std::string const& key, cocos2d::ParticleStruct const& particleStruct,
+												  int minimum, bool dontAdd)
+{
+	GDParticleStruct d;
+	gdParticleStructFromCocos(particleStruct, d);
+	GDParticleSystem* ps = GDParticleSystem::particleFromStruct(d, nullptr);
+	if (!ps) return nullptr;
+	ps->setTag(0);
+	ps->stopSystem();
+	ps->setVisible(false);
+	return ps;
+}
+#endif
 
 // StartPosObject::getDisplayName (Android 0x888b48)
 std::string PlayLayer::startPosDisplayName(GameObject* startPos)

@@ -46,14 +46,16 @@ bool ThreadSearchPopup::initLayer()
 	panel->setPosition({cx, cy});
 	panel->setTag(1);
 
+	// m_buttonMenu: SetupTriggerPopup::init (0x60ae90) adds it before the title
+	auto menu = GDMenu::create();
+	_buttonMenu = menu;
+	_mainLayer->addChild(menu, 10);
+	menu->setPosition({cx, cy - h * 0.5f + 24.f});
+
 	auto titleLabel = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "Search Conversation");
 	_mainLayer->addChild(titleLabel);
 	titleLabel->setScale(0.5f);
 	titleLabel->setPosition({cx, cy + h * 0.5f - 14.f});
-
-	auto menu = GDMenu::create();
-	_mainLayer->addChild(menu, 10);
-	menu->setPosition({cx, cy - h * 0.5f + 24.f});
 
 	auto closeSpr = Sprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
 	closeSpr->setScale(0.8f);

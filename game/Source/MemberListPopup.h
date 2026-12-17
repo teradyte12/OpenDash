@@ -99,4 +99,8 @@ private:
 	float _listCY = 0.f;
 	float _bottom = 0.f;
 	std::shared_ptr<bool> _alive;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/MemberListPopup.inc>
+#endif
 };

@@ -93,6 +93,7 @@ public:
     // sprite sheets for the renderer's occlusion pre-pass) and by the destructor
     static inline void (*s_odImageHook)(Texture2D*, Image*) = nullptr;
     static inline void (*s_odFreeHook)(Texture2D*)          = nullptr;
+    static inline void (*s_odGLFreeHook)(Texture2D*)        = nullptr;   // OpenDash: the Geode GL layer's texture names
     struct PixelFormatInfo
     {
 
@@ -456,6 +457,10 @@ protected:
     rhi::UniformLocation _textureLocation;
     CustomCommand _customCommand;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Texture2D.inc>
+#endif
 };
 
 // end of textures group

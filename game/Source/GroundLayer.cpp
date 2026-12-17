@@ -88,6 +88,7 @@ bool GroundLayer::init(int groundID, int lineType)
 		loadGroundSprites(count, false);
 	}
 	updateGroundColors(Color32(0, 102, 255, 255), Color32(0, 102, 255, 255));
+	updateSkirts();
 	return true;
 }
 
@@ -171,6 +172,7 @@ float GroundLayer::scaleGround(float s)
 		}
 	}
 	updateShadows();
+	updateSkirts();
 	return _groundWidth - before;
 }
 
@@ -179,6 +181,44 @@ void GroundLayer::updateShadows()
 {
 	const float sx = std::max(std::fabs(getScaleX()), 0.05f);
 	if (_shadowRight) _shadowRight->setPosition(Vec2(Director::getInstance()->getVisibleSize().width / sx + 1.f, 0.f));
+}
+
+// A surface taller than 3:2 (a phone held upright) shows more than GD's screen ever does: each ground tile's last texel
+// row is stretched down to the screen edge, so no background shows beyond the ground or the ceiling. Nothing changes
+// on wider surfaces.
+void GroundLayer::updateSkirts()
+{
+	constexpr int kSkirtTag = 0x5d1;
+	const float H = Director::getInstance()->getVisibleSize().height;
+	const float sy = std::max(std::fabs(getScaleY()), 0.05f);
+	const float depth = H > 320.5f ? H / sy : 0.f;
+	for (Sprite* tile : m_groundTiles)
+	{
+		auto* skirt = static_cast<Sprite*>(tile->getChildByTag(kSkirtTag));
+		if (depth <= 0.f)
+		{
+			if (skirt) skirt->setVisible(false);
+			continue;
+		}
+		const Rect r = tile->getTextureRect();
+		const int px = tile->getTexture() ? tile->getTexture()->getPixelsWide() : 0;
+		const float texel = px > 0 ? r.size.width / px : 0.25f;
+		if (!skirt)
+		{
+			// (one texel up from the edge, clear of the filter's wrap)
+			skirt = Sprite::createWithTexture(tile->getTexture(), Rect(r.origin.x, r.origin.y + r.size.height - 1.5f * texel, r.size.width, texel));
+			if (!skirt) continue;
+			skirt->setStretchEnabled(false);
+			skirt->setAnchorPoint(Vec2(0.f, 1.f));
+			skirt->setPosition(Vec2(0.f, 0.f));
+			skirt->setBlendFunc(tile->getBlendFunc());
+			tile->setCascadeColorEnabled(true);
+			tile->setCascadeOpacityEnabled(true);
+			tile->addChild(skirt, 0, kSkirtTag);
+		}
+		skirt->setVisible(true);
+		skirt->setScaleY(depth / texel);
+	}
 }
 
 // GJGroundLayer::updateGround01Color / updateGround02Color: every body / grass tile. setColor(Color32) resets the opacity,

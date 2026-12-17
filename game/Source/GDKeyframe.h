@@ -1,4 +1,4 @@
-// Keyframe animations (objects 3032, played by trigger 3033; GJEffectManager::createKeyframeCommand IDA :489789).
+// Keyframe animations (objects 3032, played by trigger 3033; GJEffectManager::createKeyframeCommand :489789).
 // Every tick the elapsed time picks the segment; the values become a move, rotation and scale of the target group.
 #pragma once
 
@@ -6,7 +6,7 @@
 
 namespace gdkf {
 
-// tk::spline as compiled into GD (set_points IDA :728675): only what setupSpline uses, cspline with zero
+// tk::spline as compiled into GD (set_points :728675): only what setupSpline uses, cspline with zero
 // second-derivative boundaries.
 struct TkSpline {
     std::vector<double> x, y, b, c, d;
@@ -16,7 +16,7 @@ struct TkSpline {
     double operator()(double t) const;
 };
 
-// One keyframe object, as extracted (KeyframeGameObject + EffectGameObject fields).
+// One keyframe object (KeyframeGameObject + EffectGameObject fields).
 struct KfKey {
     float x = 0.f, y = 0.f;                 // position
     double scaleX = 1.0, scaleY = 1.0;      // getScaleX/Y

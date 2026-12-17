@@ -476,6 +476,10 @@ protected:
 
     std::vector<T> _data;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Vector.inc>
+#endif
 };
 
 // end of base group

@@ -141,9 +141,9 @@ namespace
 			_quad.tr.color = col(((c - u.x) - u.y) / (c + c));
 		}
 		// visit 0x53790: drawn only while an end opacity is above 1
-		void visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override
+		void axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override
 		{
-			if (_gdStartOpacity > 1 || _gdEndOpacity > 1) LayerGradient::visit(renderer, parentTransform, parentFlags);
+			if (_gdStartOpacity > 1 || _gdEndOpacity > 1) LayerGradient::axVisit(renderer, parentTransform, parentFlags);
 		}
 	};
 
@@ -183,7 +183,7 @@ bool LevelAreaLayer::init()
 
 	GameManager::getInstance()->fadeInMusic("tower01.mp3");
 
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString(kTowerSheetPlist));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(kTowerSheetPlist);
 	_keypadEnabled = true;
 
 	const Size win = Director::getInstance()->getCanvasSize();
@@ -372,7 +372,7 @@ void LevelAreaLayer::fadeInsideTower()
 // 0x3dead0
 void LevelAreaLayer::onEnterTower()
 {
-	GameToolbox::playEffect("door01.ogg");
+	GameManager::fmodPlayEffect("door01.ogg");
 	Director::getInstance()->replaceScene(LevelAreaInnerLayer::scene(false));
 }
 
@@ -516,7 +516,7 @@ void LevelAreaLayer::onExit()
 	Layer::onExit();
 	if (_exiting)
 	{
-		SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(GameToolbox::getTextureString(kTowerSheetPlist));
+		SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(kTowerSheetPlist);
 		Director::getInstance()->getTextureCache()->removeTextureForKey(GameToolbox::getTextureString(kTowerSheetPng));
 	}
 }

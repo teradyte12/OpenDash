@@ -118,6 +118,11 @@ GJRobotSprite::Shared& GJRobotSprite::shared(Kind kind)
 	return s;
 }
 
+void GJRobotSprite::setOpacity(uint8_t opacity)
+{
+	ax::Node::setOpacity(opacity);
+}
+
 GJRobotSprite* GJRobotSprite::create(Kind kind, int iconID)
 {
 	auto ret = new (std::nothrow) GJRobotSprite();

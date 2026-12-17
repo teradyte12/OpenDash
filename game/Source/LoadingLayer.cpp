@@ -16,8 +16,10 @@
 #include "ParentalOptionsLayer.h"
 #include "DailyLevelPage.h"
 #include "ChallengesPage.h"
-#include "K1Export.h"
 #include "AL/al.h"
+#ifdef OPENDASH_GEODE
+#include <OpenDashGeode.h>
+#endif
 #include "AL/alc.h"
 #include <chrono>
 #include "GameToolbox/cloudsave.h"
@@ -65,9 +67,15 @@
 USING_NS_AX;
 
 
-LoadingLayer* LoadingLayer::create() {
+LoadingLayer::~LoadingLayer() {
+#ifdef OPENDASH_GEODE
+	opendash::geode::loadingLayerGone();
+#endif
+}
+
+LoadingLayer* LoadingLayer::create(bool refresh) {
 	auto layer = new LoadingLayer();
-	if (!layer->init()) {
+	if (!layer->init(refresh)) {
 		delete layer;
 		return nullptr;
 	}
@@ -75,67 +83,6 @@ LoadingLayer* LoadingLayer::create() {
 	return layer;
 }
 
-
-// The boot textures and sheets in the order of LoadingLayer::loadAssets (2.2091 0x469940, steps 0-8), then the ones only
-// OpenDash needs. A sheet's png is loaded ahead of its plist so the plist finds it cached.
-constexpr static auto pngs = std::to_array<const char*>({
-	// steps 0-4: the object sheets and the glow sheet
-	"GJ_GameSheet.png",
-	"GJ_GameSheet02.png",
-	"GJ_GameSheet03.png",
-	"GJ_GameSheetEditor.png",
-	"GJ_GameSheet04.png",
-	"GJ_GameSheetGlow.png",
-	// step 5: fire, shop, particles, pixel art
-	"FireSheet_01.png",
-	"GJ_ShopSheet.png",
-	"smallDot.png",
-	"square02_001.png",
-	"GJ_ParticleSheet.png",
-	"PixelSheet_01.png",
-	// step 6: colour picker, backgrounds, small slider
-	"CCControlColourPickerSpriteSheet.png",
-	"GJ_gradientBG.png",
-	"edit_barBG_001.png",
-	"GJ_button_01.png",
-	"slidergroove2.png",
-	"sliderBar2.png",
-	// step 7: squares and the gravity line
-	"GJ_square01.png",
-	"GJ_square02.png",
-	"GJ_square03.png",
-	"GJ_square04.png",
-	"GJ_square05.png",
-	"gravityLine_001.png",
-	// step 8: font pages
-	"goldFont.png",
-	"bigFont.png",
-	// OpenDash only
-	"chatFont.png",
-	"gravityOverlay.png",
-	"SecretSheet.png"
-});
-
-constexpr static auto fonts = std::to_array<const char*>({
-	"chatFont.fnt", "goldFont.fnt", "bigFont.fnt"
-});
-
-constexpr static auto plists = std::to_array<const char*>({
-	"GJ_GameSheet.plist",
-	"GJ_GameSheet02.plist",
-	"GJ_GameSheet03.plist",
-	"GJ_GameSheetEditor.plist",
-	"GJ_GameSheet04.plist",
-	"GJ_GameSheetGlow.plist",
-	"FireSheet_01.plist",
-	"GJ_ShopSheet.plist",
-	"GJ_ParticleSheet.plist",
-	"PixelSheet_01.plist",
-	"CCControlColourPickerSpriteSheet.plist",
-	// OpenDash only: the secret sheet, and Jukebox's frames ("fleym.nongd/...", tools/make_jukebox_sheet.py)
-	"SecretSheet.plist",
-	"Custom/JukeboxSheet.plist",
-});
 
 // LoadingLayer::getLoadingString (2.2091 0x46a480): rand() % 100 picks the line, 0 falls to the default
 const char* LoadingLayer::getSplash() {
@@ -245,14 +192,15 @@ const char* LoadingLayer::getSplash() {
 }
 
 // LoadingLayer::scene (2.2091 0x468f70)
-Scene* LoadingLayer::scene() {
+Scene* LoadingLayer::scene(bool refresh) {
 	auto root = Scene::create();
-	root->addChild(LoadingLayer::create());
+	root->addChild(LoadingLayer::create(refresh));
 	return root;
 }
 
-bool LoadingLayer::init() {
+bool LoadingLayer::init(bool refresh) {
 	if (!ax::Node::init()) return false;
+	m_fromRefresh = refresh;
 
 	auto dir = Director::getInstance();
 	_sprFrameCache = SpriteFrameCache::getInstance();
@@ -265,11 +213,8 @@ bool LoadingLayer::init() {
 	_sprFrameCache->removeSpriteFrames();
 	_textureCache->removeAllTextures();
 
-	size_t totalAssets = fonts.size() + plists.size() + pngs.size() + kBootIconSheets;
-	this->m_nTotalAssets = static_cast<int>(totalAssets);
-	
 	_textureCache->addImage(GameToolbox::getTextureString("GJ_LaunchSheet.png"));
-	_sprFrameCache->addSpriteFramesWithFile(GameToolbox::getTextureString("GJ_LaunchSheet.plist"));
+	_sprFrameCache->addSpriteFramesWithFile("GJ_LaunchSheet.plist");
 
 	auto winSize = dir->getVisibleSize();
 
@@ -326,62 +271,107 @@ void LoadingLayer::updateProgress(int progress) {
 
 
 
+// LoadingLayer::loadAssets (2.2091 0x469940): one load step per call (m_loadStep), the next one 0.01 s later, the bar at
+// 7 x the step; step 14 finishes
 void LoadingLayer::loadAssets() {
-	
-#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
-	// web build without threads: addImageAsync's loader never returns on the main thread, so the textures load
-	// synchronously, a couple per frame so the progress bar still moves
-	{
-		auto next = std::make_shared<size_t>(0);
-		auto images = std::vector<std::string>(std::begin(pngs), std::end(pngs));
-		schedule([this, next, images](float) {
-			for (int k = 0; k < 2 && *next < images.size(); k++, (*next)++)
-			{
-				_textureCache->addImage(GameToolbox::getTextureString(images[*next]));
-				this->assetLoaded(nullptr);
-			}
-			if (*next < images.size()) return;
-			unschedule("opendash_web_load");
-			for (const char* sheet : plists)
-			{
-				_sprFrameCache->addSpriteFramesWithFile(GameToolbox::getTextureString(sheet));
-				this->assetLoaded(nullptr);
-			}
-			for (const char* font : fonts)
-			{
-				Label::createWithBMFont(GameToolbox::getTextureString(font), " ");
-				this->assetLoaded(nullptr);
-			}
-			loadIcons();
-		}, "opendash_web_load");
+#ifdef OPENDASH_GEODE
+	// Geode's LoadingLayer::loadAssets hook: the first step waits for every mod to load, so the texture packs and sprite
+	// frame hooks they set up apply to the game's assets
+	if (m_loadStep == 0 && !opendash::geode::modsLoaded()) {
+		this->schedule([this](float) {
+			if (!opendash::geode::modsLoaded()) return;
+			this->unschedule("opendash_geode_wait_mods");
+			this->loadAssets();
+		}, "opendash_geode_wait_mods");
 		return;
 	}
 #endif
-	// the textures decode on the loader thread; each completion counts as one asset
-	for (const char* image : pngs)
-		_textureCache->addImageAsync(GameToolbox::getTextureString(image), AX_CALLBACK_1(LoadingLayer::assetLoaded, this));
-
-	for (const char* sheet : plists) {
-		_sprFrameCache->addSpriteFramesWithFile(GameToolbox::getTextureString(sheet));
-		this->assetLoaded(nullptr);
+	auto png = [this](const char* file) { _textureCache->addImage(GameToolbox::getTextureString(file)); };
+	auto sheet = [this, &png](const char* file) {
+		png(file);
+		std::string plist = file;
+		plist.replace(plist.size() - 4, 4, ".plist");
+		_sprFrameCache->addSpriteFramesWithFile(plist.c_str());
+	};
+	switch (m_loadStep) {
+	case 0: sheet("GJ_GameSheet.png"); break;
+	case 1: sheet("GJ_GameSheet02.png"); break;
+	case 2: sheet("GJ_GameSheet03.png"); sheet("GJ_GameSheetEditor.png"); break;
+	case 3: sheet("GJ_GameSheet04.png"); break;   // (+ CCTextureCache::prepareAsyncLoading)
+	case 4: sheet("GJ_GameSheetGlow.png"); break;
+	case 5:
+		sheet("FireSheet_01.png");
+		sheet("GJ_ShopSheet.png");
+		png("smallDot.png");
+		png("square02_001.png");
+		sheet("GJ_ParticleSheet.png");
+		sheet("PixelSheet_01.png");
+		break;
+	case 6:
+		sheet("CCControlColourPickerSpriteSheet.png");
+		png("GJ_gradientBG.png");
+		png("edit_barBG_001.png");
+		png("GJ_button_01.png");
+		png("slidergroove2.png");
+		png("sliderBar2.png");
+		break;
+	case 7:
+		for (const char* f : {"GJ_square01.png", "GJ_square02.png", "GJ_square03.png", "GJ_square04.png", "GJ_square05.png",
+							  "gravityLine_001.png"})
+			png(f);
+		break;
+	case 8:
+		// a label of a font loads its page
+		Label::createWithBMFont(GameToolbox::getTextureString("chatFont.fnt"), " ");
+		png("goldFont.png");
+		png("bigFont.png");
+		Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), " ");
+		Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), " ");
+		break;
+	case 9:
+		// (GD: ObjectManager, the robot animations, three particle dictionaries, AchievementManager, ObjectToolbox; OpenDash
+		// sets those up on first use) OpenDash's own sheets: the secret sheet
+		png("chatFont.png");
+		png("gravityOverlay.png");
+		sheet("SecretSheet.png");
+		break;
+	case 10: loadIcons(); break;   // (empty in GD) OpenDash: the selected icons
+	default: break;                // 11-13: GD's quality flag, text input and circle wave warm-ups (not in OpenDash)
 	}
-
-	// creating a label of a font page loads its atlas
-	for (const char* font : fonts) {
-		Label::createWithBMFont(GameToolbox::getTextureString(font), " ");
-		this->assetLoaded(nullptr);
+	if (m_loadStep != 14) {
+		++m_loadStep;
+		this->updateProgress(7 * m_loadStep);
+		this->runAction(Sequence::create(DelayTime::create(0.01f), CallFunc::create([this]() { this->loadAssets(); }), nullptr));
+		return;
 	}
-
-	loadIcons();
+	this->assetLoaded(nullptr);
 }
 
+// the last load step: the menu (or a debug scene)
 void LoadingLayer::assetLoaded(ax::Object*)
 {
-	m_nAssetsLoaded++;
-	this->updateProgress((int)(m_nAssetsLoaded / m_nTotalAssets * 100.f));
-
-	if(m_nAssetsLoaded == m_nTotalAssets) {
+#ifdef OPENDASH_GEODE
+	// Geode (its LoadingLayer hook): the menu waits for every mod to load, then the loader's and the mods' resources load
+	// (again after every reload, which empties the caches)
+	if (!opendash::geode::modsLoaded()) {
+		this->schedule([this](float) {
+			if (!opendash::geode::modsLoaded()) return;
+			this->unschedule("opendash_geode_wait");
+			this->assetLoaded(nullptr);
+		}, "opendash_geode_wait");
+		return;
+	}
+	opendash::geode::loadResources();
+#endif
+	{
 		FPSDisplay::apply();
+#ifdef OPENDASH_GEODE
+		// geode::cocos::reloadTextures(returnTo): that scene instead of the menu
+		if (auto scene = opendash::geode::loadingFinishedScene()) {
+			Director::getInstance()->replaceScene(scene);
+			return;
+		}
+#endif
 		// Debug aid: OPENDASH_LEVEL=<id> boots straight into that main level (skips menus).
 		if (int first = PlayLayer::replayQueueFirst()) {
 			auto level = GJGameLevel::createWithMinimumData("Replay", "RobTop", first);
@@ -425,39 +415,6 @@ void LoadingLayer::assetLoaded(ax::Object*)
 				return;
 			}
 		}
-		// Smoke: OPENDASH_SMOKE=k1ui dumps the main menu and the level-select pages 0..OPENDASH_K1UI_PAGES-1 for the K1 printer game
-		// (tools/k1, K1Export::dumpUI) into OPENDASH_K1EXPORT, silent (OpenAL listener at 0), then exits.
-		if (const char* smoke = odGetenv("OPENDASH_SMOKE"); smoke && std::string(smoke) == "k1ui") {
-			if (alcGetCurrentContext()) alListenerf(AL_GAIN, 0.f);
-			static int step = 0;
-			Director::getInstance()->replaceScene(MenuLayer::scene());
-			Director::getInstance()->getScheduler()->schedule([](float) {
-				if (alcGetCurrentContext()) alListenerf(AL_GAIN, 0.f);
-				const char* dir = odGetenv("OPENDASH_K1EXPORT");
-				const std::string out = dir ? dir : ".";
-				auto scene = Director::getInstance()->getRunningScene();
-				step++;
-				const char* np = odGetenv("OPENDASH_K1UI_PAGES");
-				const int last = (np ? std::max(1, std::atoi(np)) : 10) - 1;   // pages 0..last (10 = levels up to 1.3)
-				if (step == 3 && scene)
-				{
-					for (Node* c : scene->getChildren())
-						if (auto* ml = dynamic_cast<MenuLayer*>(c))
-							K1Export::dumpUI(ml, std::set<Node*>{(Node*)ml->_mgl}, out + "/menu.json");
-					Director::getInstance()->replaceScene(LevelSelectLayer::scene(0));
-				}
-				else if (step >= 6 && step % 3 == 0 && step / 3 - 2 <= last && scene)
-				{
-					const int page = step / 3 - 2;
-					for (Node* c : scene->getChildren())
-						if (auto* ls = dynamic_cast<LevelSelectLayer*>(c))
-							K1Export::dumpUI(ls, std::set<Node*>{(Node*)ls->_backgroundSprite, (Node*)ls->_groundLayer}, out + fmt::format("/levelselect_{}.json", page));
-					if (page < last) Director::getInstance()->replaceScene(LevelSelectLayer::scene(page + 1));
-				}
-				else if (step > 3 * (last + 2) + 3) std::_Exit(0);
-			}, &step, 0.4f, false, "opendash_k1ui");
-			return;
-		}
 		// Smoke test (works with the display off): OPENDASH_SMOKE=levelselect pages through the main-level select (forward past the end,
 		// back twice), opens the info popup, plays the current page and exits; progress goes to OPENDASH_SMOKE_OUT.
 		if (const char* smoke = odGetenv("OPENDASH_SMOKE"); smoke && std::string(smoke) == "levelselect") {
@@ -481,7 +438,7 @@ void LoadingLayer::assetLoaded(ax::Object*)
 			return;
 		}
 		// Smoke: OPENDASH_SMOKE=text dumps every letter's centre and the content size of test strings to OPENDASH_SMOKE_OUT
-		// (tools/text_check.py compares with CCLabelBMFont::createFontChars, gd-ida-decomp.cpp:816122), then exits.
+		// (to compare with CCLabelBMFont::createFontChars, :816122), then exits.
 		if (const char* smoke = odGetenv("OPENDASH_SMOKE"); smoke && std::string(smoke) == "text") {
 			auto scene = Scene::create();
 			Director::getInstance()->replaceScene(scene);
@@ -553,7 +510,7 @@ void LoadingLayer::assetLoaded(ax::Object*)
 				o << tag << " main";
 				for (int id = 1; id <= 22; id++)
 					if (auto l = glm->getMainLevel(id, true)) o << ' ' << id << ':' << l->_normalPercent << '/' << l->_attempts;
-				o << "\n" << tag << " saved " << glm->getSavedLevels(false, 0).size() << '\n';
+				o << "\n" << tag << " saved " << glm->getSavedLevelsVector(false, 0).size() << '\n';
 			};
 			dump("before");
 			std::string raw = ax::FileUtils::getInstance()->getStringFromFile(file);
@@ -822,6 +779,5 @@ void LoadingLayer::loadIcons()
 	for (int type = 0; type < kBootIconSheets; type++)
 	{
 		gm->loadIcon(std::max(1, gm->getSelectedIcon(static_cast<IconType>(type))), type);
-		this->assetLoaded(nullptr);
 	}
 }

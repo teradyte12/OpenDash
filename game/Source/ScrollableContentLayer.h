@@ -35,7 +35,8 @@ class ScrollableContentLayer : public ax::ClippingRectangleNode
 	friend class DeathHistogram;
 
   public:
-	static ScrollableContentLayer* create(const ax::Size& size);   // 0x6e5854 (create) + 0x6e5764 (init)
+	// 2.2091 create(CCSize) 0x80ef0: the size by value, as GD
+	OD_HOOKABLE static ScrollableContentLayer* create(ax::Size size);   // 0x6e5854 (create) + 0x6e5764 (init)
 
 	// CCNode::setContentSize override (GD vtable 0x140 -> ScrollableContentLayer::setViewSize 0x6e5a84)
 	void setContentSize(const ax::Size& size) override;
@@ -55,7 +56,11 @@ class ScrollableContentLayer : public ax::ClippingRectangleNode
 	void feedTouchCancelled(const ax::Vec2& p);  // 0x6e29b8
 
 	void setVirtualRows(VirtualRowSource* source, float margin, float top, float bottom);   // 0x6e6390
-	ax::Node* ensureOwnedContentNode();          // 0x6e60e4
+	// ScrollableContentLayer::ensureOwnedContentNode (2.2091 0x82300): creates m_content when there is none
+	OD_HOOKABLE void ensureOwnedContentNode();
+	// ensureOwnedContentNode, then m_content (the node the owner builds its content into)
+	ax::Node* ownedContentNode();
+	OD_HOOKABLE void ensureScrollThumb();        // 0x6e1cb8 (2.2091 0x81310)
 	void setContentHeight(float height);         // 0x6e5a54
 	ax::Node* mountedVirtualRow(int row);        // 0x6e2a00 (row node if mounted, else null)
 
@@ -68,7 +73,6 @@ class ScrollableContentLayer : public ax::ClippingRectangleNode
 	void clampOffset();                // 0x6e1c50
 	void scrollTo(float offset);       // 0x6e5ad4
 	void applyContentPosition();       // 0x6e569c
-	void ensureScrollThumb();          // 0x6e1cb8
 	void updateScrollThumb();          // 0x6e1dcc
 	void updateVirtualRows();          // 0x6e540c
 	void mountRowSlot(int row);        // 0x6e4fb0
@@ -122,4 +126,8 @@ class ScrollableContentLayer : public ax::ClippingRectangleNode
 	int _firstRow = -1;                      // +0x298 (mounted range, -1 when none)
 	int _lastRow = -1;                       // +0x29c
 	bool _updatingRows = false;              // +0x2a0 (re-entrancy guard of the mount loop)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ScrollableContentLayer.inc>
+#endif
 };

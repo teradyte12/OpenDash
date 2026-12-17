@@ -30,6 +30,15 @@ DropDownLayer* DropDownLayer::create(Node* scrollLayer, const char* label, float
 // slides it to (0, 0), the list layer 356 wide, the back arrow menu at z 10 and the two chains behind the list
 bool DropDownLayer::init(Node* scrollLayer, const char* label, float height)
 {
+	_initList = scrollLayer;
+	return init(label, height, false);
+}
+
+bool DropDownLayer::init(const char* label, float height, bool noBack)
+{
+	(void)noBack;
+	Node* scrollLayer = _initList;
+	_initList = nullptr;
 	if (!initWithColor(Color32(0, 0, 0, 125)))
 		return false;
 
@@ -43,6 +52,7 @@ bool DropDownLayer::init(Node* scrollLayer, const char* label, float height)
 
 	ListLayer* list = ListLayer::create(scrollLayer, label, Color32(0, 0, 0, 180), Vec2(356.f, height));
 	list->setPosition(Vec2((win.width - 356.f) * 0.5f, ((win.height - height) * 0.5f - 10.f) + 5.f));
+	_listLayer = list;
 	_dropLayer->addChild(list);
 
 	_backBtn = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_arrow_03_001.png"), [this](Node*) { hideLayer(); });
@@ -117,11 +127,7 @@ void DropDownLayer::keyBackClicked()
 void DropDownLayer::hideLayer()
 {
 	_dropLayer->stopAllActions();
-	auto remove = CallFunc::create([this]()
-	{
-		Director::getInstance()->getEventDispatcher()->removeEventListenersForTarget(this);
-		removeFromParent();
-	});
+	auto remove = CallFunc::create([this]() { layerHidden(); });
 
 	if (GameManager::getInstance()->getGameVariable("0168"))
 	{
@@ -132,6 +138,12 @@ void DropDownLayer::hideLayer()
 	}
 	_dropLayer->runAction(Sequence::create(EaseInOut::create(MoveTo::create(0.5f, _startPosition), 2.f), remove, nullptr));
 	runAction(FadeTo::create(0.5f, 0));
+}
+
+void DropDownLayer::layerHidden()
+{
+	Director::getInstance()->getEventDispatcher()->removeEventListenersForTarget(this);
+	removeFromParent();
 }
 
 void DropDownLayer::hideBackButton()

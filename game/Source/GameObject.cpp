@@ -81,7 +81,7 @@ static const std::unordered_map<int, std::pair<float, int>> kGDRotateActions = {
 	{1833, {270.f, 0}}, {1834, {270.f, 0}}};
 static bool isRotatingObjectID(int id) { return kGDRotateActions.count(id) || id == 1022 || id == 1330; }
 
-// GameObject::addGlow (IDA :165809): only this hard-coded id set gets a glow, not every id with a "_glow_" frame.
+// GameObject::addGlow (:165809): only this hard-coded id set gets a glow, not every id with a "_glow_" frame.
 static bool gdHasGlow(int id)
 {
 	static const int kRanges[][2] = {
@@ -136,17 +136,16 @@ static int gdCustomGlowMode(int id)   // 0 = main colour, 1 = light BG, 2 = chan
 
 // GameObject::createWithFrame (2.2091 0x28ada0): CCSprite::initWithSpriteFrameName, then commonSetup (initTail); the
 // frame name comes without its ".png"
-bool GameObject::init(std::string_view frame, std::string_view glowFrame)
+bool GameObject::init(std::string_view frame)
 {
-	auto* frames = SpriteFrameCache::getInstance();
 	if (frame.empty() || !Sprite::initWithSpriteFrameName(fmt::format("{}.png", frame))) return false;
-	return initTail(glowFrame.empty() ? nullptr : frames->getSpriteFrameByName(fmt::format("{}.png", glowFrame)));
+	return initTail();
 }
 
-GameObject* GameObject::createFast(ax::SpriteFrame* frame, ax::SpriteFrame* glowFrame)
+GameObject* GameObject::createFast(ax::SpriteFrame* frame)
 {
 	auto pRet = new (std::nothrow) GameObject();
-	if (pRet && pRet->Sprite::initWithSpriteFrame(frame) && pRet->initTail(glowFrame))
+	if (pRet && pRet->Sprite::initWithSpriteFrame(frame) && pRet->initTail())
 	{
 		pRet->autorelease();
 		return pRet;
@@ -197,18 +196,9 @@ void GameObject::evictGlow()
 	_glowSprite = nullptr;
 }
 
-bool GameObject::initTail(ax::SpriteFrame* glowFrame)
+bool GameObject::initTail()
 {
 	_editorEnabled = GameManager::getInstance()->m_editorEnabled;   // (commonSetup 0x18dcf0)
-
-	// GameObject::addGlow (2.2081 0x18dee0): returns at once for an editor object (+0x28d)
-	if (glowFrame && !_editorEnabled)
-	{
-		_glowFrame = glowFrame;
-		_hasGlow = true;
-		static const bool eager = odGetenv("OPENDASH_K1EXPORT") != nullptr;
-		if (eager) { materializeGlow(); _glowFrame = nullptr; }
-	}
 
 	// explicit premultiplied blend: the alpha-0 additive trick in update() depends on it
 	this->setBlendFunc(ax::BlendFunc::ALPHA_PREMULTIPLIED);
@@ -217,7 +207,7 @@ bool GameObject::initTail(ax::SpriteFrame* glowFrame)
 }
 
 // GD's CCSprite vertex mods (m_fTlVertexMod...): a corner moves toward its vertical partner by m * height, cropping the
-// tile (setupCustomSprites IDA :609620, rock slopes 1794-1810). object.json child key "vmod": [tl,tr,bl,br].
+// tile (setupCustomSprites :609620, rock slopes 1794-1810). object.json child key "vmod": [tl,tr,bl,br].
 namespace {
 class VertexModSprite : public ax::Sprite
 {
@@ -355,7 +345,7 @@ void GameObject::addCustomSprites(const nlohmann::json& j, ax::Sprite* parent, i
 
 		_childSprites.push_back(s);
 		_childFrameNames.push_back(jsonObj.at("texture_name").get<std::string>());
-		// accumulated authored z = ancestors' z + this sprite's z (gdclone transform.z accumulation)
+		// accumulated authored z = ancestors' z + this sprite's z
 		int zAcc = parentZAccum + static_cast<int>(jsonObj.at("z"));
 		_childSpritesZAccum.push_back(zAcc);
 
@@ -368,7 +358,7 @@ void GameObject::addCustomSprites(const nlohmann::json& j, ax::Sprite* parent, i
 // ---- frame animations -------------------------------------------------------------------------
 namespace {
 struct GameAnim { int frames; float delay; const char* base; const char* colorBase; };
-// GameManager::setupGameAnimations (gd-ida-decomp.cpp:622973-624634), single-frame entries dropped.
+// GameManager::setupGameAnimations (:622973-624634), single-frame entries dropped.
 const std::unordered_map<int, GameAnim> kGameAnims = {
 	{142, {4, 0.115f, "secretCoin_01", ""}},     // secret coin (:624501-624520); collected -> secretCoin_b_01
 	{1329, {4, 0.115f, "secretCoin_2_01", ""}},  // user coin; collected -> secretCoin_2_b_01
@@ -815,7 +805,7 @@ void GameObject::updateCheckpointAnimation(double t)
 	markOrFlushXform();
 }
 
-// EnhancedGameObject::updateSyncedAnimation's lava branch (IDA :621283): one track per cycle (2058-2060); at the wrap
+// EnhancedGameObject::updateSyncedAnimation's lava branch (:621283): one track per cycle (2058-2060); at the wrap
 // 1591 picks the next track at random while 1593 keeps looping track 1.
 void GameObject::updateLavaAnimation(double t)
 {
@@ -1075,6 +1065,121 @@ const ObjIdSetup& objIdSetup(int id)
 }
 }   // namespace
 
+// GameObject::addGlow (0x28b0d0): none for an editor object, in effective low detail (GameManager +0x3be) unless an
+// invisible block, or for a hidden one (key 135); the ids of gdHasGlow get createGlow of the frame with its "_001.png"
+// made "_glow_001.png"
+void GameObject::addGlow(std::string frame)
+{
+	if (_editorEnabled) return;
+	if ((GameManager::getInstance()->_lowDetailEffective && !_invisibleBlock) || _isHide) return;
+	if (!gdHasGlow(getID())) return;
+	if (const size_t p = frame.find("_001.png"); p != std::string::npos) frame.replace(p, 8, "_glow_001.png");
+	ax::SpriteFrame* glow = SpriteFrameCache::getInstance()->getSpriteFrameByName(frame);
+	if (!glow) return;
+	if (_glowSprite)
+	{
+		_glowSprite->removeFromParentAndCleanup(true);
+		_glowSprite->release();
+		_glowSprite = nullptr;
+	}
+	_glowFrame = glow;
+	_hasGlow = true;
+	setupGlow();
+}
+
+void GameObject::setupGlow()
+{
+	const ObjIdSetup& ids = objIdSetup(getID());
+	const nlohmann::json& objJson = *ids.json;
+	const int emptyGlowSlope = getID() >= 1743 && getID() <= 1750 ? (getID() % 2 ? 1 : 2) : 0;
+	bool dropGlow = getID() == 914 || getID() == 1615;
+	const bool glowPieces = !dropGlow && (getID() == 1338 || getID() == 1339 || emptyGlowSlope || ids.glowChildren);
+	if (glowPieces)
+	{
+		materializeGlow();
+		_glowFrame = nullptr;
+	}
+	auto hideRootGlow = [this]() {   // CCSprite::setDontDraw on the root glow: its children still draw
+		const ax::Size cs = _glowSprite->getContentSize();
+		ax::Rect zr = _glowSprite->getTextureRect();
+		zr.size = ax::Size(0.f, 0.f);
+		_glowSprite->setTextureRect(zr, _glowSprite->isTextureRectRotated(), cs);
+	};
+	// addNewSlope01Glow/02Glow (2.2091 0x29fbc0 / 0x29fe90): a dont-draw glow with a child glow of the "new" outline frame
+	if (!dropGlow && (getID() == 1338 || getID() == 1339 || emptyGlowSlope))
+	{
+		const bool s1 = getID() == 1338 || emptyGlowSlope == 1;
+		hideRootGlow();
+		if (auto* g = Sprite::createWithSpriteFrameName(s1 ? "blockOutline_14new_glow_001.png"
+														   : "blockOutline_15new_glow_001.png"))
+		{
+			g->setBlendFunc(ax::BlendFunc::ADDITIVE);
+			g->setStretchEnabled(false);
+			g->setRotation(s1 ? -45.f : -26.5f);
+			g->setPosition(_glowSprite->getContentSize() * 0.5f);
+			_glowSprite->addChild(g);
+			_glowSprite->setCascadeColorEnabled(true);
+			_glowSprite->setCascadeOpacityEnabled(true);
+		}
+	}
+	else if (!dropGlow && hasClassicFrame(getID()))
+	{
+		const std::string_view bn = gdFrameForKey(getID());
+		// invis_* outlines - except GD's invisible blocks, whose glow is whitelisted
+		dropGlow = !isInvisibleBlockId(getID()) && bn.rfind("invis", 0) == 0;
+	}
+	// GameObject::addInternalGlowChild (:167031): a multi-piece object's glow is built piece by piece (object.json
+	// "glow" / "hide_root_glow")
+	if (!dropGlow && !emptyGlowSlope && getID() != 1338 && getID() != 1339 && ids.glowChildren)
+	{
+		const ax::Size cs = _glowSprite->getContentSize();
+		const ax::Size ocs = getContentSize();
+		bool added = false;
+		if (objJson.contains("children") && objJson["children"].is_array())
+			for (auto& c : objJson["children"])
+			{
+				if (!c.is_object() || !c.value("glow", false))
+					continue;
+				// GameObject::getGlowFrame (:166288): "<frame>_001.png" -> "<frame>_glow_001.png"
+				const std::string tex = c.value("texture_name", std::string());
+				const size_t p = tex.rfind("_001.png");
+				if (p == std::string::npos)
+					continue;
+				auto* g = Sprite::createWithSpriteFrameName(tex.substr(0, p) + "_glow_001.png");
+				if (!g)
+					continue;
+				// the piece's offset from the object's centre, applied about the glow frame's centre
+				const ax::Vec2 off = c.contains("dx") && c["dx"].is_number()
+										 ? ax::Vec2(c.value("dx", 0.f), c.value("dy", 0.f))
+										 : ax::Vec2(c.value("x", ocs.width * 0.5f) - ocs.width * 0.5f,
+													c.value("y", ocs.height * 0.5f) - ocs.height * 0.5f);
+				g->setBlendFunc(ax::BlendFunc::ADDITIVE);
+				g->setStretchEnabled(false);
+				g->setPosition(ax::Vec2(cs.width * 0.5f + off.x, cs.height * 0.5f + off.y));
+				g->setRotation(c.value("rot", 0.f));
+				// flips as negative scale, like addCustomSprites' pieces
+				g->setScaleX(c.value("scale_x", 1.f) * (c.value("flip_x", false) ? -1.f : 1.f));
+				g->setScaleY(c.value("scale_y", 1.f) * (c.value("flip_y", false) ? -1.f : 1.f));
+				_glowSprite->addChild(g);
+				added = true;
+			}
+		if (added && objJson.value("hide_root_glow", false))
+			hideRootGlow();
+		if (added)
+		{
+			_glowSprite->setCascadeColorEnabled(true);
+			_glowSprite->setCascadeOpacityEnabled(true);
+		}
+	}
+	if (dropGlow)
+	{
+		if (_glowSprite) _glowSprite->release();
+		_glowSprite = nullptr;
+		_glowFrame = nullptr;
+		_hasGlow = false;
+	}
+}
+
 void GameObject::customSetup()
 {
 	const ObjIdSetup& ids = objIdSetup(getID());
@@ -1173,7 +1278,7 @@ void GameObject::customSetup()
 	if (getID() == 2063) setCheckpointActivated(false);
 
 	// "no_base_sprite": the object is all children; collapse the root's quad to zero area but keep _contentSize (the children
-	// turn about anchorPoint * _contentSize). gdDontDraw = CCSprite::m_bDontDraw (IDA +471): never drawn, keeps the glow.
+	// turn about anchorPoint * _contentSize). gdDontDraw = CCSprite::m_bDontDraw (2.206 +471): never drawn, keeps the glow.
 	const bool gdDontDraw = getID() == 914 || getID() == 1615 || ids.dontDrawRoot;
 	if (ids.isObject) _colorTop = ids.colorTop;
 	if (gdDontDraw || ids.noBaseSprite)
@@ -1185,7 +1290,7 @@ void GameObject::customSetup()
 		Sprite::setTextureRect(zr, isTextureRectRotated(), getContentSize());
 	}
 
-	// the 2.1 slopes 1743-1750 are not in addGlow's list, yet setupCustomSprites (IDA :609063) gives them addEmptyGlow +
+	// the 2.1 slopes 1743-1750 are not in addGlow's list, yet setupCustomSprites (:609063) gives them addEmptyGlow +
 	// addNewSlope01Glow (odd ids) / 02Glow (even)
 	const int emptyGlowSlope = getID() >= 1743 && getID() <= 1750 ? (getID() % 2 ? 1 : 2) : 0;
 	if (emptyGlowSlope && !_hasGlow && !_editorEnabled)
@@ -1194,98 +1299,7 @@ void GameObject::customSetup()
 		createGlow(SpriteFrameCache::getInstance()->getSpriteFrameByName("emptyGlow.png"));
 		_hasGlow = _glowSprite != nullptr;
 	}
-	if (_hasGlow)
-	{
-		bool dropGlow = getID() == 914 || getID() == 1615;
-		// GameObject::addGlow (:165822): no glow in effective low detail unless the object is an invisible block
-		if (GameManager::getInstance()->_lowDetailEffective && !isInvisibleBlockId(getID()) && !emptyGlowSlope)
-			dropGlow = true;
-		const bool glowPieces = !dropGlow && (getID() == 1338 || getID() == 1339 || emptyGlowSlope || ids.glowChildren);
-		if (glowPieces)
-		{
-			materializeGlow();
-			_glowFrame = nullptr;
-		}
-		auto hideRootGlow = [this]() {   // CCSprite::setDontDraw on the root glow: its children still draw
-			const ax::Size cs = _glowSprite->getContentSize();
-			ax::Rect zr = _glowSprite->getTextureRect();
-			zr.size = ax::Size(0.f, 0.f);
-			_glowSprite->setTextureRect(zr, _glowSprite->isTextureRectRotated(), cs);
-		};
-		// addNewSlope01Glow/02Glow (2.2091 0x29fbc0 / 0x29fe90): a dont-draw glow with a child glow of the "new" outline frame
-		if (!dropGlow && (getID() == 1338 || getID() == 1339 || emptyGlowSlope))
-		{
-			const bool s1 = getID() == 1338 || emptyGlowSlope == 1;
-			hideRootGlow();
-			if (auto* g = Sprite::createWithSpriteFrameName(s1 ? "blockOutline_14new_glow_001.png"
-															   : "blockOutline_15new_glow_001.png"))
-			{
-				g->setBlendFunc(ax::BlendFunc::ADDITIVE);
-				g->setStretchEnabled(false);
-				g->setRotation(s1 ? -45.f : -26.5f);
-				g->setPosition(_glowSprite->getContentSize() * 0.5f);
-				_glowSprite->addChild(g);
-				_glowSprite->setCascadeColorEnabled(true);
-				_glowSprite->setCascadeOpacityEnabled(true);
-			}
-		}
-		else if (!dropGlow && hasClassicFrame(getID()))
-		{
-			const std::string_view bn = gdFrameForKey(getID());
-			// invis_* outlines - except GD's invisible blocks, whose glow is whitelisted
-			dropGlow = !isInvisibleBlockId(getID()) && bn.rfind("invis", 0) == 0;
-		}
-		// GameObject::addInternalGlowChild (IDA :167031): a multi-piece object's glow is built piece by piece (object.json
-		// "glow" / "hide_root_glow")
-		if (!dropGlow && !emptyGlowSlope && getID() != 1338 && getID() != 1339 && ids.glowChildren)
-		{
-			const ax::Size cs = _glowSprite->getContentSize();
-			const ax::Size ocs = getContentSize();
-			bool added = false;
-			if (objJson.contains("children") && objJson["children"].is_array())
-				for (auto& c : objJson["children"])
-				{
-					if (!c.is_object() || !c.value("glow", false))
-						continue;
-					// GameObject::getGlowFrame (:166288): "<frame>_001.png" -> "<frame>_glow_001.png"
-					const std::string tex = c.value("texture_name", std::string());
-					const size_t p = tex.rfind("_001.png");
-					if (p == std::string::npos)
-						continue;
-					auto* g = Sprite::createWithSpriteFrameName(tex.substr(0, p) + "_glow_001.png");
-					if (!g)
-						continue;
-					// the piece's offset from the object's centre, applied about the glow frame's centre
-					const ax::Vec2 off = c.contains("dx") && c["dx"].is_number()
-											 ? ax::Vec2(c.value("dx", 0.f), c.value("dy", 0.f))
-											 : ax::Vec2(c.value("x", ocs.width * 0.5f) - ocs.width * 0.5f,
-														c.value("y", ocs.height * 0.5f) - ocs.height * 0.5f);
-					g->setBlendFunc(ax::BlendFunc::ADDITIVE);
-					g->setStretchEnabled(false);
-					g->setPosition(ax::Vec2(cs.width * 0.5f + off.x, cs.height * 0.5f + off.y));
-					g->setRotation(c.value("rot", 0.f));
-					// flips as negative scale, like addCustomSprites' pieces
-					g->setScaleX(c.value("scale_x", 1.f) * (c.value("flip_x", false) ? -1.f : 1.f));
-					g->setScaleY(c.value("scale_y", 1.f) * (c.value("flip_y", false) ? -1.f : 1.f));
-					_glowSprite->addChild(g);
-					added = true;
-				}
-			if (added && objJson.value("hide_root_glow", false))
-				hideRootGlow();
-			if (added)
-			{
-				_glowSprite->setCascadeColorEnabled(true);
-				_glowSprite->setCascadeOpacityEnabled(true);
-			}
-		}
-		if (dropGlow)
-		{
-			if (_glowSprite) _glowSprite->release();
-			_glowSprite = nullptr;
-			_glowFrame = nullptr;
-			_hasGlow = false;
-		}
-	}
+	if (emptyGlowSlope && _hasGlow) setupGlow();
 
 	// children are scene-graph children: don't push _parentMatrix here
 
@@ -1298,93 +1312,93 @@ void GameObject::customSetup()
 	// the portal's rotation/flip in setPosition.
 	case 10:   // blue gravity
 	case 46:   // blue mirror
-		createAndAddParticle("portalEffect01.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect01.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		break;
 	case 11:   // yellow gravity
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		break;
 	case 12:   // cube
-		createAndAddParticle("portalEffect03.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect03.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		break;
 	case 13:   // ship
-		createAndAddParticle("portalEffect04.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect04.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		break;
 	case 45:   // orange mirror (:180308)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({1.f, 150 / 255.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 150 / 255.f, 0.f, 1.f});
 		break;
 	case 47:   // ball (:180090)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({1.f, 100 / 255.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 100 / 255.f, 0.f, 1.f});
 		break;
 	case 99:   // regular size (:180448)
-		createAndAddParticle("portalEffect08.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect08.plist", 4, 2);
 		cold()._particleOffset = {-3.f, 0.f};
 		break;
 	case 101:  // mini (:180421)
-		createAndAddParticle("portalEffect09.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect09.plist", 4, 2);
 		cold()._particleOffset = {-3.f, 0.f};
 		break;
 	case 111:  // UFO (:179859)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({1.f, 200 / 255.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 100 / 255.f, 0.f, 1.f});
 		break;
 	case 286:  // dual (:179577)
-		createAndAddParticle("portalEffect09.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect09.plist", 4, 2);
 		cold()._particleOffset = {-7.f, 0.f};
 		if (_particle) _particle->setStartColor({1.f, 200 / 255.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 100 / 255.f, 0.f, 1.f});
 		break;
 	case 287:  // solo (:179543)
-		createAndAddParticle("portalEffect09.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect09.plist", 4, 2);
 		cold()._particleOffset = {-7.f, 0.f};
 		if (_particle) _particle->setStartColor({0.f, 200 / 255.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 100 / 255.f, 1.f, 1.f});
 		break;
 	case 660:  // wave (:178832)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({0.f, 200 / 255.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 100 / 255.f, 1.f, 1.f});
 		break;
 	case 745:  // robot (:178981)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({150 / 255.f, 150 / 255.f, 150 / 255.f, 1.f});
 		if (_particle) _particle->setEndColor({50 / 255.f, 50 / 255.f, 75 / 255.f, 1.f});
 		break;
 	case 1331: // spider (:177390)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({200 / 255.f, 0.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({200 / 255.f, 0.f, 1.f, 1.f});
 		break;
 	case 1933: // swing (:178307)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({1.f, 1.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 200 / 255.f, 0.f, 1.f});
 		break;
 	case 2926: // gravity toggle (:178150)
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle) _particle->setStartColor({0.f, 1.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 1.f, 0.f, 1.f});
 		break;
-	// Teleport portals (IDA :179031): portalEffect02, z 4, GROUPED, offset (-5, 0)
+	// Teleport portals (:179031): portalEffect02, z 4, GROUPED, offset (-5, 0)
 	case 747:
 	case 2902:
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle)
 		{
@@ -1394,7 +1408,7 @@ void GameObject::customSetup()
 		break;
 	case 749:
 	case 2064:
-		createAndAddParticle("portalEffect02.plist", 4);
+		createAndAddParticle(particleKeyType(), "portalEffect02.plist", 4, 2);
 		cold()._particleOffset = {-5.f, 0.f};
 		if (_particle)
 		{
@@ -1410,7 +1424,7 @@ void GameObject::customSetup()
 	case 1334:
 	{
 		static const char* kBoost[] = {"boost_01_effect.plist", "boost_02_effect.plist", "boost_03_effect.plist", "boost_04_effect.plist"};
-		createAndAddParticle(kBoost[getID() == 1334 ? 3 : getID() - 200], -2);
+		createAndAddParticle(particleKeyType(), kBoost[getID() == 1334 ? 3 : getID() - 200], -2, 2);
 		cold()._particleOffset = {0.f, 0.f};
 		if (_particle && getID() == 1334)
 		{
@@ -1422,20 +1436,20 @@ void GameObject::customSetup()
 	}
 	// Pad idle particles (bumpEffect.plist, z 0, GROUPED, :164602), colours per customSetup
 	case 35: // yellow pad
-		createAndAddParticle("bumpEffect.plist", 0);
+		createAndAddParticle(particleKeyType(), "bumpEffect.plist", 0, 2);
 		break;
 	case 67: // blue pad
-		createAndAddParticle("bumpEffect.plist", 0);
+		createAndAddParticle(particleKeyType(), "bumpEffect.plist", 0, 2);
 		if (_particle) _particle->setStartColor({0.f, 1.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 1.f, 1.f, 1.f});
 		break;
 	case 140: // pink pad
-		createAndAddParticle("bumpEffect.plist", 0);
+		createAndAddParticle(particleKeyType(), "bumpEffect.plist", 0, 2);
 		if (_particle) _particle->setStartColor({1.f, 0.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 0.f, 1.f, 1.f});
 		break;
 	case 1332: // red pad
-		createAndAddParticle("bumpEffect.plist", 0);
+		createAndAddParticle(particleKeyType(), "bumpEffect.plist", 0, 2);
 		if (_particle) _particle->setStartColor({1.f, 50 / 255.f, 50 / 255.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 0.f, 0.f, 1.f});
 		break;
@@ -1443,7 +1457,7 @@ void GameObject::customSetup()
 	case 1329: // user coin
 	{
 		// idle coinEffect.plist (z 0) at (0, -19) (:181641)
-		createAndAddParticle("coinEffect.plist", 0);
+		createAndAddParticle(particleKeyType(), "coinEffect.plist", 0, 2);
 		cold()._particleOffset = {0.f, -19.f};
 		if (getID() == 1329 && _particle)
 		{
@@ -1458,73 +1472,73 @@ void GameObject::customSetup()
 		cold()._particleNoRotate = true;
 		// customSetup's tail (:181388) sets +680 for music-pulse objects: claimParticle then uses particle scale 1
 		cold()._particleUnitScale = true;
-		createAndAddParticle("fireballEffect.plist", -2, 1);
+		createAndAddParticle(particleKeyType(), "fireballEffect.plist", -2, 1);
 		cold()._particleOffset = {0.f, 0.f};
 		break;
 	case 1586: // fireball emitter (GameObject::customSetup :177534-177550)
 		cold()._particleNoRotate = true;
 		cold()._particleUnitScale = true;
-		createAndAddParticle("fireballEffect.plist", -2, 1);
+		createAndAddParticle(particleKeyType(), "fireballEffect.plist", -2, 1);
 		cold()._particleOffset = {0.f, 0.f};
 		break;
 	case 1700: // bubble emitter (:177683-177695): GROUPED, z 0, turns with the object
-		createAndAddParticle("bubbleEffect.plist", 0, 2);
+		createAndAddParticle(particleKeyType(), "bubbleEffect.plist", 0, 2);
 		cold()._particleOffset = {0.f, 0.f};
 		break;
 	case 3005: // spider pad (:178028-178048)
-		createAndAddParticle("bumpEffect.plist", 0);
+		createAndAddParticle(particleKeyType(), "bumpEffect.plist", 0, 2);
 		if (_particle) _particle->setStartColor({1.f, 0.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({100 / 255.f, 25 / 255.f, 1.f, 1.f});
 		break;
 	// Orb idle swirls: start and end colour per orb (customObjectSetup, exact N/255 floats from :180246 etc.)
 	case 36: // yellow orb — golden, not pure yellow
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({255 / 255.f, 200 / 255.f, 50 / 255.f, 1.f});
 		if (_particle) _particle->setEndColor({255 / 255.f, 100 / 255.f, 25 / 255.f, 1.f});
 		break;
 	case 84: // blue orb
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({0.f, 1.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 125 / 255.f, 1.f, 1.f});
 		break;
 	case 141: // pink orb
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({1.f, 100 / 255.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 0.f, 175 / 255.f, 1.f});
 		break;
 	case 1022: // green orb
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({75 / 255.f, 1.f, 75 / 255.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 1.f, 0.f, 1.f});
 		break;
 	case 1333: // red orb
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({1.f, 100 / 255.f, 25 / 255.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 0.f, 0.f, 1.f});
 		break;
 	case 1330: // black drop orb — white fading to black
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({1.f, 1.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 0.f, 0.f, 1.f});
 		break;
 	case 1594: // custom orb (GD default golden; re-tint from the object colour is a separate TODO)
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({1.f, 200 / 255.f, 50 / 255.f, 1.f});
 		if (_particle) _particle->setEndColor({1.f, 100 / 255.f, 25 / 255.f, 1.f});
 		break;
 	case 1704: // green dash orb
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({0.f, 1.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 0.f, 0.f, 1.f});
 		break;
 	case 3004: // spider orb (:177994-178020): magenta -> violet
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({1.f, 0.f, 1.f, 1.f});
 		if (_particle) _particle->setEndColor({100 / 255.f, 25 / 255.f, 1.f, 1.f});
 		break;
-	case 3027: // teleport orb (IDA :178081-178101; 2.2091 0x28f369-0x28f3ff, vtable 0x460/0x470/0x4d0/0x4e0): the swirl
+	case 3027: // teleport orb (:178081-178101; 2.2091 0x28f369-0x28f3ff, vtable 0x460/0x470/0x4d0/0x4e0): the swirl
 			   // (radial accel / rotate all 0, (255,150,0) -> (255,0,0); claimParticle re-tints it from the colour sprite)
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle)
 		{
 			_particle->setRadialAccel(0.f);
@@ -1536,20 +1550,20 @@ void GameObject::customSetup()
 		}
 		break;
 	case 1751: // gravity-dash orb — GD's swirl is RED (255,0,0), not the orb's magenta
-		createAndAddParticle("ringEffect.plist", 4);
+		createAndAddParticle(particleKeyType(), "ringEffect.plist", 4, 2);
 		if (_particle) _particle->setStartColor({1.f, 0.f, 0.f, 1.f});
 		if (_particle) _particle->setEndColor({0.f, 0.f, 0.f, 1.f});
 		break;
 	}
 
-	// ParticleGameObject::customSetup (IDA :298431): ignoreEnter + ignoreFade (+890/+891), also for rainbows 925/926
+	// ParticleGameObject::customSetup (:298431): ignoreEnter + ignoreFade (+890/+891), also for rainbows 925/926
 	if (getID() == 2065 || getID() == 925 || getID() == 926)
 	{
 		_ignoreEnter = true;
 		_ignoreFade = true;
 	}
 
-	// auto-rotation default (gdclone animation.rs:34): random [90,180] deg/s and direction; level keys 97 / 98 override it
+	// auto-rotation default: random [90,180] deg/s and direction; level keys 97 / 98 override it
 	if (isRotatingObjectID(getID()))
 	{
 		_hasRotateAnim = true;
@@ -1578,28 +1592,34 @@ void GameObject::customSetup()
 
 // GameObject::createAndAddParticle (2.2091 0x295be0): only with a game layer; GJBaseGameLayer::createParticle (0x34a200)
 // hands out none in Low Detail (GameManager +669). customSetup asks once per object, so no earlier system is replaced.
-void GameObject::createAndAddParticle(const char* path, int zOrder, int posType)
+GDParticleSystem* GameObject::createAndAddParticle(int objectType, const char* plistName, int tag, int positionType)
 {
 	auto* gm = GameManager::getInstance();
-	if (!gm->m_playLayer || gm->_performanceMode) return;
+	if (!gm->m_playLayer || gm->_performanceMode) return nullptr;
 
 	// GJBaseGameLayer::getParticleKey (0x349fd0): objects with one key share one pool (PlayLayer::claimParticleSlot)
-	const int id = getID();
-	const bool keyById = (id >= 200 && id <= 203) || id == 1334 || id == 3004 || id == 3005;
-	cold()._particleKey = fmt::format("{}#{}#{}#{}", path, keyById ? id : static_cast<int>(getGameObjectType()), zOrder, posType);
-	cold()._particleGDZ = zOrder;   // GD createParticle setTag(z); claimParticle adds it to the object layer at that z
+	cold()._particleKey = fmt::format("{}#{}#{}#{}", plistName, objectType, tag, positionType);
+	cold()._particleGDZ = tag;   // GD createParticle setTag(z); claimParticle adds it to the object layer at that z
 
 	// CCParticleSystemQuad::create (initWithFile), running from its first frame; GD parents it in the object's z-layer
 	// bucket below the sprite (createParticle :458922), so no global z
-	auto* ps = GDParticleSystem::create(path);
-	ps->setPositionType(posType == 0 ? ParticleSystem::PositionType::FREE
-						: posType == 1 ? ParticleSystem::PositionType::RELATIVE
-									   : ParticleSystem::PositionType::GROUPED);
+	auto* ps = GDParticleSystem::create(plistName);
+	ps->setPositionType(positionType == 0 ? ParticleSystem::PositionType::FREE
+						: positionType == 1 ? ParticleSystem::PositionType::RELATIVE
+											: ParticleSystem::PositionType::GROUPED);
 	ps->setRotation(coldc()._particleNoRotate ? 0.f : getRotation());
 	ps->resetSystem();
 	_particle = ps;
 	_particle->retain();
 	_hasParticle = true;   // m_hasParticles
+	return ps;
+}
+
+int GameObject::particleKeyType()
+{
+	const int id = getID();
+	const bool keyById = (id >= 200 && id <= 203) || id == 1334 || id == 3004 || id == 3005;
+	return keyById ? id : static_cast<int>(getGameObjectType());
 }
 
 // EnhancedGameObject::updateUserCoin (PC 0x1a68f0): only a coin not collected before keeps the idle coinEffect; a
@@ -1630,6 +1650,14 @@ const std::string* GameManager::mainFramesForAnimation(int key)
 		_mainFramesForAnimation.emplace(-142, "secretCoin_b_01");
 		_mainFramesForAnimation.emplace(-1329, "secretCoin_2_b_01");
 	}
+	if (_gdMainFramesDict && gdMainFramesLookup)
+	{
+		const char* frame = gdMainFramesLookup(_gdMainFramesDict, key);
+		if (!frame) return nullptr;
+		auto& slot = _mainFramesForAnimation[key];
+		slot = frame;
+		return &slot;
+	}
 	auto it = _mainFramesForAnimation.find(key);
 	return it != _mainFramesForAnimation.end() ? &it->second : nullptr;
 }
@@ -1652,7 +1680,22 @@ void GameObject::setupCustomParticle()
 	GDParticleStruct d;
 	GDParticleSystem::particleStringToStruct(coldc()._particleString, d);
 	if (d.totalParticles <= 0) return;
+#ifdef OD_GEODE_HOST
+	// GJBaseGameLayer::claimCustomParticle (0x34ad40): the system comes from the virtual createCustomParticle (0x34a9f0),
+	// keyed by the particle string, and is shown when claimed
+	GDParticleSystem* ps = nullptr;
+	if (auto* pl = static_cast<PlayLayer*>(BaseGameLayer::getInstance()))
+	{
+		cocos2d::ParticleStruct gs;
+		gdParticleStructToCocos(d, gs);
+		ps = pl->createCustomParticle(coldc()._particleString, gs, 0, true);
+		if (ps) ps->setVisible(true);
+	}
+	else
+		ps = GDParticleSystem::particleFromStruct(d, nullptr);
+#else
 	auto ps = GDParticleSystem::particleFromStruct(d, nullptr);
+#endif
 	if (!ps) return;
 	if (_particle)
 	{
@@ -1759,11 +1802,11 @@ void GameObject::applyClaimParticleColors()
 	}
 }
 
-GameObject* GameObject::create(std::string_view frame, std::string_view glowFrame)
+GameObject* GameObject::create(std::string_view frame)
 {
 	auto pRet = new (std::nothrow) GameObject();
 
-	if (pRet && pRet->init(frame, glowFrame))
+	if (pRet && pRet->init(frame))
 	{
 		pRet->autorelease();
 		return pRet;
@@ -1972,7 +2015,7 @@ void GameObject::setRotationSkewY(float rotationY)
 	onRotationChanged();
 }
 
-// GameObject::addRotation (2.206 IDA): keeps a skewed piece skewed
+// GameObject::addRotation (2.206): keeps a skewed piece skewed
 void GameObject::addRotation(float a)
 {
 	syncRotFields();
@@ -2162,6 +2205,11 @@ void GameObject::setScaleY(float scaley)
 	if (_glowSprite)
 		_glowSprite->setScaleY(scaley);
 	// particle: not forwarded — see setScaleX.
+}
+// GameObject::setVisible (0x295d10)
+void GameObject::setVisible(bool visible)
+{
+	Sprite::setVisible(visible);
 }
 void GameObject::setOpacity(uint8_t opacity)
 {
@@ -2453,7 +2501,7 @@ void GameObject::updateColors()
 			if (isBlack)
 			{
 				// 3D dark depth fill: black at channel 1010's own opacity; the blend flag comes from the base channel first
-				// (addCustomBlackChild parents it to the base, IDA :166931)
+				// (addCustomBlackChild parents it to the base, :166931)
 				SpriteColor* blendSrc = _mainColor ? _mainColor : _secColor;
 				applyColorChannel(spr, opMul, chan, blendSrc);
 				fadeBase = chan->shownOpacity() * opMul;
@@ -2714,7 +2762,7 @@ void GameObject::prepareForBatch()
 	}
 }
 
-// effective "blending" of a sub-sprite from its own channel (gdclone object.rs:380)
+// effective "blending" of a sub-sprite from its own channel
 int GameObject::glowColorMode(ax::Color32& locked)
 {
 	if (gdLockedGlowColor(getID(), locked)) return 3;
@@ -2731,7 +2779,7 @@ int GameObject::gdParentModeForId(int id)
 		const uint16_t* it = std::lower_bound(kGDParentModeIds, end, (uint16_t)id);
 		return (it != end && *it == id) ? kGDParentModes[it - kGDParentModeIds] : 0;
 	}
-	// the decompiled id table (newer ids only)
+	// GD's id table (newer ids only)
 	if (id <= 2770)
 	{
 		if (id >= 2708) return 1;
@@ -3023,7 +3071,7 @@ GameObject* GameObject::createEditorIcon(int id)
 	// GDBeastSprite
 	if (GDBeastSprite::isBeastID(id))
 	{
-		GameObject* obj = GameObject::create("square_01_001", "");
+		GameObject* obj = GameObject::create("square_01_001");
 		if (!obj) return nullptr;
 		obj->setStretchEnabled(false);
 		obj->setActive(true);
@@ -3054,7 +3102,7 @@ GameObject* GameObject::createEditorIcon(int id)
 		if (!(trigger || editorFrame)) return nullptr;
 		frame = "edit_eTintCol01Btn_001";
 	}
-	GameObject* obj = (trigger || editorFrame) ? static_cast<GameObject*>(EffectGameObject::create(frame)) : GameObject::create(frame, "");
+	GameObject* obj = (trigger || editorFrame) ? static_cast<GameObject*>(EffectGameObject::create(frame)) : GameObject::create(frame);
 	if (!obj) return nullptr;
 	obj->setStretchEnabled(false);
 	obj->setActive(true);
@@ -3131,6 +3179,7 @@ void GameObject::gdActivatedByPlayer(PlayerObject* player)
 void GameObject::triggerActivated(PlayerObject* player)
 {
     auto bgl = PlayLayer::getInstance();
+	const bool wasActivated = _hasBeenActivatedP1 || _hasBeenActivatedP2;   // EnhancedGameObject::hasBeenActivated 0x2a1af0
 	gdActivatedByPlayer(player);
 
 	// Event Link (3604): an orb raises OrbActivated (8) then its own event, a pad its own then PadActivated (9)
@@ -3166,13 +3215,16 @@ void GameObject::triggerActivated(PlayerObject* player)
 		return;  // not an orb — no activation visuals
 	}
 
-	playRingScaleEffect();   // (1) the orb-sprite scale pop
+	// (1) the orb-sprite scale pop: ringJump skips playTriggerEffect for a player made in the editor (+0x28d)
+	if (!player || !player->_editorEnabled) playRingScaleEffect();
 
 	// (2) the outline ring comes from the touch path (ringPowerOn), not here
 	_ringPoweredOn = false;
 
-	// key 116 (Hide Effects, byte900) also suppresses the burst (ringJump gate `|| v7` :159948).
+	// key 116 (Hide Effects, byte900) also suppresses the burst (ringJump gate `|| v7` :159948); ringJump (0x4f7857) also
+	// needs m_playEffects, Low Detail off, an orb not activated before and not 3643
 	if (_noEffects) return;
+	if (!player || !player->playEffects() || GameManager::getInstance()->_performanceMode || wasActivated || getID() == 3643) return;
 
 	// (3) the burst: 35/42 -> 5 over 0.35s, fadeInOut (ringJump :160032); followObject a3=1 = position snapshot only
 	burst.a = 255;
@@ -3347,7 +3399,7 @@ void GameObject::ringPowerOn(int tick)
 
 void GameObject::slopeTriangle(ax::Vec2& a, ax::Vec2& b, ax::Vec2& c)
 {
-	// gdclone's canonical slope through this object's transform, each corner snapped to the world bounding box's
+	// the canonical slope through this object's transform, each corner snapped to the world bounding box's
 	// (a/b = surface ends, c = solid corner)
 	ax::Rect r = getOuterBounds();
 	float mnX = r.origin.x, mxX = r.origin.x + r.size.width;
@@ -3374,7 +3426,7 @@ float GameObject::getSlopeAngle()
 	return atan2f(b.y - a.y, b.x - a.x);  // signed; a is the left end
 }
 
-// GameObject::determineSlopeDirection (IDA :168707) / slopeYPos (IDA :170539): the ramp line through the rect's
+// GameObject::determineSlopeDirection (:168707) / slopeYPos (:170539): the ramp line through the rect's
 // corners, extended past it; a spike slope's surface is 4 units inside its rect.
 float GameObject::gdSlopeYPos(float x)
 {
@@ -3395,7 +3447,7 @@ float GameObject::gdSlopeYPos(float x)
 	return y;
 }
 
-// GameObject::slopeYPos(CCRect) (IDA :170601): the ramp height at the rect's edge nearest the slope.
+// GameObject::slopeYPos(CCRect) (:170601): the ramp height at the rect's edge nearest the slope.
 float GameObject::gdSlopeYPos(const ax::Rect& r)
 {
 	const bool top = gdSlopeFloorTop();
@@ -3405,14 +3457,14 @@ float GameObject::gdSlopeYPos(const ax::Rect& r)
 	return gdSlopeYPos(x);
 }
 
-// GameObject::getSlopeAngle (IDA :168841)
+// GameObject::getSlopeAngle (:168841)
 float GameObject::gdSlopeAngle()
 {
 	const ax::Rect r = gdObjectRect();
 	return std::atan(r.size.height / r.size.width);
 }
 
-// GameObject::getObjectRect(w, h) (IDA :170812): the factors scale the unrotated size, rotated after about the centre
+// GameObject::getObjectRect(w, h) (:170812): the factors scale the unrotated size, rotated after about the centre
 bool GameObject::s_objectRectHooked = false;
 
 namespace
@@ -3440,6 +3492,12 @@ ax::Rect GameObject::getObjectRect(float w, float h)
 {
 	if (auto player = dynamic_cast<PlayerObject*>(this)) return player->gdRect(w, h);
 	return gdObjectRectScaled(w, h);
+}
+
+ax::Rect GameObject::gdObjectRectAny()
+{
+	if (auto player = dynamic_cast<PlayerObject*>(this)) return player->gdRect();
+	return gdObjectRect();
 }
 
 ax::Rect GameObject::gdObjectRectScaled(float wScale, float hScale)
@@ -3660,11 +3718,12 @@ const char* GameObject::gdFrameForKey(int id)
 	return r ? r->frame : nullptr;
 }
 
-bool GameObject::gdHitbox(int id, Hitbox& box, float& radius)
+// m_width / m_height of a hitbox row (commonSetup / customSetup) and the frame's texture rect width
+static void gdRowSize(const GDObjectHitbox* r, float& w, float& h, float& texW)
 {
-	const GDObjectHitbox* r = gdRow(kGDObjectHitboxes, id);
-	if (!r) return false;
-	float w = r->w, h = r->h, texW = 0.f;
+	w = r->w;
+	h = r->h;
+	texW = 0.f;
 	if (r->size != 0 || r->radiusPerWidth != 0.f)
 	{
 		// commonSetup: m_width / m_height = the sprite's texture rect size (points, the loaded quality's frame)
@@ -3686,6 +3745,32 @@ bool GameObject::gdHitbox(int id, Hitbox& box, float& radius)
 		default: break;
 		}
 	}
+}
+
+bool GameObject::gdSize(int id, float& w, float& h)
+{
+	const GDObjectHitbox* r = gdRow(kGDObjectHitboxes, id);
+	if (!r) return false;
+	float texW;
+	gdRowSize(r, w, h, texW);
+	return true;
+}
+
+short* GameObject::gdGroupArray()
+{
+	if (_groups.empty()) return nullptr;
+	auto& a = cold()._gdGroupArr;
+	a.assign(std::max<size_t>(10, _groups.size()), 0);
+	for (size_t i = 0; i < _groups.size(); ++i) a[i] = static_cast<short>(_groups[i]);
+	return a.data();
+}
+
+bool GameObject::gdHitbox(int id, Hitbox& box, float& radius)
+{
+	const GDObjectHitbox* r = gdRow(kGDObjectHitboxes, id);
+	if (!r) return false;
+	float w, h, texW;
+	gdRowSize(r, w, h, texW);
 	// getObjectRect() = getObjectRect(m_spriteWidthScale, m_spriteHeightScale), centred on getBoxOffset()
 	const float bw = w * r->sw, bh = h * r->sh;
 	box = {bh, bw, r->boxX - bw * 0.5f, r->boxY - bh * 0.5f};
@@ -3710,32 +3795,6 @@ std::string GameObject::frameForId(int objectID)
 	return f;
 }
 
-std::string GameObject::getGlowFrame(int objectID)
-{
-	// ids from the real-GD object dump carry GD's own addGlow result (its glow whitelist applied)
-	if (!hasClassicFrame(objectID))
-	{
-		const auto& j = objectJson();
-		const auto it = j.find(std::to_string(objectID));
-		if (it == j.end() || !it->is_object() || !it->contains("glow_frame"))
-			return "";
-		std::string g = (*it)["glow_frame"].get<std::string>();
-		if (g.size() > 4 && g.compare(g.size() - 4, 4, ".png") == 0)
-			g.resize(g.size() - 4);
-		return SpriteFrameCache::getInstance()->getSpriteFrameByName(g + ".png") ? g : "";
-	}
-	// GD's glow frame is "<name>_glow_<NNN>" in GJ_GameSheetGlow, used only if it exists
-	if (!gdHasGlow(objectID))
-		return "";
-	const std::string base = frameForId(objectID);       // e.g. "colorSpike_01_001"
-	size_t us = base.rfind('_');
-	if (us == std::string::npos)
-		return "";
-	std::string glow = base.substr(0, us) + "_glow_" + base.substr(us + 1);  // "colorSpike_01_glow_001"
-	if (SpriteFrameCache::getInstance()->getSpriteFrameByName(glow + ".png"))
-		return glow;
-	return "";
-}
 bool GameObject::physOriented() const
 {
 	if (_gdW <= 0.f || _gdH <= 0.f || _radius > 0.f || !_canRotateFree) return false;

@@ -3,7 +3,7 @@
 #include <string>
 #include <string_view>
 
-#include "axmol/scene/Node.h"
+#include "axmol/2d/Layer.h"
 #include "axmol/base/Types.h"
 #include "axmol/base/InputDelegate.h"
 #include <functional>
@@ -17,18 +17,18 @@ namespace ax
 	class PointerEvent;
 	class Event;
 }
-class EmoteText;
+class TextArea;
 
-// GD's CCTextInputNode (gd-ida-decomp.cpp :57536) with a BMFont: a node centred on a w x h touch box, holding a
+// GD's CCTextInputNode (:57536) with a BMFont: a node centred on a w x h touch box, holding a
 // label (placeholder while empty, scale min(maxLabelScale, maxLabelWidth / width)) and a "|" cursor while attached.
-class GDTextInput : public ax::Node, public ax::InputDelegate
+class GDTextInput : public ax::Layer, public ax::InputDelegate
 {
 public:
 	static GDTextInput* create(float width, float height, std::string_view placeholder, std::string_view font);
 
 	void setString(std::string_view str);
 	// CCTextInputNode::updateLabel(text) (the label alone, the string stays)
-	void setDisplayText(std::string_view text);
+	void setDisplayText(std::string_view text) { updateLabel(std::string(text)); }
 	void appendText(std::string_view text);   // FUN_140054f60: filtered insert, attached or not
 	const std::string& getString() const { return _string; }
 	void setAllowedChars(std::string_view chars) { _allowedChars = chars; }
@@ -47,11 +47,11 @@ public:
 	float getInputHeight() const { return _height; }
 	// CCTextInputNode +397: the label shows "*" per character
 	void setPasswordMode(bool on) { _password = on; updateLabel(); }
-	std::string passwordMask() const;
+	std::string passwordMask(const std::string& text) const;
 	// CCTextInputNode::addTextArea (2.2091 0x54770): the text shows in a TextArea child at (0, 0) (EditLevelLayer's
 	// description field has no label), its width (+0x2a0) kept and emote limit (+0x208) set from the field's
-	void addTextArea(EmoteText* area);
-	EmoteText* getTextArea() const { return _textArea; }
+	void addTextArea(TextArea* area);
+	TextArea* getTextArea() const { return _textArea; }
 	// +0x29c: > 0 = updateLabel fits the text area to this height (TextArea 0x8a4f0, min scale 0.5)
 	void setTextAreaMaxHeight(float h) { _textAreaMaxHeight = h; updateLabel(); }
 	// +0x281: the filter is FUN_140053e20's code point mode (any printable code point the chat font has) instead of
@@ -74,9 +74,14 @@ public:
 	std::function<void(GDTextInput*)> onOpened;   // (TextInputDelegate::textInputOpened)
 
 
-	// CCTextInputNode::updateLabel / refreshLabel
-	void updateLabel();
+	// CCTextInputNode::updateLabel (0x55d20): the label shows text; updateLabel() shows the string
+	OD_HOOKABLE void updateLabel(std::string text);
+	void updateLabel() { updateLabel(_string); }
 	void refreshLabel();
+	// CCTextInputNode::onTextFieldInsertText (0x571f0, the CCTextFieldDelegate call for typed text): only allowed
+	// characters, no more than the limit (m_allowedChars / m_maxLabelLength), a newline closes the field. OpenDash has
+	// no CCTextFieldTTF: sender is null, keyCode 0, and the field inserts the text itself (true = handled)
+	OD_HOOKABLE bool onTextFieldInsertText(ax::Object* sender, const char* text, int len, int keyCode);
 
 	// ax::InputDelegate (typed characters come from the platform char callback / soft keyboard)
 	bool canAttachWithIME() const override { return true; }
@@ -123,7 +128,7 @@ private:
 	bool _attached = false;
 	bool _clearZeroOnFocus = false;   // +0x1a8: IDNameInput sets it: a value of 0 empties on focus (onTextFieldAttachWithIME 0x57ba0)
 	bool _password = false;
-	EmoteText* _textArea = nullptr;   // +0x278
+	TextArea* _textArea = nullptr;    // +0x278
 	float _textAreaWidth = 0.f;       // +0x2a0
 	float _textAreaMaxHeight = 0.f;   // +0x29c
 	bool _allowNewline = false;       // +0x280
@@ -140,4 +145,8 @@ private:
 	bool _hasWebHitRect = false;
 	ax::Rect touchBox() const;   // node space: GD's w x h box, or the web hit rect
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CCTextInputNode.inc>
+#endif
 };

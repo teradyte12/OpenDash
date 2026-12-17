@@ -93,7 +93,7 @@ bool DungeonBarsSprite::init()
 
 // 0x585090: scissor at parent->convertToWorldSpace(position + (-70, -62.5)), size (140 x scaleX, 125 x scaleY); GD
 // switches the scissor test off afterwards (it does not restore it)
-void DungeonBarsSprite::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
+void DungeonBarsSprite::axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
 {
 	const Size size(140.f, 125.f);
 	const Rect box(-size.width * 0.5f, -size.height * 0.5f, size.width, size.height);
@@ -114,7 +114,7 @@ void DungeonBarsSprite::visit(Renderer* renderer, const Mat4& parentTransform, u
 	};
 	renderer->addCommand(before);
 
-	Node::visit(renderer, parentTransform, parentFlags);
+	Node::axVisit(renderer, parentTransform, parentFlags);
 
 	auto after = renderer->nextCallbackCommand();
 	after->init(_globalZOrder);
@@ -144,7 +144,7 @@ bool SecretLayer3::init()
 
 	// GD loads the sheet as RGBA8888
 	Director::getInstance()->getTextureCache()->addImage(GameToolbox::getTextureString("DungeonSheet.png"));
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("DungeonSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("DungeonSheet.plist");
 
 	GameManager::getInstance()->fadeInMusic("secretLoop02.mp3");
 
@@ -156,7 +156,7 @@ bool SecretLayer3::init()
 
 	const Size win = winSize();
 
-	Sprite* bg = Sprite::create("GJ_gradientBG.png");
+	Sprite* bg = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	bg->setAnchorPoint(Vec2(0.f, 0.f));
 	addChild(bg, -3);
 	bg->setScaleX((win.width + 10.f) / bg->getTextureRect().size.width);
@@ -703,6 +703,6 @@ void SecretLayer3::keyBackClicked()
 void SecretLayer3::onExit()
 {
 	Layer::onExit();
-	SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(GameToolbox::getTextureString("DungeonSheet.plist"));
+	SpriteFrameCache::getInstance()->removeSpriteFramesFromFile("DungeonSheet.plist");
 	Director::getInstance()->getTextureCache()->removeTextureForKey(GameToolbox::getTextureString("DungeonSheet.png"));
 }

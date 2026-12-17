@@ -473,7 +473,7 @@ namespace
 				dateLabel->setPosition({34.f, y - 9.f});
 				_rows->addChild(dateLabel, 1);
 			}
-			_list->ensureOwnedContentNode()->addChild(_rows);
+			_list->ownedContentNode()->addChild(_rows);
 			_list->setContentHeight(total);
 		}
 

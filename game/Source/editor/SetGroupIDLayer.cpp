@@ -62,7 +62,7 @@ namespace
 			_obj = obj;
 			if (!obj) _objs = objs;
 			if (!initPopup(390.f, 310.f, 1, 0.f)) return false;
-			_shade = 200;   // (the layer's colour: setOpacity(200) in init)
+			setOpacity(200);
 			_disableText = true;
 			_ed = dynamic_cast<LevelEditorLayer*>(PlayLayer::getInstance());
 			_groupID = s_lastGroupID;
@@ -139,7 +139,7 @@ namespace
 			_groupMenu->setAnchorPoint(Vec2(0.f, 0.f));
 			_groupMenu->setContentSize(Size(0.f, 0.f));
 			_groupMenu->setPosition(Vec2(0.f, 0.f));
-			_scroll->ensureOwnedContentNode()->addChild(_groupMenu);
+			_scroll->ownedContentNode()->addChild(_groupMenu);
 			auto* touch = PointerEventListener::create();
 			touch->onPointerDown = [this](PointerEvent* e) { _scroll->feedTouchBegan(e->getLocation()); return true; };
 			touch->onPointerMove = [this](PointerEvent* e) { _scroll->feedTouchMoved(e->getLocation()); };

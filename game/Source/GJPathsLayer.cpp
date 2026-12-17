@@ -68,7 +68,7 @@ bool GJPathsLayer::init()
 		return false;
 
 	auto cache = SpriteFrameCache::getInstance();
-	cache->addSpriteFramesWithFile(GameToolbox::getTextureString(kPathSheet));
+	cache->addSpriteFramesWithFile(kPathSheet);
 
 	const Size win = Director::getInstance()->getCanvasSize();
 	const float W = win.width, H = win.height;
@@ -122,7 +122,7 @@ bool GJPathsLayer::init()
 void GJPathsLayer::onExit()
 {
 	PopupLayer::onExit();
-	SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(GameToolbox::getTextureString(kPathSheet));
+	SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(kPathSheet);
 }
 
 // GJPathsLayer::onPath (2.2081 0x2851b0): the page of the path that was tapped

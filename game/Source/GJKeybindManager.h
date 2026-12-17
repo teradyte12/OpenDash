@@ -70,4 +70,8 @@ private:
 	static AX_DLL bool s_levelOverride;
 	std::map<int, std::vector<int>> _keysByAction;          // action -> its keys (GD 0x78 map)
 	std::map<int, std::vector<int>> _actionsByKey;          // key -> its actions (GD 0x38 map)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJKeybindManager.inc>
+#endif
 };

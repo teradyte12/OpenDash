@@ -1,6 +1,7 @@
 #include "AlertLayer.h"
 
 #include "ButtonSprite.h"
+#include "EmoteSprite.h"
 #include "GDMenu.h"
 #include "MenuItemSpriteExtra.h"
 #include "MenuItemToggler.h"
@@ -12,71 +13,132 @@
 #include "axmol/base/PointerEvent.h"
 #include "axmol/base/PointerEventListener.h"
 #include "axmol/ui/Scale9Sprite.h"
+#include "axmol/renderer/Renderer.h"
+#include "axmol/renderer/CallbackCommand.h"
+#include "axmol/platform/RenderView.h"
 #include "GameToolbox/getTextureString.h"
 
 USING_NS_AX;
+
+ScrollingLayer* ScrollingLayer::create(Size size, Vec2 position, float factor)
+{
+	auto ret = new (std::nothrow) ScrollingLayer();
+	if (!ret || !ret->initWithColor(Color32(0, 0, 0, 0)))
+	{
+		delete ret;
+		return nullptr;
+	}
+	ret->m_scrollFactor = factor;
+	ret->m_position = position;
+	ret->addChild(LayerColor::create(Color32(0, 0, 0, 50)), -2);
+	ret->m_contentLayer = Layer::create();
+	ret->addChild(ret->m_contentLayer, -1);
+	ret->m_size = size;
+	ret->autorelease();
+
+	// ccTouchBegan / Moved / Ended: one touch at a time, begun inside the view rect while visible
+	auto drag = PointerEventListener::create();
+	drag->onPointerHitTest = [](PointerEvent*, const Camera*, Vec3*) { return true; };
+	drag->onPointerDown = [ret](PointerEvent* e) {
+		if (!ret->isVisible()) return false;
+		const Vec2 p = e->getLocation();
+		if (ret->m_touchID != -1 || !ret->getViewRect().containsPoint(p)) return false;
+		ret->m_touchID = static_cast<int>(e->getPointerId());
+		ret->m_touchStartPosition = p;
+		ret->m_touchPosition = p;
+		return true;
+	};
+	drag->onPointerMove = [ret](PointerEvent* e) {
+		// only the touch it claimed (a mouse also sends moves with no button held)
+		if (ret->m_touchID != static_cast<int>(e->getPointerId()) || !e->isCaptured()) return;
+		const Vec2 p = e->getLocation();
+		if (p.equals(ret->m_touchPosition)) return;
+		Vec2 next = ret->m_contentLayer->getPosition() + Vec2(0.f, p.y - ret->m_touchPosition.y);
+		const float lo = ret->m_startOffset.y;
+		if (lo > next.y) next.y = lo;
+		if (next.y > lo + ret->m_scrollFactor) next.y = lo + ret->m_scrollFactor;
+		ret->m_contentLayer->setPosition(next);
+		ret->m_touchPosition = p;
+	};
+	drag->onPointerUp = [ret](PointerEvent* e) {
+		if (ret->m_touchID == static_cast<int>(e->getPointerId())) ret->m_touchID = -1;
+	};
+	drag->onPointerCancel = drag->onPointerUp;
+	ret->_eventDispatcher->addEventListenerWithSceneGraphPriority(drag, ret);
+	return ret;
+}
+
+Rect ScrollingLayer::getViewRect()
+{
+	const Vec2 world = convertToWorldSpace(Vec2(0.f, 0.f));
+	const float sx = m_parentLayer ? m_parentLayer->getScaleX() : 1.f;
+	const float sy = m_parentLayer ? m_parentLayer->getScaleY() : 1.f;
+	return Rect(sx * m_position.x + world.x - m_size.width * 0.5f * sx, sy * m_position.y + world.y - m_size.height * 0.5f * sy,
+				m_size.width * sx, m_size.height * sy);
+}
+
+// visit: the children drawn with the scissor on the view rect
+void ScrollingLayer::axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
+{
+	auto before = renderer->nextCallbackCommand();
+	before->init(_globalZOrder);
+	before->func = [this] {
+		auto r = _director->getRenderer();
+		_oldScissor = r->getScissorTest();
+		r->setScissorTest(true);
+		const Rect view = getViewRect();
+		_director->getRenderView()->setScissorInPoints(view.origin.x, view.origin.y, view.size.width, view.size.height);
+	};
+	renderer->addCommand(before);
+	LayerColor::axVisit(renderer, parentTransform, parentFlags);
+	auto after = renderer->nextCallbackCommand();
+	after->init(_globalZOrder);
+	after->func = [this] { _director->getRenderer()->setScissorTest(_oldScissor); };
+	renderer->addCommand(after);
+}
 
 bool AlertLayer::init(std::string_view title, std::string_view desc, std::string_view btn1Str, std::string_view btn2Str, float width,
 					  std::function<void(Node*)> btn1Callback, std::function<void(Node*)> btn2Callback, bool scroll, float height)
 {
 	if (!PopupLayer::init())
 		return false;
+	_scroll = scroll;
 
 	const Size win = Director::getInstance()->getCanvasSize();
 	const float W = win.width, H = win.height;
 	float boxH;
 	TextArea* text = nullptr;
 
+	// both TextAreas: colours on, maxcomment emotes; the box follows GD's m_rectHeight, (lines - 1) * 20
+	const int maxEmoji = EmoteConfig::limits().maxComment;
 	if (!scroll)
 	{
 		// FLAlertLayer::init 0x5aa1e: chatFont, (width - 60) * 1.1 / text scale (1 here), line height 20; box = text + 120, at least 140
-		text = TextArea::create(desc, "chatFont.fnt", 1.f, (width - 60.f) * 1.1f, {0.5f, 0.5f}, 20.f);
+		text = TextArea::create(desc, "chatFont.fnt", 1.f, (width - 60.f) * 1.1f, {0.5f, 0.5f}, 20.f, false, maxEmoji);
+		text->setGDTextAreaLayout(true);
 		_mainLayer->addChild(text, 3);
 		boxH = std::max(140.f, text->getContentSize().height + 120.f);
 	}
 	else
 	{
-		// 0x5aaed: the text (wrapped to (370 - 60) * 1.1 / 0.8, drawn at 0.8) in a 370 x 180 drag view
-		boxH = height;
-		text = TextArea::create(desc, "chatFont.fnt", 1.f, (370.f - 60.f) * 1.1f / 0.8f, {0.5f, 1.f}, 20.f);
+		// 0x5aaed: the text (wrapped to (370 - 60) * 1.1 / 0.8, drawn at 0.8) in a 370 x 180 drag view; the box is 280 high
+		// whatever height the caller gives
+		(void)height;
+		boxH = 280.f;
+		text = TextArea::create(desc, "chatFont.fnt", 1.f, (370.f - 60.f) * 1.1f / 0.8f, {0.5f, 1.f}, 20.f, false, maxEmoji);
+		text->setGDTextAreaLayout(true);
 		text->setAnchorPoint({0.5f, 0.5f});
 		text->setScale(0.8f);
-		const float half = text->getContentSize().height * 0.5f + 10.f;
-		const float range = std::max(half * 1.2f, 180.f * 0.5f - 20.f);
-		auto clip = ClippingRectangleNode::create(Rect(W * 0.5f - 185.f, H * 0.5f - 90.f, 370.f, 180.f));
-		_mainLayer->addChild(clip, 10);
-		auto shade = LayerColor::create(Color32(0, 0, 0, 50), 370.f, 180.f);
-		shade->setPosition({W * 0.5f - 185.f, H * 0.5f - 90.f});
-		clip->addChild(shade, -2);
-		auto content = Node::create();
-		clip->addChild(content, -1);
-		content->addChild(text);
 		text->setPosition({W * 0.5f, H * 0.5f});
-		const float lo = -(half * 0.5f);
-		content->setPosition({0.f, lo});
-		// ScrollingLayer::ccTouchMoved (:62604-62646): vertical drag clamped to [lo, lo + range]
-		auto drag = PointerEventListener::create();
-		auto lastY = std::make_shared<float>(0.f);
-		auto active = std::make_shared<bool>(false);
-		drag->onPointerHitTest = [](PointerEvent*, const Camera*, Vec3*) { return true; };
-		drag->onPointerDown = [=](PointerEvent* e) {
-			const Vec2 p = e->getLocation();
-			if (!Rect(W * 0.5f - 185.f, H * 0.5f - 90.f, 370.f, 180.f).containsPoint(p))
-				return false;
-			*active = true;
-			*lastY = p.y;
-			return true;
-		};
-		drag->onPointerMove = [=](PointerEvent* e) {
-			if (!*active)
-				return;
-			const float y = e->getLocation().y;
-			const float ny = std::min(std::max(content->getPositionY() + (y - *lastY), lo), lo + range);
-			content->setPositionY(ny);
-			*lastY = y;
-		};
-		drag->onPointerUp = [=](PointerEvent*) { *active = false; };
-		_eventDispatcher->addEventListenerWithSceneGraphPriority(drag, this);
+		const float half = text->getContentSize().height * 0.5f + 10.f;
+		// 0x5ac64: ScrollingLayer::create(370 x 180, the centre, max(180 * 0.5 - 20, half * 1.2)) at z 10 in m_mainLayer
+		_scrollingLayer = ScrollingLayer::create(Size(370.f, 180.f), Vec2(W * 0.5f, H * 0.5f),
+												 (float)std::max(180.0 * 0.5 - 20.0, (double)(half * 1.2f)));
+		_mainLayer->addChild(_scrollingLayer, 10);
+		_scrollingLayer->m_parentLayer = _mainLayer;
+		_scrollingLayer->m_contentLayer->addChild(text);
+		_scrollingLayer->m_startOffset = Vec2(0.f, -half * 0.5f);
+		_scrollingLayer->m_contentLayer->setPosition(_scrollingLayer->m_startOffset);
 	}
 
 	const float boxBottom = (H - boxH) * 0.5f;

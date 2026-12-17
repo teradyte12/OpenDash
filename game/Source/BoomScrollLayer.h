@@ -33,10 +33,10 @@ class DynamicScrollDelegate
 {
 public:
 	virtual ~DynamicScrollDelegate() = default;
-	virtual void updatePageWithObject(ax::Node* page, GJGameLevel* object) = 0;
+	virtual void updatePageWithObject(ax::Object* page, ax::Object* object) = 0;   // GD: (CCObject*, CCObject*)
 };
 
-// GD ExtendedLayer (gd-ida-decomp.cpp:27567): a CCLayer whose setPosition tells its delegate
+// GD ExtendedLayer (:27567): a CCLayer whose setPosition tells its delegate
 // (BoomScrollLayerDelegate::scrollLayerMoved) on every move, including every step of a move action.
 class ExtendedLayer : public ax::Layer
 {
@@ -45,9 +45,13 @@ public:
 	using ax::Node::setPosition;
 	void setPosition(float x, float y) override;
 	BoomScrollLayerDelegate* _delegate = nullptr;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ExtendedLayer.inc>
+#endif
 };
 
-// GD BoomScrollLayer (gd-ida-decomp.cpp:27342): pages on an ExtendedLayer, a release eases to the nearest page. axmol v3 lets one listener capture a pointer,
+// GD BoomScrollLayer (:27342): pages on an ExtendedLayer, a release eases to the nearest page. axmol v3 lets one listener capture a pointer,
 // so the catcher node takes every press and hands it to the menus / BoomScrollTouchTargets under touchRoot (topmost first), cancelling once a drag passes 40 px.
 class BoomScrollLayer : public ax::Layer
 {
@@ -77,7 +81,7 @@ public:
 	void moveToPageEnded();
 	void selectPage(int page);
 	void quickUpdate();
-	void updateDots(float dt);
+	OD_HOOKABLE void updateDots(float dt);
 	void setPagesIndicatorPosition(ax::Vec2 pos);
 	void togglePageIndicators(bool visible);
 	void setDotScale(float scale);
@@ -132,4 +136,8 @@ private:
 	ax::Node* _touchRoot = nullptr;
 	ax::Node* _catcher = nullptr;
 	ax::RefPtr<ax::Menu> _childMenu;   // the menu the current press was handed to
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/BoomScrollLayer.inc>
+#endif
 };

@@ -16,11 +16,14 @@
 
 #include "axmol/base/KeyboardEvent.h"
 #include "BaseGameLayer.h"
+#include "CircleWave.h"
 #include "GDShaderLayer.h"
 #include "GDGradientLayer.h"
 #include "GDMiddleground.h"
 #include "axmol/base/Scheduler.h"
 #include "GameToolbox/audio.h"
+#include "GDAudio.h"
+#include "CheckpointObject.h"
 
 
 enum PlayerGamemode;
@@ -35,6 +38,14 @@ class MenuItemSpriteExtra;
 struct LevelCheckpoint;   // LevelCheckpoint.inl
 class DeathMarkerLayer;
 
+#ifdef OD_GEODE_HOST
+namespace cocos2d
+{
+	class CCArray;
+	struct ParticleStruct;
+}
+#endif
+
 namespace ax 
 { 
 	class Event; 
@@ -46,10 +57,13 @@ namespace ax
 class PlayLayer : public BaseGameLayer
 {
 	friend class VisualCapture;
-	friend class K1Export;   // tools/k1 printer-game export (K1Export.cpp)
 	friend struct CheckpointAccess;   // practice checkpoints (LevelCheckpoint.inl)
+	friend class UILayer;             // UILayer::handleAction drives the layer's keybind actions
+	friend class BaseGameLayer;       // GJBaseGameLayer members kept here (m_extraDelta, m_started) for the GD API
 public:
 	bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects);   // PlayLayer::init (2.2081 0x3a5b00, public as GD's)
+	// PlayLayer::init (2.2091 0x5039e0): the one PlayLayer::scene calls (with _useReplay set); the editor calls the one above
+	OD_HOOKABLE bool init(GJGameLevel* level, bool dontCreateObjects);
 protected:
 	void onEnter() override;
 	void onExit() override;
@@ -61,9 +75,11 @@ protected:
 	ax::Node* cameraFollow;
 
 	ax::Sprite* m_pBG;
-	GroundLayer *_bottomGround, *_ceiling;
-	
+
+public:   // public as in GD
+	GroundLayer *_bottomGround, *_ceiling;   // GJBaseGameLayer m_groundLayer / m_groundLayer2 (createGroundLayer)
 	ax::Vec2 m_obCamPos;
+protected:
 
 	// the player's translation over the previous substep (GD m_playerVelocity), for lock-to-player MOVE triggers
 	ax::Vec2 _lockDelta = {0.f, 0.f};
@@ -88,7 +104,8 @@ protected:
 	bool m_freezePlayer;
 public:   // (GJBaseGameLayer m_isPlatformer / loadLevelSettings, m_objects)
 	bool m_platformerMode = false;   // the level's kA22 (LevelSettingsObject +281), set once the settings are read
-	void loadLevelSettings();   // GJBaseGameLayer::loadLevelSettings (PlayLayer.cpp)
+	OD_HOOKABLE void loadLevelSettings();   // GJBaseGameLayer::loadLevelSettings (PlayLayer.cpp)
+	float& gdMaxGameplayY() { return _maxGameplayY; }   // GJBaseGameLayer +0x37a8 m_maxGameplayY (updateMaxGameplayY)
 protected:
 	float _maxGameplayY = 2790.f;
 	// spawn channels: a position trigger fires only in the live channel (key 170); a Rotate
@@ -110,7 +127,7 @@ protected:
 	int _liveChannel = 0;
   protected:   // GJBaseGameLayer +11456 (updateMaxGameplayY)
 
-	// the last update's wall-clock delta (s): updateVisibility spins auto-rotating objects by it (gdclone: real frame time)
+	// the last update's wall-clock delta (s): updateVisibility spins auto-rotating objects by it (real frame time)
 	float _lastFrameDt = 0.f;
 	// replay speed > 1: undrawn virtual frames skip updateVisibility's object walk (GD's speedhack runs it once per drawn
 	// frame) and the drawn one catches up.
@@ -118,7 +135,9 @@ protected:
 	float _visSkipDt = 0.f;
 	bool _visPending = false;   // a walk was skipped and none has run since (PlayLayer::visit catches it up)
 
+public:   // public as in GD
 	bool m_bEndAnimation;
+protected:
 
 	// Audio beat pulse: one source per level (setupHasCompleted PC 0x3a6bec): songID != 0 || audioTrack >= 20 -> FMOD
 	// metering, else the AudioEffectsLayer timetable of the audio track (audioEffects.json)
@@ -150,58 +169,102 @@ protected:
 	// a platformer respawn's restart (resetLevel -> 0.2 s -> startGameDelayed), pending: a reset in between still restarts
 	static constexpr int kPlatformerStartTag = 0x5054;
 	bool _platformerStartPending = false;
-	void startMusic();
-	void startMusicFade(int dir);        // FMODAudioEngine::fadeInMusic / fadeOutMusic (2 s), dir +1 / -1
-	void stepMusicFade(float realDt);
-	void applyMusicVolume();
-	float _musicFade = 1.f;              // 0..1 multiplier on the song volume (kA15 / kA16)
-	int _musicFadeDir = 0;
-	float _musicFadeSeconds = 2.f;       // the ramp length (2 s from fadeInMusic; a Song trigger's fade is in ms)
+public:   // public as in GD
+	void startMusic();      // PlayLayer::startMusic 0x51aed0
+	void prepareMusic();    // 0x51ad50
+	bool _musicPrepared = false;   // +0x3cc8
 public:
-	// ---- Song (1934) / Song Edit (3605) / SFX (3602) triggers ---- GJBaseGameLayer::activateSongTrigger: (re)start a
-	// music channel from a song or a segment of it (keys: songTrigger)
-	void songTrigger(EffectGameObject* t);
-	// activateSongEditTrigger (2.2081 win 0x241940) -> applySFXEditTrigger(channel key 432, mode 2)
-	void songEditTrigger(EffectGameObject* t);
-	// activateSFXTrigger (win 0x241c50) -> GameManager::playSFXTrigger (0x17bcc0) -> playEffectAdvanced (0x56f30)
-	void playSFX(EffectGameObject* t);
-	// activateSFXEditTrigger (win 0x241e50) -> applySFXEditTrigger (0x242130)
-	void sfxEditTrigger(EffectGameObject* t);
-	// FMODAudioEngine::stopAllEffects / the extra music channels on reset
-	void stopAudioVoices(bool music, bool effects);
-protected:
-	// A playing FMOD channel GD can still edit (every SFX voice, every song on a channel other than 0). Tweens: updateChannelTweens
-	// 0x567f0, linear from the current value, a new one on the same channel + kind replaces the old.
-	struct AudioTween { float from = 0.f, to = 0.f, t = 0.f, dur = 0.f; bool on = false; };
-	struct AudioVoice
+	// ---- Song (1934) / Song Edit (3605) / SFX (3602) / SFX Edit (3603): GJBaseGameLayer's audio runtime (PlayLayerAudio.cpp)
+	void activateSongTrigger(EffectGameObject* t);       // 0x34b7c0
+	OD_HOOKABLE void activateSongEditTrigger(EffectGameObject* t);   // 0x34ba10
+	OD_HOOKABLE int activateSFXTrigger(EffectGameObject* t);         // 0x34bd80: the channel id
+	void activateSFXEditTrigger(EffectGameObject* t);    // 0x34bf90
+	void pauseAudio();    // GJBaseGameLayer::pauseAudio 0x340330
+	void resumeAudio();   // 0x340480
+	void resetAudio();    // 0x340590
+	// FMODAudioEngine::fadeOutMusic (0x654a0) on music channel 0: false when no song plays there
+	bool fadeOutSong(float seconds)
 	{
-		int audioId = -1;
-		bool music = false;
-		int channel = 0;      // music: key 432
-		int trigUid = 0;      // SFX: the trigger's unique id (GJBaseGameLayer +0x768 map: uid -> channels)
-		int uniqueId = 0;     // SFX: key 416 when key 415 is set (channelIDForUniqueID)
-		int group = 0;        // SFX: key 455 (sfx group)
-		float vol = 1.f, speed = 1.f;
-		AudioTween volTw, spTw;
-		float age = 0.f, fadeIn = 0.f, fadeOut = 0.f, length = -1.f;   // real seconds; length < 0 = no timed stop
-	};
-	std::vector<AudioVoice> _audioVoices;
-	void stepAudioVoices(float realDt);
-	void applySFXEdit(AudioVoice* v, bool mainSong, EffectGameObject* t);   // applySFXEditTrigger for one channel
-	AudioVoice* startAudioVoice(const std::string& path, bool music, float speed, float volume, int startMs, int endMs,
-								int fadeInMs, int fadeOutMs, bool loop);
+		if (!_fa.isMusicPlaying(0)) return false;
+		_fa.fadeOutMusic(seconds);
+		return true;
+	}
+	GDAudio _fa;          // FMODAudioEngine (its audio-trigger state)
+	// a [startMs, endMs) cut of a sound as a WAV (cached), so a loop repeats sample-exactly like setLoopPoints
 	static std::string sfxSegmentFile(const std::string& path, int startMs, int endMs);
-	float _songSpeed = 1.f;               // channel 0's FMOD pitch (Song key 404 / Song Edit 419)
-	AudioTween _songVolTw, _songSpTw;     // channel 0's updateChannel tweens
-	std::map<int, EffectGameObject*> _preparedSongs;   // Song key 399 'prep' per channel, played by key 400
-	bool _playingPrepared = false;
-	float _musicVolume = 1.f;            // the Song / Song Edit trigger's music-channel volume (1 = as authored)
-	float _songStopAt = -1.f;            // seconds into the song file when this segment ends (key 410); -1 = to the end
-	float _songStopFade = 0.f;           // the fade out of that stop, seconds (key 411)
-	bool _songStopping = false;
-	void stepSongSegment(float realDt);  // fades out / stops at _songStopAt
+	// SFXTriggerGameObject::customObjectSetup's fields, read from the keys
+	struct AudioKeys
+	{
+		int id = 0, uid = 0, soundID = 0, speed = 0, pitchIdx = 0;
+		float volume = 0.f;
+		bool reverb = false, fft = false, loop = false, stopLoop = false, unique = false, override = false;
+		int sfxUniqueID = 0, start = 0, fadeIn = 0, end = 0, fadeOut = 0;
+		bool stop = false, changeVolume = false, changeSpeed = false;
+		int targetGroup = 0, centerGroup = 0;
+		float volNear = 0.f, volMed = 0.f, volFar = 0.f;
+		int distNear = 0, distMed = 0, distFar = 0, proxMode = 0;
+		bool p1 = false, p2 = false, camera = false, ignoreVolumeTest = false, preload = false, dontReset = false;
+		float duration = 0.f, minInterval = 0.f, volumeVar = 0.f, soundDuration = 0.f;
+		int sfxGroup = 0, groupID = 0, speedVar = 0, pitchVar = 0;
+		bool pitchSteps = false, prep = false, loadPrep = false;
+		int songChannel = 0;
+		int reverbType = 0;            // 502 (+0x7c8): the preset updateReverb gets
+		bool reverbEnabled = false;    // 503 (+0x7cc)
+	};
+	static AudioKeys audioKeys(EffectGameObject* t);
+	int playSFXTrigger(EffectGameObject* t, const AudioKeys& k);   // GameManager::playSFXTrigger 0x276b50
+	struct AudioSongState { EffectGameObject* trigger1 = nullptr; double startTime = 0.0; EffectGameObject* trigger2 = nullptr; double prepareTime = 0.0; };
+	struct AudioFade { double start = 0.0, duration = 0.0; float target = 0.f, from = 0.f; bool active = false; };   // SFXStateContainer
+	struct AudioSFXState   // SFXTriggerState
+	{
+		EffectGameObject* obj = nullptr;
+		int instanceID = 0;
+		double startTime = 0.0, playPosition = 0.0, positionTime = 0.0, lastUpdateTime = 0.0;
+		float speed = 1.f, groupSpeed = 1.f, volume = 1.f, length = 0.f;
+		int index = 0;
+		bool processed = false, loop = false;
+		AudioFade speedFade, groupSpeedFade, volumeFade;
+	};
+	struct AudioProx { int target = 0, center = 0; EffectGameObject* obj = nullptr; };   // SFXTriggerInstance
+	// GJGameState's audio part (copied into a checkpoint with the rest of the state)
+	struct AudioGameState
+	{
+		bool audioOnDeath = false;   // +0x516 (Options key 575)
+		bool noDeathSFX = false;     // +0x51c (Options key 576)
+		std::unordered_map<int, std::vector<int>> sfxTriggerChannels;               // +0x768
+		std::map<std::pair<int, int>, AudioProx> proximity;                         // +0x7a8
+		std::map<int, AudioSongState> songChannels;                                 // +0x7b8
+		std::map<int, std::vector<std::pair<EffectGameObject*, double>>> songEdits;   // +0x7f8
+		std::vector<AudioSFXState> sfxStates;                                       // +0x838
+		bool mainSongStopped = false;                                               // +0x850
+		std::unordered_map<EffectGameObject*, float> spawnDelay;                    // the triggers' +0x720
+	};
+	AudioGameState _ags;
+protected:
+	bool _queueAudioTriggers = false;                 // +0x8a7
+	std::vector<EffectGameObject*> _audioQueue;       // +0x8a8
+	bool _loadingStartPosition = false;               // +0x3864
+	bool _processingAudioTriggers = false;            // +0x3865
+	bool _audioRecordOff = false;   // (the editor's edit mode keeps its own activated-audio states: EditorAudio.cpp)
+	int _sfxStepCount = 0, _sfxStepCommand = -1;      // +0x332c / +0x3330
+	float _songTriggerInterval = 0.f;                 // +0x37ac
+	std::unordered_set<EffectGameObject*> _audioApplyDisabled;   // SFXTriggerGameObject +0x7d4 (processActivatedAudioTriggers)
+	void audioAfterStep(float dt);   // GJBaseGameLayer::update: proximity volumes, the 1 s song-state cleanup
+	bool practiceAudioGate() const { return _practiceMusicSync || !_isPracticeMode; }
+	void activatedAudioTrigger(EffectGameObject* t, float time);   // 0x34cf80
+	void processActivatedAudioTriggers(float levelTime);           // 0x34da60
+	void processQueuedAudioTriggers();                             // 0x345a70
+	void applySFXEditTrigger(int id, int type, const AudioKeys& k);   // 0x34c260
+	void addProximityVolumeEffect(int id, int type, EffectGameObject* t);   // 0x34c580
+	void updateProximityVolumeEffects();                           // 0x34c460
+	float volumeForProximityEffect(const AudioProx& p);            // 0x34c740
+	float getMinDistance(ax::Vec2 p, int group, float stopAt, int mode);   // 0x34cb10
+	bool processSongState(int ch, float spawnDelay, float levelTime, int songOffset, float volume, float speed,
+						  std::vector<std::pair<EffectGameObject*, double>>* states, EffectGameObject* obj);   // 0x34f640
+	void resetAudioVariables();   // resetLevelVariables' audio part
+	void stepGameAudio(float realDt);
+	void setupAudio();
 public:
-	bool _songResumePending = false;     // respawn: the song is positioned and paused, resumes with tryResumeAudio
 	ax::ActionManager* _hudActions = nullptr;   // HUD popups (new best): resetLevel clears the director's ActionManager
 	ax::ActionManager* hudActions();
 	OdThread _audioEnvThread;             // decodes the song during the 1 s start delay
@@ -259,6 +322,8 @@ public:
 	// --- coins / level rewards ------------------------------------------
 	// GJBaseGameLayer +10940 m_pickedUpItems: coins picked up this run by coin index (pickupItem), cleared by resetLevel
 	std::map<int, GameObject*> _pickedUpItems;
+	int _runUserCoins = 0;   // GJBaseGameLayer +0x3310: the user coins picked up this run (counted at levelComplete)
+	std::vector<GameObject*> _runCoins;   // GJBaseGameLayer +0x3310 m_collectedItems: every coin picked up this run (0x31d670)
 	bool hasItem(int coinIndex) const { return _pickedUpItems.count(coinIndex) != 0; }   // GJBaseGameLayer::hasItem
 	void setupCoins();       // createObjectsFromSetupFinished (:102136-102157) + updateUserCoin for 142 / 1329
 	void processItems();     // GJBaseGameLayer::processItems (:420676-420770)
@@ -278,7 +343,16 @@ public:
 	GameObject* _activeStartPos = nullptr;     // +0x3090 m_startPosObject (setActiveStartPosObject)
 	// GJBaseGameLayer::getStartPosObjectsForCurrentMode (Android 0x99d7f0): editor levels - all of them; otherwise only in
 	// practice mode, and only the ones whose settings allow it (kA50)
-	std::vector<GameObject*> getStartPosObjectsForCurrentMode() const;
+	std::vector<GameObject*> startPosObjectsForCurrentMode() const;
+#ifdef OD_GEODE_HOST
+	OD_HOOKABLE void onEnterTransitionDidFinish() override;
+	// GJBaseGameLayer::getStartPosObjectsForCurrentMode (0x3190f0), GD's signature: startPosObjectsForCurrentMode asks it
+	OD_HOOKABLE cocos2d::CCArray* getStartPosObjectsForCurrentMode();
+	// GJBaseGameLayer::createCustomParticle (0x34a9f0, virtual in GD), GD's signature: a particle object's system from its
+	// struct, stopped and hidden (GameObject::setupCustomParticle)
+	OD_HOOKABLE GDParticleSystem* createCustomParticle(std::string const& key, cocos2d::ParticleStruct const& particleStruct,
+	                                                   int minimum, bool dontAdd);
+#endif
 	// PlayLayer::switchToStartPosObject (Android 0x710fa4): the same one resets the level, another becomes active and the
 	// level restarts from it; then the music starts as resetLevel would
 	void switchToStartPosObject(GameObject* startPos);
@@ -311,7 +385,7 @@ public:
 	void setupLevelStartFromStartPos(const StartPosSettings& s); // GJBaseGameLayer::setupLevelStart 0x9e8008 (start-pos settings)
 	// PlayLayer +0x37a0: the checkpoint taken when the music first starts from a start position (startMusic), loaded on every
 	// later respawn there instead of a new fast-forward; with the song time it started at
-	std::unordered_map<int, std::pair<LevelCheckpoint*, float>> _startPosCheckpoints;
+	std::unordered_map<int, std::pair<CheckpointObject*, float>> _startPosCheckpoints;   // (retained)
 	float _startPosSongTime = 0.f;   // the fast-forwarded time (loadUpToPosition), where the song starts
 	// StartPosObject::getDisplayName (Android 0x888b48): the base64 name (kA53), "Unnamed" without one
 	static std::string startPosDisplayName(GameObject* startPos);
@@ -399,6 +473,9 @@ public:
 	// the level load in parts (GD prepare / processCreateObjectsFromSetup chunks / ...Finished), see PlayLayer::init
 	void loadLevelBegin(std::string_view levelStr);
 	void loadLevelObjects(size_t count);
+	// PlayLayer::processCreateObjectsFromSetup (2.2091 0x50ba30): the next chunk of the level's objects
+	OD_HOOKABLE void processCreateObjectsFromSetup();
+	size_t createObjectsChunk() const;   // its chunk size
 	bool loadWouldRunOut(std::string& why);   // (OpenDash: see the function)
 	void abandonLoad(const std::string& why);
 	bool _loadAbandoned = false;
@@ -409,8 +486,10 @@ public:
 	// the editor's view of the load: (piece index in the level string, the object made or null, the first _pObjects index the
 	// piece added - linked objects included)
 	std::function<void(size_t, GameObject*, size_t)> _onObjectLoaded;
-	void loadLevelEnd();
-	void finishInit();
+	OD_HOOKABLE void loadLevelEnd();   // GD PlayLayer::createObjectsFromSetupFinished (0x50c1f0)
+	void loadLevelEndBody();   // its work: the editor's load runs it directly (GD's editor never calls the PlayLayer functions)
+	OD_HOOKABLE void finishInit();
+	void finishInitBody();   // its work (the editor's init runs it directly)
 	std::string _loadStr;                        // the level string the object views point into, while loading
 	std::vector<std::string_view> _loadObjData;
 	size_t _loadNext = 0;
@@ -451,7 +530,7 @@ public:
 		int dir = 0, dir2 = 0;
 	};
 	// GJBaseGameLayer m_randomSeed (+0x32e0): the attempt's fast_rand seed, drawn by every resetLevel - or real GD's for
-	// a captured attempt (visual_compare rng.txt, _resetSeedKnown)
+	// a captured attempt (capture rng.txt, _resetSeedKnown)
 	uint32_t _resetSeed = 0;
 	bool _resetSeedKnown = false;
 	bool _rngFixed = false;         // the harness fixed the state at init (a replay / a reference dump)
@@ -488,13 +567,13 @@ public:
 	void applyAnyButton(int button, bool down, bool player1);
 	// GJBaseGameLayer::handleButton (2.2081 0x2338e0): every button of the level goes through here - processCommands'
 	// queued ones and the ones applied at once
-	void handleButton(bool down, int button, bool isPlayer1);
+	OD_HOOKABLE void handleButton(bool down, int button, bool isPlayer1);
 	bool _dualTouchTrigger = false;   // m_dualTouchTrigger (+0x307c): the press found a dual-mode Touch trigger
 	bool _p2ButtonBlocked = false;    // (inside handleButton: player 2 is not pressed while m_dualTouchTrigger)
 	void handleJumpButton(bool down, bool player1);   // handleButton(1) with its player routing (two-player levels)
 	// GJBaseGameLayer::processQueuedButtons (2.2081 0x231d10), from processCommands every tick player 1 is alive: the queued
 	// presses due in this step (Click Between / On Steps: by their timestamps; all of them on the frame's last update)
-	void processQueuedButtons(float dt, bool clearInputQueue);
+	OD_HOOKABLE void processQueuedButtons(float dt, bool clearInputQueue);
 	void processQueuedButtonsUntil(double stepEnd, bool force);   // every press due before stepEnd (all when forced)
 	bool multiActivateTouch(GameObject* obj, PlayerObject* player);
 	// Input recorder: every attempt's button flips as 240 Hz tick indices (the solution format), written to
@@ -507,8 +586,10 @@ public:
 	void replayFinish(const char* what, PlayerObject* p);
 	static int replayQueueFirst();   // first level id of OPENDASH_REPLAY_QUEUE (0 = none)
 	virtual void updateCamera(float dt);
-	// GJBaseGameLayer::updateCamera (:449342), run per physics substep with the 60-scaled step (0 = snap)
+	// GJGameState::updateTweenActions then GJBaseGameLayer::updateCamera (:449342, cameraSubstep), run per physics substep
+	// with the 60-scaled step (0 = snap)
 	void stepCamera(float a2);
+	OD_HOOKABLE void cameraSubstep(float a2);   // GJBaseGameLayer::updateCamera (0x345c60)
 	void startBandCamera(float center, float height, bool instant);
 	void endBandCamera(bool instant);
 	bool _bandActive = false;                 // a fly band is "in" (ground animated in)
@@ -530,12 +611,16 @@ public:
 	// GJBaseGameLayer::updateVisibility(float) (virtual): the frame's visibility pass with the frame's seconds (_lastFrameDt:
 	// the auto-rotating objects' spin) - the editor adds its player path
 	void updateVisibility(float dt) override;
+	void updateVisibilityBody(float dt);   // its work (the editor's runs it directly: GD's editor has its own)
 	void changeGameMode(GameObject* obj, PlayerObject* player, PlayerGamemode gameMode);
 	// GJBaseGameLayer::playerWillSwitchMode / canBeActivatedByPlayer with GD's signatures
 	void playerWillSwitchMode(PlayerObject* player, GameObject* obj);
-	bool canBeActivatedByPlayer(PlayerObject* player, GameObject* obj);
+	OD_HOOKABLE bool canBeActivatedByPlayer(PlayerObject* player, GameObject* obj);
 	int _modeSwitchTarget = -1;   // changeGameMode's mode while playerWillSwitchMode runs (else: the portal's)
 	virtual void resetLevel();
+	void resetLevelBody(CheckpointObject* ckpt);   // its work (the editor's reset runs it directly)
+	// GJBaseGameLayer::resetLevelVariables (2.2091 0x344fa0; resetLevel calls it)
+	OD_HOOKABLE void resetLevelVariables();
 	void resetLevelFromStart();   // PlayLayer::resetLevelFromStart (:107412): +10957 = 1, then resetLevel
 	// GD 2.2 ShaderLayer (GJBaseGameLayer +10840; GDShaderLayer.h): the shader triggers 2904-2924
 	// GD 2.2 gradient trigger 2903 (GDGradientLayer.h): GJBaseGameLayer +10832 (CCDictionary by gradient id)
@@ -576,15 +661,14 @@ public:
 	void setEditorSpeeds(float timeSpeed, float musicSpeed);
 	bool _timeSpeedPending = false;
 	bool _speedChanged = false;   // +0x39fa: a time speed != 1 was used (the slider; resetLevel latches it)
-	float songPitch() const { return _songSpeed * _editorMusicSpeed; }
 	GDShaderLayer _shader;
 	GDShaderRenderer _shaderRender;
 	void triggerShaderCommand(EffectGameObject* o);    // GJBaseGameLayer::triggerShaderCommand (:422254)
 	void updateShaderLayer(float dt);                  // GJBaseGameLayer::updateShaderLayer (:424443)
 	ax::Vec2 positionForShaderTarget(int target);      // :424325
 	ax::Vec2 speedForShaderTarget(int target);         // :424376
-	void dumpShaderState(const std::string& file);     // visual_compare: the same JSON as tools/gdcapture
-	void visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
+	void dumpShaderState(const std::string& file);     // frame captures: the same JSON as the GD side
+	void axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
 	void exit(bool playQuitSound = true);
 	// PauseLayer::goEdit: the exit, to the level's editor instead of the last scene (GD: GJGameLoadingLayer::
 	// transitionToLoadingLayer(level, true))
@@ -594,6 +678,8 @@ public:
 	static void flushLevelTeardown();
 	// OpenDash Draw Divide (Director g_axLoopSkippable): an undrawn loop whose summed delta holds no 1/240 s step
 	static bool loopSkippable(float pendingDt);
+	// the web frame pacing: the physics step and getModifiedDelta's carry in Director seconds while the level steps
+	static bool stepCarry(double& stepSec, double& carrySec);
 
 	// --- pause (PlayLayer::pauseGame / resume / resumeAndRestart / onQuit) ----------------------------------------
 	// GD pauses by calling the layer's own onExit (stops every scheduler and action under it); resume calls onEnter.
@@ -606,11 +692,12 @@ public:
 	void pauseGame(bool unfocused);
 	void resume() override;   // GD PlayLayer::resume (Node::onEnter runs resumeSchedulerAndActions, as CCNode's)
 	void resumeAndRestart(bool fromStart);
-	void onQuit();
+	OD_HOOKABLE void onQuit();
 	void togglePracticeMode(bool practice);
-	void fullReset();         // 0x3b8bf0
+	OD_HOOKABLE void fullReset();         // 0x3b8bf0
 	void toggleDebugDraw();   // 0x3a7900
 	void updateDebugDraw();   // GJBaseGameLayer::updateDebugDraw 0x210800 (LevelCheckpoint.inl)
+	void createDebugDraw();   // PlayLayer::init's debug draw node + the hitbox trail's node (LevelCheckpoint.inl)
 	bool _gdDebugDraw = false;   // the debug node shows (toggleDebugDraw: hitboxes or the hitbox trail on)
 	ax::DrawNode* _debugDraw = nullptr;
 	// the hitbox trail (2.209: GJBaseGameLayer +0x38d0/+0x38e8 ring buffers of 20-byte entries, +0x3900/+0x3904 write
@@ -639,28 +726,31 @@ public:
 
 	// ---- practice mode checkpoints (LevelCheckpoint.inl; GD PlayLayer::createCheckpoint 2.2081 0x3b4fc0, storeCheckpoint
 	// 0x3b74a0, markCheckpoint 0x3b7570, removeCheckpoint 0x3b7f00, loadFromCheckpoint 0x3b7640, processCheckpoints 0x3b4910)
-	std::vector<LevelCheckpoint*> _checkpoints;     // +0x3888 m_checkpointArray, oldest first, at most 50 (storeCheckpoint)
-	LevelCheckpoint* _pendingCheckpoint = nullptr;  // player 1 +0x890: a flying checkpoint waiting to be stored (tryPlaceCheckpoint)
+	// +0x3a68 m_circleWaveArray: the spider dash's circle waves, which tell their delegate (the layer) when they end
+	CircleWaveArray _circleWaves;
+	CircleWaveArrayDelegate _circleWaveDelegate{&_circleWaves};
+	CheckpointArray _checkpoints;                    // +0x3888 m_checkpointArray, oldest first, at most 50 (storeCheckpoint)
+	CheckpointObject* _pendingCheckpoint = nullptr;  // player 1 +0x890 (retained): a flying checkpoint waiting to be stored (tryPlaceCheckpoint)
 	bool _tryPlaceCheckpoint = false;               // +0x3a64: UILayer::onCheck / the Place Checkpoint key, taken in postUpdate
 	bool _practiceMusicSync = false;                // +0x31f1 (toggleMusicInPractice): the level song plays in practice
 	// GJGameState +0x238 m_commandIndex (every processCommands: +2, +1 for half a step) and +0x240 m_currentProgress (the
 	// same while player 1 is alive): a checkpoint keeps the index (+0x1258) and tryPlaceCheckpoint spaces them by the progress
 	int _commandIndex = 0;
 	int _currentProgress = 0;
-	LevelCheckpoint* createCheckpoint();
-	void storeCheckpoint(LevelCheckpoint* c);
-	LevelCheckpoint* markCheckpoint();
-	void removeCheckpoint(bool first);
+	OD_HOOKABLE CheckpointObject* createCheckpoint();
+	OD_HOOKABLE void storeCheckpoint(CheckpointObject* c);
+	OD_HOOKABLE CheckpointObject* markCheckpoint();
+	OD_HOOKABLE void removeCheckpoint(bool first);
 	void removeAllCheckpoints();
 	void removePendingCheckpoint();   // PlayerObject::removePendingCheckpoint (0x3a3250)
-	void loadFromCheckpoint(LevelCheckpoint* c);
+	OD_HOOKABLE void loadFromCheckpoint(CheckpointObject* c);
 	void processCheckpoints();
 	// a platformer Checkpoint object (2063) the player touched this update (+0x3a68, PlayLayer::checkpointActivated 0x3b4fa0:
 	// only in a platformer level); processCheckpoints turns it into a checkpoint
 	GameObject* _activatedCheckpoint = nullptr;
 	void checkpointActivated(GameObject* obj);       // PlayLayer 0x3b4fa0 + GJBaseGameLayer::checkpointActivated 0x246ac0
 	void checkpointObjectTouched(GameObject* obj);
-	void spawnCheckpointRespawn(LevelCheckpoint* c);   // CheckpointGameObject::triggerActivated (0x4b9e30): swap + pop + shine
+	void spawnCheckpointRespawn(CheckpointObject* c);   // CheckpointGameObject::triggerActivated (0x4b9e30): swap + pop + shine
 	void toggleMusicInPractice();     // 0x3b2900
 	void startPracticeMusic();
 	void stopPracticeMusic();
@@ -668,9 +758,9 @@ public:
 	void freeCheckpoints();
 	void captureCheckpointBase();
 	bool ckptBaseValid() const;
-	void destroyCheckpoint(LevelCheckpoint* c);
-	LevelCheckpoint* lastCheckpoint() const { return _checkpoints.empty() ? nullptr : _checkpoints.back(); }
-	static int checkpointCommandIndex(const LevelCheckpoint* c);
+	void destroyCheckpoint(CheckpointObject* c);   // its art leaves the level, the reference is released
+	CheckpointObject* lastCheckpoint() const { return _checkpoints.empty() ? nullptr : _checkpoints.back(); }
+	static int checkpointCommandIndex(const CheckpointObject* c);
 	struct CkptTest;
 	CkptTest* _ckptTest = nullptr;
 	int getPlayTimerMilli() const { return (int)(_playTimer * 1000.0); }
@@ -692,12 +782,12 @@ public:
 	GameObject* _lastActivatedPortal[2] = {nullptr, nullptr};   // GJGameState m_lastActivatedPortal1/2 (changeGameMode)
 	void tickPauseCount();               // GJBaseGameLayer::processCommands tail (:464136-464148)
 	// GJBaseGameLayer::processCommands (2.2081 0x239c60), once per update (half steps and a warp's extra updates too)
-	void processCommands(float dt, bool isHalfTick, bool isLastTick);
+	OD_HOOKABLE void processCommands(float dt, bool isHalfTick, bool isLastTick);
 	bool _cmdQueuedInput = false;        // (the update's: Click Between / On Steps presses are timed)
 	bool _isHalfTick = false;            // GJBaseGameLayer m_isHalfTick (+0x3798): this update is half a step
 	double _cmdStepSec = 0.0;            // (the update's real-time length, for the timed presses)
 	// GJBaseGameLayer::getModifiedDelta (2.2081 0x2377b0)
-	double getModifiedDelta(float dt);
+	OD_HOOKABLE double getModifiedDelta(float dt);
 
 	// --- HUD progress bar / percentage / info label (PlayLayer::setupHasCompleted :106073-106330,
 	// toggleProgressbar :91596, updateProgressbar :91503, toggleInfoLabel / updateInfoLabel :102884) ---
@@ -708,12 +798,18 @@ public:
 	ax::Label* _infoLabel = nullptr;         // +12036 chatFont, top-left
 	bool _decimalPercent = false;            // +11840 gv 0126
 	int _taps = 0;                           // +10704 presses this attempt
+	// +0x3c30 the attempt's wall-clock start (updateAttemptTime), +0x3c28 the pause's start (pauseGame), +0x3c38 the
+	// paused total (resume); resetLevel zeroes the start and the total. savePercentage's time = now - start - paused
+	double _attemptWallStart = 0.0, _pauseWallStart = 0.0, _pausedWall = 0.0;
+	static double wallSeconds();             // ftime64: seconds + milliseconds / 1000
+	int attemptWallTime() const { return (int)(wallSeconds() - _attemptWallStart - _pausedWall); }
 	bool _jumping = false;                   // +0x3088 m_jumping: handleButton sets it on a jump press (GD reads it nowhere)
 	float levelLength() const;               // +10944: max(last object x + 340, screen right + 300)
 	float getCurrentPercent() const;         // :0-100
 	void toggleProgressbar();
 	void relayoutForWindow();   // the window was resized (WindowLayout)
-	void updateProgressbar();
+	OD_HOOKABLE void updateProgressbar();
+	void updateProgressbarBody();   // its work past the platformer check (the editor runs it directly)
 	void toggleInfoLabel();
 	void updateInfoLabel();
 
@@ -727,17 +823,17 @@ public:
 	// GD spiderTestJumpInternal: the player position Y the
 	// spider teleports to (nearest surface in the new fall direction, else the band edge).
 	float spiderTeleportY(PlayerObject* player);
-	// GJBaseGameLayer::staticObjectsInRect (IDA :419454): the solids, breakables and slopes whose GD rect meets `r` (GD
+	// GJBaseGameLayer::staticObjectsInRect (:419454): the solids, breakables and slopes whose GD rect meets `r` (GD
 	// space) - the platformer squeeze escape's probe (PlayerObject::platformerSqueezeEscape)
 	void staticSolidsInRect(const ax::Rect& r, std::vector<GameObject*>& out);
 	// Collision boxes for the player's current mode (wave 10, spider 27, else 30) at its position.
 	void updatePlayerBounds(PlayerObject* player);
 
 	// dt?
-	int checkCollisions(PlayerObject* player, float delta, bool ignoreDamage);   // GJBaseGameLayer::checkCollisions
+	OD_HOOKABLE int checkCollisions(PlayerObject* player, float delta, bool ignoreDamage);   // GJBaseGameLayer::checkCollisions
 	// GJBaseGameLayer::collisionCheckObjects: one collision cell of checkCollisions' walk (PlayLayer.cpp), with the walk's
 	// lists in _collisionWalk while it runs (died: a slope killed the player - checkCollisions returns)
-	void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt);
+	OD_HOOKABLE void collisionCheckObjects(PlayerObject* player, std::vector<GameObject*>* sectionObjects, int objectCount, float dt);
 	struct CollisionWalk
 	{
 		std::vector<GameObject*>* solids;
@@ -792,8 +888,6 @@ public:
 		uint32_t epoch = 0, snapshot = 0;
 		size_t count = 0;
 		int minZ = 0, maxZ = 0, minL = 0;
-		ax::Node* ghost1 = nullptr;
-		ax::Node* ghost2 = nullptr;
 		bool operator==(const OlBandsKey&) const = default;
 	} _olBandsKey;
 	uint32_t _shaderSnapshotVer = 0;   // bumped whenever _shaderSnapshot changes
@@ -806,6 +900,9 @@ public:
 	void startGame();
 	void stepStartDelay(float dt);
 	bool _startDelayActive = false, _startDelayFirst = false;
+	// +0x3980: a main level's string passed LevelTools::verifyLevelIntegrity (PlayLayer::init 0x5039e0); when it did not,
+	// "Load Failed!" shows and the start delay ends in onQuit instead of startGame (setupHasCompleted 0x504710)
+	bool _levelIntegrityOK = true;
 	float _startDelayElapsed = 0.f;
 	std::shared_ptr<bool> _songLoaded;   // the level song's preload finished (null: not waited for)
 	float _songLoadWait = 0.f;
@@ -814,7 +911,11 @@ public:
 	// GJBaseGameLayer::positionUIObjects (:444377), once per level session: lays every 3613 UI Settings trigger's target
 	// groups out in screen space and marks them as UI objects (GameObject::_isUIObject)
 	void positionUIObjects();
-	void updateInvisibleBlock(GameObject* obj);   // PlayLayer::updateInvisibleBlock (IDA :91356)
+	// PlayLayer::updateInvisibleBlock (2.2091 0x50ee60) with updateVisibility's arguments for the object
+	void updateInvisibleBlock(GameObject* obj);
+	// PlayLayer::updateInvisibleBlock (2.2091 0x50ee60): the bounds are camera-relative x, lbgColor the light BG colour
+	OD_HOOKABLE void updateInvisibleBlock(GameObject* object, float rightFadeBound, float leftFadeBound, float rightFadeWidth,
+										  float leftFadeWidth, ax::Color32 const& lbgColor);
 
 	int sectionForPos(float x);
 
@@ -830,7 +931,7 @@ public:
 	float _colorFlashTime = -1.f;   // the colour-flash node's clock (GJBaseGameLayer +10916)
 	bool colorFlashVisible() const;
 	static ax::Color32 colorFlashTransform(ax::Color32 c);
-	void playSpeedParticle(float speed);
+	OD_HOOKABLE void playSpeedParticle(float speed);
 	// GJBaseGameLayer camera shake (shakeCamera :430753, applyShake :431250, countdown in update :470046): +1048 duration,
 	// +1052 strength (<= 100), +1056 interval, +1064 last roll time, +1072 offset, +10976 "corners" (death: +-strength per axis).
 	void shakeCamera(float duration, float strength, float interval);
@@ -847,9 +948,9 @@ public:
 	// that flies off spinning on the collected-before frames when hasUniqueCoin (queried live)
 	void playCoinDestroyAnim(GameObject* coin);
 	void playGlassDestroyAnim(GameObject* obj);   // (a breakable block 143's: glassDestroy01)
-	GDParticleSystem* spawnParticle(const char* plist, int zOrder, int positionType, ax::Vec2 position);
+	OD_HOOKABLE GDParticleSystem* spawnParticle(const char* plist, int zOrder, int positionType, ax::Vec2 position);
 	// GJBaseGameLayer::hasUniqueCoin (0x216700): the coin was collected before (GameStatsManager::hasUniqueCoin by level type)
-	bool hasUniqueCoin(GameObject* coin);
+	OD_HOOKABLE bool hasUniqueCoin(GameObject* coin);
 	// GJBaseGameLayer::pickupItem (0x2161b0): a coin picked up on this run (m_pickedUpItems by coin index; processItems
 	// stores it when the level is completed)
 	void pickupItem(GameObject* item);
@@ -879,7 +980,7 @@ public:
 	bool _flipTweening = false;
 	float _flipFrom = 0.f, _flipTo = 0.f, _flipTime = 0.f;
 	bool _flipRestore = false;   // +10948: restore every object's own flips/rotation once
-	void toggleFlipped(bool on, bool instant = false);   // GJBaseGameLayer::toggleFlipped(flip, noEffects)
+	OD_HOOKABLE void toggleFlipped(bool on, bool instant = false);   // GJBaseGameLayer::toggleFlipped(flip, noEffects)
 	// dual / solo portals (GJBaseGameLayer::toggleDualMode :462616-462705)
 	bool _hasDualPortal = false;          // +848 set
 	ax::Vec2 _dualPortalPos{0.f, 0.f};
@@ -898,9 +999,8 @@ public:
 	// PlayLayer::addObject (2.2081 0x3add70): the slope direction and the portal extras, once per level object (the
 	// sections, groups and start positions are filed while loading)
 	void addObject(GameObject* obj) override;
-	void addToGroups(GameObject* obj, bool duplicateTrigger);
-	void addToSection(GameObject* obj);
-	void createPlayer();
+	OD_HOOKABLE void addToGroups(GameObject* obj, bool duplicateTrigger);
+	OD_HOOKABLE void createPlayer();
 	int _ballFrame = 0;   // PlayLayer +11824: rod ball style 1..3, random per PlayLayer (init :107006)
 	GameObject* getPortalTarget(GameObject* portal);
 	void teleportPlayer(GameObject* portal, PlayerObject* player);
@@ -911,24 +1011,25 @@ public:
 	void playCollectibleDestroyAnim(GameObject* obj);   // GameObject::playDestroyObjectAnim's type-30 copy flight
 	std::map<std::pair<int, int>, ax::Vec2> _pickupRand;   // GJBaseGameLayer +0x3010: (rx, ry) per item position
 	void updateTextLabels();              // TextGameObject 914 / LabelGameObject 1615 BMFont labels
-	// GJBaseGameLayer::updateSpecialLabels (IDA :446203): the counters with a special id - from resetLevelVariables and,
+	// GJBaseGameLayer::updateSpecialLabels (:446203): the counters with a special id - from resetLevelVariables and,
 	// in platformer, every frame (GJBaseGameLayer::update 2.2081 :157154)
 	void updateSpecialLabels();
-	// GJBaseGameLayer::updatePlatformerTime (IDA :446122, 2.2081 0x2396c0): the HUD time (updateTimeLabel) and the -1 labels
+	// GJBaseGameLayer::updatePlatformerTime (:446122, 2.2081 0x2396c0): the HUD time (updateTimeLabel) and the -1 labels
 	void updatePlatformerTime();
-	// PlayLayer::updateTimeLabel (IDA :87024, 2.2081 0x3b2560): the percentage label carries the platformer time
-	void updateTimeLabel(int seconds, int centis, bool decimals);
+	// PlayLayer::updateTimeLabel (:87024, 2.2081 0x3b2560): the percentage label carries the platformer time
+	OD_HOOKABLE void updateTimeLabel(int seconds, int centis, bool decimals);
 	int _specialPoints = -1;   // +11308: the points the -2 labels last showed
-	// GameToolbox::pointsToString (IDA): |points| >= 1000 gets a ',' every three digits from the right, then the '-'
+	// GameToolbox::pointsToString: |points| >= 1000 gets a ',' every three digits from the right, then the '-'
 	static std::string pointsToString(int points);
 	static std::string timerLabelText(double t, bool secondsOnly);   // GJBaseGameLayer::updateTimerLabels' text
 	std::vector<GameObject*> _textObjects;
 	void showHint();
 	// PlayLayer::showNewBest(newReward, orbs, diamonds, demonKey, noRetry, noTitle) (:88991-89587)
-	void showNewBest(bool newReward, int orbs, int diamonds, bool demonKey, bool noRetry, bool noTitle);
+	OD_HOOKABLE void showNewBest(bool newReward, int orbs, int diamonds, bool demonKey, bool noRetry, bool noTitle);
 	bool _hintShown = false;           // +11841
 	void checkCameraLimitAfterTeleport(PlayerObject* player, float margin);
-	void lightningFlash(ax::Vec2 from, ax::Vec2 to, ax::Color32 color, float width, float duration, int displacement,
+	// GJBaseGameLayer::lightningFlash (2.2091 0x351030)
+	OD_HOOKABLE void lightningFlash(ax::Vec2 from, ax::Vec2 to, ax::Color32 color, float width, float duration, int displacement,
 									bool flash, float opacity);
 	using BaseGameLayer::init;
 	bool _colorFlashNoBlink = false;   // displacement != 0: Delay(0.08) -> Hide, no CCBlink
@@ -965,6 +1066,18 @@ public:
 	void gdUpdateCameraEdge(int dir, int group) { if (dir >= 1 && dir <= 4) _cf[225 + dir] = (float)group; }   // :429901
 	float gdCameraEdgeValue(int dir);                            // :429937
 	float cameraZoom() const { return _cf[82] > 0.f ? _cf[82] : 1.f; }
+	// GD's PlayLayer is a plain CCLayer (content = the window, anchor at its centre) whose object layer the camera
+	// moves; this layer carries the camera itself, so a position / scale set on it from outside is kept apart and
+	// applied over the camera's, as GD's layer over its object layer
+	using ax::Node::setPosition;
+	using ax::Node::setScale;
+	void setPosition(const ax::Vec2& pos) override;
+	void setScale(float scale) override;
+	void applyCameraTransform(const ax::Vec2& pos, float scale);
+	ax::Vec2 _outerPos{0.f, 0.f};
+	float _outerScale = 1.f;
+	ax::Vec2 _cameraPos{0.f, 0.f};
+	float _cameraScale = 1.f;
 	ax::Vec2 cameraPosition() const { return m_obCamPos; }   // GJGameState camera position (layer +0x410)
 	float cameraAngle() const { return _cf[177]; }
 	ax::Vec2 _lastGroundedPosCam;
@@ -977,8 +1090,10 @@ public:
 	void playExitDualEffect(PlayerObject* p);
 	float groundHeightFor(PlayerGamemode m, PlayerObject* player) const;
 	void updateDualGround(PlayerGamemode m, bool modePortal, ax::Vec2 portalPos, PlayerObject* player);
-	void flipGravityShared(PlayerObject* player, bool flip, bool noEffects);   // GJBaseGameLayer::flipGravity
-	void checkRepellPlayer();
+	OD_HOOKABLE void playerTouchedRing(PlayerObject* player, GameObject* ring);   // GJBaseGameLayer::playerTouchedRing
+	OD_HOOKABLE void flipGravityShared(PlayerObject* player, bool flip, bool noEffects);   // GJBaseGameLayer::flipGravity
+	// GJBaseGameLayer::checkRepellPlayer (2.2091 0x3424e0): GJBaseGameLayer::update runs it at the end of every tick
+	OD_HOOKABLE void checkRepellPlayer();
 	void updateFlip(float dt);
 	void screenFlipObject(GameObject* obj);
 	void applyPlayerScreenFlip();
@@ -1004,7 +1119,7 @@ public:
 	// Options trigger 2899 key 161: hide / show the ground (GJBaseGameLayer vtable+664)
 	void setGroundHidden(bool hidden);
 	bool _groundShown = true;   // GJGroundLayer +0x1c9 (both layers), reset to shown by resetLevelVariables
-	void levelComplete();
+	OD_HOOKABLE void levelComplete();
 	void updateAttempts();
 	void checkForEnd();
 	void showCompleteEffect();
@@ -1024,6 +1139,7 @@ public:
 	float _shakeDuration = 0.f, _shakeStrength = 0.f, _shakeInterval = 0.f;
 	double _shakeLast = 0.0, _shakeClock = 0.0;
 	bool _shakeCorners = false;
+	bool _cameraShakeEnabled = false;   // GJGameState m_cameraShakeEnabled (+0x51d): a shake runs this frame (duration > 0)
 	ax::Vec2 _shakeOffset{0.f, 0.f};
 	ax::Vector<ax::Node*> _gravityEffectPool;   // GD this+11872 (4 GravityEffectSprites, 2 on low-end)
 	int _gravityEffectIdx = 0;                   // GD this+11868 (next pool slot)
@@ -1038,6 +1154,7 @@ public:
 
 	// this frame's music beat amplitude (0.1 at rest .. 1.1 cap): the wave-trail pulse and pulsing objects' scale
 	float getAudioScale() const { return _audioScaleFrame; }
+	float& gdAudioScale() { return _audioScale; }   // AudioEffectsLayer m_audioScale (GD API)
 
 	// Left edge of the camera in level coordinates — the wave trail culls points behind it.
 	float getCameraLeftX() const { return m_obCamPos.x; }
@@ -1045,6 +1162,7 @@ public:
 	// PlayLayer::scene (2.2091 0x503930); the one-argument form picks dontCreateObjects for a menu entry
 	static ax::Scene* scene(GJGameLevel* level, bool useReplay, bool dontCreateObjects);
 	static ax::Scene* scene(GJGameLevel* level);
+	static ax::Scene* scene(GJGameLevel* level, bool dontCreateObjects);   // 0x503930: init(level, dontCreateObjects)
 
 	static PlayLayer* getInstance();
 
@@ -1055,4 +1173,8 @@ public:
 	void addChild(ax::Node* child, int localZOrder, int tag) override;
 	void addChild(ax::Node* child, int localZOrder, std::string_view name) override;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/PlayLayer.inc>
+#endif
 };

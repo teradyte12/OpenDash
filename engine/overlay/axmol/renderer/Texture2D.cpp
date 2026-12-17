@@ -149,6 +149,8 @@ Texture2D::~Texture2D()
 {
     if (s_odFreeHook)
         s_odFreeHook(this);
+    if (s_odGLFreeHook)
+        s_odGLFreeHook(this);
 #if AX_ENABLE_CONTEXT_LOSS_RECOVERY
     VolatileTextureMgr::removeTexture(this);
 #endif

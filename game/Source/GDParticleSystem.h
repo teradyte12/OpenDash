@@ -5,7 +5,7 @@
     GameToolbox::particleStringToStruct / particleFromStruct (the
     'a'-separated level particle string, key 145 of object 2065).
 
-    Field map with IDA offsets: the top of GDParticleSystem.cpp.
+    Field map with 2.206 offsets: the top of GDParticleSystem.cpp.
 *************************************************************************/
 
 #pragma once
@@ -106,6 +106,17 @@ struct GDParticleStruct
     std::string frameName;             // "particle_%02d_001.png" (t57)
 };
 
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/ParticleStruct.hpp"
+// GD's ParticleStruct (the Geode API's) and GDParticleStruct hold the same fields
+void gdParticleStructToCocos(const GDParticleStruct& d, cocos2d::ParticleStruct& out);
+void gdParticleStructFromCocos(const cocos2d::ParticleStruct& s, GDParticleStruct& out);
+#endif
+#ifdef OD_GEODE
+namespace cocos2d { class CCDictionary; }
+namespace geode::opendash { ax::ValueMap valueMapOf(cocos2d::CCDictionary* dict); }
+#endif
+
 class GDParticleSystem : public ax::Node, public ax::TextureProtocol
 {
 public:
@@ -156,7 +167,16 @@ public:
     bool isFinished() const { return _finished; }   // +463
 
     void update(float dt) override;
-    void draw(ax::Renderer* renderer, const ax::Mat4& transform, uint32_t flags) override;
+    void axDraw(ax::Renderer* renderer, const ax::Mat4& transform, uint32_t flags) override;
+#ifdef OD_GEODE
+    using ax::Node::draw;
+    using CCParticleSystem = GDParticleSystem;
+    using CCParticleSystemQuad = GDParticleSystem;
+    // CCParticleSystem::m_sPlistFile (+268)
+    __declspec(property(get = getPlistFile)) std::string m_sPlistFile;
+    // CCParticleSystem::initWithDictionary(CCDictionary*, bool)
+    bool initWithDictionary(cocos2d::CCDictionary* d, bool dontSchedule) { return initWithDictionary(geode::opendash::valueMapOf(d), "", dontSchedule); }
+#endif
     void setVisible(bool visible) override;
     void setScale(float s) override { _transformSystemDirty = true; Node::setScale(s); }
     void setScale(float sx, float sy) override { _transformSystemDirty = true; Node::setScale(sx, sy); }
@@ -366,7 +386,7 @@ private:
     void updateTexCoords();
     bool allocMemory();
 
-    // ---- CCParticleSystem state (IDA byte offsets in comments) ------------------------------------
+    // ---- CCParticleSystem state (2.206 byte offsets in comments) ------------------------------------
     std::string _plistFile;                // +268
     float _elapsed = 0.0f;                 // +272
     ax::Vec2 _gravity{0.0f, 0.0f};         // +276

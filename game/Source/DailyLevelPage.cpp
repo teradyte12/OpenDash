@@ -1,4 +1,5 @@
 #include "DailyLevelPage.h"
+#include "GameToolbox/conv.h"
 #include "GameToolbox/rand.h"
 
 #include <chrono>
@@ -97,22 +98,6 @@ namespace
 	{
 		using namespace std::chrono;
 		return (double)duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count() / 1000.0;
-	}
-
-	// GameToolbox::getTimeString (2.2091 0x6ff30); r8 keeps the seconds for "%imin %02dsec" (0x6ffd3)
-	std::string getTimeString(int seconds, bool shortForm)
-	{
-		const float s = (float)seconds;
-		const int d = (int)std::floor(s / 86400.f);
-		float rest = s - (float)d * 86400.f;
-		const int h = (int)std::floor(rest / 3600.f);
-		rest -= (float)(h * 3600);
-		const int m = (int)std::floor(rest / 60.f);
-		const int sec = (int)(rest - (float)(m * 60));
-		if (m + h + d < 1) return fmt::format("{}sec", sec);
-		if (h + d < 1) return shortForm ? fmt::format("{}min", m) : fmt::format("{}min {:02d}sec", m, sec);
-		if (d < 1) return fmt::format("{}h {}min", h, m);
-		return fmt::format("{}days {}h", d, h);
 	}
 
 	// the daily diamonds (DailyLevelNode::init 0x172b80 / claimLevelReward 0x172590): stars 2..10, 10 -> 20,
@@ -292,7 +277,7 @@ void DailyLevelNode::onClaimReward(Node* sender)
 	_claimed = true;
 	_page->claimLevelReward(this, _level, getPosition() + _claimPos);
 	if (_page->_type != 1)
-		GameToolbox::playEffect("gold02.ogg");
+		GameManager::fmodPlayEffect("gold02.ogg");
 	sender->setVisible(false);
 	if (auto item = dynamic_cast<MenuItem*>(sender)) item->setEnabled(false);
 }
@@ -630,7 +615,7 @@ std::string DailyLevelPage::getDailyTimeString(int seconds)
 		return i >= 0 && i < 30 ? kText[i] : "Free event is free";
 	}
 	const char* name = _type == 0 ? "Daily Level" : _type == 1 ? "Weekly Demon" : "NA";
-	return fmt::format("New {} in: {}", name, getTimeString(seconds, false));
+	return fmt::format("New {} in: {}", name, GameToolbox::getTimeString(seconds, false));
 }
 
 // DailyLevelPage::updateTimers (2.2091 0x172210)

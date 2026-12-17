@@ -391,7 +391,7 @@ static const KeyName kControllerNames[] = {
 	{0x414, "C2RRight"},
 };
 
-// VK names (CCKeyboardDispatcher::keyToString, 2.206 IDA gd-ida-decomp.cpp:903117)
+// VK names (CCKeyboardDispatcher::keyToString, 2.206 :903117)
 static const KeyName kVkNames[] = {
 	{8, "Backspace"},
 	{9, "Tab"},

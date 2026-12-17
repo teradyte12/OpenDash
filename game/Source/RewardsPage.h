@@ -20,6 +20,7 @@ namespace ax
 // and its reply belong to GameLevelManager in GD; here they live in the page and report like its delegate.
 class RewardsPage : public PopupLayer
 {
+public:
 	ax::Label* m_leftLabel = nullptr;               // the timer under the left chest
 	ax::Label* m_rightLabel = nullptr;
 	MenuItemSpriteExtra* m_leftChest = nullptr;     // tag 1
@@ -28,12 +29,11 @@ class RewardsPage : public PopupLayer
 	bool m_rightOpen = false;                       // +0x2c9
 	bool m_requesting = false;                      // GameLevelManager's "rew_stat" download marker
 
-public:
 	// m_openLayer: the chest being opened (RewardUnlockLayer::onClose clears it)
 	RewardUnlockLayer* _openLayer = nullptr;
 
 	static RewardsPage* create();
-	bool init();
+	OD_HOOKABLE bool init();
 
 	void onReward(ax::Node* sender);
 	void onFreeStuff(ax::Node* sender);
@@ -47,4 +47,8 @@ public:
 	// GameLevelManager::getGJRewards (2.2091 0x25ce00): rewardType 0 = the timers only, 1 / 2 = open that chest
 	void getGJRewards(int rewardType);
 	void onGetGJRewards(ax::network::HttpResponse* response);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/RewardsPage.inc>
+#endif
 };

@@ -189,7 +189,7 @@ void RewardUnlockLayer::connectionTimeout()
 	_wrongLabel->setVisible(true);
 }
 
-void RewardUnlockLayer::playDropSound() { GameToolbox::playEffect("chestLand.ogg"); }
+void RewardUnlockLayer::playDropSound() { GameManager::fmodPlayEffect("chestLand.ogg"); }
 
 // step2 (0x5645d0): chestOpen01.ogg, the chest opens (state 3), step3 after 0.3 s
 void RewardUnlockLayer::step2()

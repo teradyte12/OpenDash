@@ -26,25 +26,43 @@ USING_NS_AX;
 static const Color32 kOn{255, 255, 255, 255};
 static const Color32 kOff{125, 125, 125, 255};
 
-// SearchButton::init (:242701-242775): a GJ_longBtn sprite with a bigFont caption (z 1, labelScale) and
-// an icon (z 1, scale 1.1) centred together as one group.
-static Sprite* createSearchButton(const char* bg, const char* text, float labelScale, const char* icon)
+// 0x43b5e0
+SearchButton* SearchButton::create(const char* background, const char* label, float labelScale, const char* icon,
+	float iconScale)
 {
-	auto spr = Sprite::createWithSpriteFrameName(bg);
-	auto label = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), text);
-	spr->addChild(label, 1);
-	label->setScale(labelScale);
-	auto ic = Sprite::createWithSpriteFrameName(icon);
-	spr->addChild(ic, 1);
-	ic->setScale(1.1f);
-	const Size bs = spr->getContentSize();
-	const float iw = ic->getContentSize().width * 1.1f;
-	const float lw = label->getContentSize().width * labelScale + 5.f;
-	const float half = iw * 0.5f;
-	const float total = (half + lw + 10.f) * 0.5f;
-	label->setPosition({bs.width * 0.5f - total + lw * 0.5f - 1.f, bs.height * 0.5f + 1.f});
-	ic->setPosition({bs.width * 0.5f + total - half, bs.height * 0.5f});
-	return spr;
+	auto ret = new (std::nothrow) SearchButton();
+	if (ret && ret->init(background, label, labelScale, icon, iconScale))
+	{
+		ret->autorelease();
+		return ret;
+	}
+	AX_SAFE_DELETE(ret);
+	return nullptr;
+}
+
+// 0x43b710: the caption (z 1) at the centre + (-1, 1); with an icon (z 1) the two are centred together
+bool SearchButton::init(const char* background, const char* label, float labelScale, const char* icon, float iconScale)
+{
+	if (!Sprite::initWithSpriteFrameName(background))
+		return false;
+	const Vec2 offset(-1.f, 1.f);
+	const Size bs = getContentSize();
+	m_label = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), label);
+	addChild(m_label, 1);
+	m_label->setPosition({bs.width * 0.5f + offset.x, bs.height * 0.5f + offset.y});
+	m_label->setScale(labelScale);
+	if (icon && *icon)
+	{
+		m_icon = Sprite::createWithSpriteFrameName(icon);
+		addChild(m_icon, 1);
+		m_icon->setScale(iconScale);
+		const float half = m_icon->getScale() * m_icon->getTextureRect().size.width * 0.5f;
+		const float lw = m_label->getScale() * m_label->getContentSize().width + 5.f;
+		const float total = (lw + half + 10.f) * 0.5f;
+		m_label->setPosition({bs.width * 0.5f - total + lw * 0.5f + offset.x, bs.height * 0.5f + offset.y});
+		m_icon->setPosition({bs.width * 0.5f + total - half, bs.height * 0.5f});
+	}
+	return true;
 }
 
 LevelSearchLayer* LevelSearchLayer::create(int mode)
@@ -68,7 +86,7 @@ Scene* LevelSearchLayer::scene(int mode)
 
 bool LevelSearchLayer::init(int mode)
 {
-	if (!ax::Node::init())
+	if (!ax::Layer::init())
 		return false;
 	_mode = mode;
 
@@ -167,26 +185,24 @@ bool LevelSearchLayer::init(int mode)
 	auto menuQS = GDMenu::create();
 	addChild(menuQS);
 	const Vec2 qsOrigin = OnlineUI::toMenu(menuQS, {W / 2, H / 2 + 28.f});
-	struct Tile { const char* text; float scale; const char* icon; SearchType type; Vec2 off; };
+	// 2.2091 LevelSearchLayer::init: SearchButton::create(GJ_longBtn04, caption, scale, icon, iconScale); the Hyped
+	// icon then moves by (-1, 1), the Followed one by (-2.5, 0.5)
+	struct Tile { const char* text; float scale; const char* icon; float iconScale; Vec2 iconMove; SearchType type; Vec2 off; };
 	const Tile tiles[] = {
-		{"Downloads", 0.43f, "GJ_sDownloadIcon_001.png", kGJSearchTypeDownloaded, {-119.f, 36.f}},
-		{"Likes", 0.5f, "GJ_sLikeIcon_001.png", kGJSearchTypeLiked, {0.f, 36.f}},
-		{"Sent", 0.5f, "GJ_sModIcon_001.png", kGJSearchTypeSent, {119.f, 36.f}},
-		{"Trending", 0.5f, "GJ_sTrendingIcon_001.png", kGJSearchTypeTrending, {-119.f, 0.f}},
-		{"Recent", 0.5f, "GJ_sRecentIcon_001.png", kGJSearchTypeRecent, {0.f, 0.f}},
-		{"Magic", 0.5f, "GJ_sMagicIcon_001.png", kGJSearchTypeMagic, {119.f, 0.f}},
-		{"Awarded", 0.5f, "GJ_sStarsIcon_001.png", kGJSearchTypeAwarded, {-119.f, -36.f}},
-		{"Followed", 0.5f, "GJ_sFollowedIcon_001.png", kGJSearchTypeFollowed, {0.f, -36.f}},
-		{"Friends", 0.5f, "GJ_sFriendsIcon_001.png", kGJSearchTypeFriends, {119.f, -36.f}},
+		{"Downloads", 0.43f, "GJ_sDownloadIcon_001.png", 1.1f, {}, kGJSearchTypeDownloaded, {-119.f, 36.f}},
+		{"Likes", 0.5f, "GJ_sLikeIcon_001.png", 1.1f, {}, kGJSearchTypeLiked, {0.f, 36.f}},
+		{"Hyped", 0.5f, "particle_228_001.png", 1.1f, {-1.f, 1.f}, kGJSearchTypeHyped, {119.f, 36.f}},
+		{"Trending", 0.5f, "GJ_sTrendingIcon_001.png", 1.1f, {}, kGJSearchTypeTrending, {-119.f, 0.f}},
+		{"Recent", 0.5f, "GJ_sRecentIcon_001.png", 1.1f, {}, kGJSearchTypeRecent, {0.f, 0.f}},
+		{"Magic", 0.5f, "GJ_sMagicIcon_001.png", 1.1f, {}, kGJSearchTypeMagic, {119.f, 0.f}},
+		{"Awarded", 0.5f, "GJ_sStarsIcon_001.png", 1.1f, {}, kGJSearchTypeAwarded, {-119.f, -36.f}},
+		{"Followed", 0.5f, "GJ_followIcon_001.png", 0.7125f, {-2.5f, 0.5f}, kGJSearchTypeFollowed, {0.f, -36.f}},
+		{"Friends", 0.5f, "GJ_sFriendsIcon_001.png", 1.1f, {}, kGJSearchTypeFriends, {119.f, -36.f}},
 	};
 	for (const Tile& t : tiles)
 	{
-		auto spr = createSearchButton("GJ_longBtn04_001.png", t.text, t.scale, t.icon);
-		if (t.type == kGJSearchTypeSent)   // :243336-243341 the Sent icon sits 0.5 higher
-		{
-			auto ic = spr->getChildren().back();
-			ic->setPosition(ic->getPosition() + Vec2(0.f, 0.5f));
-		}
+		auto spr = SearchButton::create("GJ_longBtn04_001.png", t.text, t.scale, t.icon, t.iconScale);
+		spr->m_icon->setPosition(spr->m_icon->getPosition() + t.iconMove);
 		const SearchType type = t.type;
 		auto item = OnlineUI::item(spr, [this, type](Node*) { onQuick(type); });
 		item->setPosition(qsOrigin + t.off);

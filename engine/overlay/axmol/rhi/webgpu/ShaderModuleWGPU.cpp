@@ -19,7 +19,7 @@ ShaderModuleImpl::ShaderModuleImpl(DriverImpl* driver, ShaderStage stage, Data& 
         code.pop_back();
     if (code.size() >= 4 && static_cast<uint8_t>(code[0]) == 0x03 && static_cast<uint8_t>(code[1]) == 0x02)
     {
-        AXLOGE("WebGPU: shader still SPIR-V (tools/axslc_wgsl.py did not convert it)");
+        AXLOGE("WebGPU: shader still SPIR-V (not converted to WGSL at build time)");
         return;
     }
     WGPUShaderSourceWGSL wgsl     = WGPU_SHADER_SOURCE_WGSL_INIT;

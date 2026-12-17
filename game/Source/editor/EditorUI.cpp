@@ -170,7 +170,7 @@ bool EditorUI::init(LevelEditorLayer* layer)
 	_gameLayerBottom = bar->getPositionY() + bar->getContentSize().height + 20.f + 120.f;
 	addChild(bar, 1);
 	_uiItems.push_back(bar);
-	_selectedMode = 0;   // (+0x5e4 = 0; resetUI(build) below makes it 2)
+	_selectedMode = 0;   // (+0x5e4 = 0; toggleMode(build) below makes it 2)
 
 	_mainMenu = GDMenu::create();
 	_mainMenu->setPosition(Vec2(0.f, 0.f));
@@ -286,7 +286,7 @@ bool EditorUI::init(LevelEditorLayer* layer)
 	_pauseBtn = gdButton(frameSpr("GJ_pauseBtn_001.png", 1.f), [this](Node*) { onPause(); }, topMenu);
 	_pauseBtn->setPosition(Vec2(sR() - 20.f - 0.f, sT() - 20.f));
 
-	// resetUI(the build button): mode 2
+	// toggleMode(the build button): mode 2
 	toggleMode(2);
 	// the game layer at (screenLeft + 0, +0x384 + 30), then constrainGameLayerPosition(-1, -0.5), updateSlider
 	_editorLayer->setGameLayerPosition(Vec2(sL() + 0.f, _gameLayerBottom + 30.f));
@@ -440,20 +440,20 @@ bool EditorUI::init(LevelEditorLayer* layer)
 }
 
 // --- modes and toggles -------------------------------------------------------------------------------------------------
-// EditorUI::toggleMode (0x1afd40, the bindings' "resetUI"): a new mode -> reloadCustomItems; its button GJ_button_02
+// EditorUI::toggleMode (0x1afd40): a new mode -> resetUI; its button GJ_button_02
 void EditorUI::toggleMode(int mode)
 {
 	if (_selectedMode == mode) return;
 	_selectedMode = mode;
-	reloadCustomItems();
+	resetUI();
 	MenuItemSpriteExtra* on = mode == 1 ? _deleteModeBtn : mode == 2 ? _buildModeBtn : mode == 3 ? _editModeBtn
 							: mode == 4 ? _viewModeBtn : nullptr;
 	if (!on) return;
 	static_cast<ButtonSprite*>(on->getSprite())->updateBGImage(GameToolbox::getTextureString("GJ_button_02.png"));
 }
 
-// EditorUI::reloadCustomItems (0x1afc20): every mode button GJ_button_04, then each mode's menus (+0x67d hides them all)
-void EditorUI::reloadCustomItems()
+// EditorUI::resetUI (0x1afc20): every mode button GJ_button_04, then each mode's menus (+0x67d hides them all)
+void EditorUI::resetUI()
 {
 	for (auto* b : {_deleteModeBtn, _buildModeBtn, _editModeBtn, _viewModeBtn})
 		static_cast<ButtonSprite*>(b->getSprite())->updateBGImage(GameToolbox::getTextureString("GJ_button_04.png"));
@@ -845,9 +845,14 @@ void EditorUI::showUI(bool show)
 
 // EditorUI::onPlaytest (0x1b4770): not running -> edit mode, nothing selected; running -> pause, paused -> resume, else
 // the zoom kept (+0x678) and the playtest started
-void EditorUI::onPlaytest()
+void EditorUI::onPlaytest(ax::Object*)
 {
+	if (_paused) return;
 	const int mode = _editorLayer->playbackMode();
+	// the audio paused while it changes, resumed by the editor's update 2 frames on (+0x3866); the music button off
+	const bool resume = mode != 1;
+	if (resume) _editorLayer->pauseAudio();
+	_musicOn = false;
 	if (mode != 1) toggleMode(3);
 	deselectAll();
 	bool pauseAtOnce = false;
@@ -860,12 +865,16 @@ void EditorUI::onPlaytest()
 		pauseAtOnce = _editorLayer->playtestHasStartPos() && GameManager::getInstance()->getGameVariable("0150");
 	}
 	const int now = _editorLayer->playbackMode();
-	if (now == 0) return;
-	showPlaytestUI(now != 1);
-	if (auto* spr = dynamic_cast<Sprite*>(_playtestBtn->getSprite()))
-		spr->setSpriteFrame(now == 1 ? "GJ_pauseEditorBtn_001.png" : "GJ_playEditorBtn_001.png");
-	_stopPlaytestBtn->setVisible(!_hideModeMenus);
+	if (now != 0)
+	{
+		showPlaytestUI(now != 1);
+		if (auto* spr = dynamic_cast<Sprite*>(_playtestBtn->getSprite()))
+			spr->setSpriteFrame(now == 1 ? "GJ_pauseEditorBtn_001.png" : "GJ_playEditorBtn_001.png");
+		_stopPlaytestBtn->setVisible(!_hideModeMenus);
+	}
+	updatePlaybackBtn();
 	if (pauseAtOnce) onPlaytest();
+	if (resume) _editorLayer->_resumeAudioPending = true;
 }
 
 // EditorUI::playtestStopped (0x1b49f0): 0x1b3e20(true), the touches forgotten (+0x2c4), the play frame, the stop button
@@ -877,6 +886,7 @@ void EditorUI::playtestStopped()
 	_touchID2 = -1;
 	if (auto* spr = dynamic_cast<Sprite*>(_playtestBtn->getSprite())) spr->setSpriteFrame("GJ_playEditorBtn_001.png");
 	_stopPlaytestBtn->setVisible(false);
+	updatePlaybackBtn();
 	updateZoom(_playtestZoom);
 	if (_zoomLabel)
 	{
@@ -891,6 +901,7 @@ void EditorUI::playtestStopped()
 void EditorUI::onStopPlaytest()
 {
 	showPlaytestUI(true);
+	if (_musicOn) onPlayback();
 	_editorLayer->onStopPlaytest();
 	playtestStopped();
 }
@@ -936,7 +947,7 @@ void EditorUI::showPlaytestUI(bool show)
 }
 
 // onSettings 0x1ac4f0: not while paused, own levels only
-void EditorUI::onSettings()
+void EditorUI::onSettings(ax::Object*)
 {
 	if (_paused) return;
 	GJGameLevel* level = _editorLayer->getLevel();
@@ -988,8 +999,10 @@ void EditorUI::onPause()
 	_spaceDown = false;
 	if (_editorLayer->playbackMode() == 0) _playtestZoom = _editorLayer->gameLayerScale();
 	showPlaytestUI(true);
+	if (_musicOn) onPlayback();
 	_editorLayer->onStopPlaytest();
 	playtestStopped();
+	updatePlaybackBtn();
 	if (auto* p = EditorPauseLayer::create(_editorLayer))
 	{
 		p->show();
@@ -999,13 +1012,13 @@ void EditorUI::onPause()
 
 // --- camera ------------------------------------------------------------------------------------------------------------
 // zoomIn / zoomOut (0x1b4b00 / 0x1b4b80): the next 0.1 step, clamped to 0.1 .. 10, about the screen centre
-void EditorUI::zoomIn()
+void EditorUI::zoomIn(ax::Object*)
 {
 	const float z = std::roundf((_editorLayer->gameLayerScale() + 0.1f) / 0.1f + 0.001f) * 0.1f;
 	updateZoom(std::clamp(z, 0.1f, 10.f));
 }
 
-void EditorUI::zoomOut()
+void EditorUI::zoomOut(ax::Object*)
 {
 	const float z = std::roundf((_editorLayer->gameLayerScale() - 0.1f) / 0.1f + 0.001f) * 0.1f;
 	updateZoom(std::clamp(z, 0.1f, 10.f));
@@ -1097,7 +1110,7 @@ Vec2 EditorUI::screenToWorld(Vec2 screen) { return _editorLayer->toGameLayer(scr
 
 namespace
 {
-	// EditorUI 0x19f3e0: the offset from its grid cell a new object of `id` is placed at (tools/editor_offsets.py)
+	// EditorUI 0x19f3e0: the offset from its grid cell a new object of `id` is placed at
 #include "EditorObjectOffsets.gen.inc"
 	Vec2 objectOffset(int id)
 	{
@@ -1988,11 +2001,39 @@ void EditorUI::moveObject(EdObj* obj, Vec2 delta)
 	gdobj::updateStartValues(*obj->gd);
 	_editorLayer->removeObjectFromSection(obj);
 	_editorLayer->addToSection(obj);
-	if (obj->gd->f<bool>(0x4ef))
+	const gdobj::GDObj& g = *obj->gd;
+	const int id = g.id();
+	bool speed = false;
+	switch (id)
+	{
+	case 200: case 201: case 202: case 203: case 1334: case 1917: case 1934: case 1935: case 2900: case 2902: case 3022: case 3027:
+		speed = true;
+		break;
+	}
+	// the ids whose move re-sorts the effect lines (DrawGridLayer +0x204); the editor's other flags of the same
+	// switch (+0x39e9 .. +0x39ec) have no reader here
+	bool sortEffects = false;
+	switch (id)
+	{
+	case 22: case 23: case 24: case 25: case 26: case 27: case 28: case 29: case 30: case 31: case 32: case 33:
+	case 55: case 56: case 57: case 58: case 59: case 105: case 744: case 899: case 900: case 901: case 915: case 1006:
+	case 1007: case 1049: case 1268: case 1346: case 1347: case 1594: case 1612: case 1613: case 1814: case 1818:
+	case 1819: case 1912: case 1915: case 2067: case 2068: case 2899: case 2903: case 2904: case 2905: case 2907:
+	case 2909: case 2910: case 2911: case 2912: case 2913: case 2914: case 2915: case 2916: case 2917: case 2919:
+	case 2920: case 2921: case 2922: case 2923: case 2924: case 3006: case 3007: case 3008: case 3009: case 3010:
+	case 3016: case 3017: case 3018: case 3019: case 3020: case 3021: case 3022: case 3023: case 3024: case 3643:
+	case 3660:
+		sortEffects = true;
+		break;
+	}
+	if (sortEffects) _editorLayer->_sortEffects = true;
+	if (g.f<bool>(0x4ed)) _editorLayer->_sortTriggersDirty = true;   // (+0x39f8)
+	if (g.f<bool>(0x4ef))
 	{
 		obj->gd->f<float>(0x718) = 0.f;
 		obj->gd->f<float>(0x71c) = 0.f;
 	}
+	if (speed || gdobj::isOrderObject(id)) _movedSpecial = true;   // (EffectGameObject::canReverse)
 }
 
 // EditorUI 0x1feb10 (via 0x1feae0, the button's tag): moveForCommand; one object: a Transform undo with its copy, moved;
@@ -2331,7 +2372,7 @@ bool isMirroredOffsetObject(int id) { return mirroredOffsetObject(id); }
 
 Vec2 EditorUI::objectOffsetFor(int id) { return objectOffset(id); }
 
-// the editor layer arrows. NOT yet checked against the exe (onGroupUp 0x1beaa0 / onGroupDown 0x1beac0 / onGoToBaseLayer
+// the editor layer arrows, not yet ported exactly (onGroupUp 0x1beaa0 / onGroupDown 0x1beac0 / onGoToBaseLayer
 // 0x1b56a0 / onLockLayer / updateGroupIDLabel: TODO)
 void EditorUI::onGroupUp()
 {
@@ -3515,7 +3556,7 @@ bool EditorUI::ccTouchBegan(PointerEvent* e)
 }
 
 // EditorUI::ccTouchMoved (0x1c0500)
-void EditorUI::ccTouchMoved(PointerEvent* e)
+void EditorUI::ccTouchMoved(PointerEvent* e, Event*)
 {
 	if (_editorLayer->playbackMode() == 1)
 	{
@@ -3850,7 +3891,7 @@ void EditorUI::updateSwipeRect()
 // 0x1f5a90: more than 1000 selected objects -> "Max Limit"; 200 custom objects already -> "Max Custom Objects"; else the
 // selection (not a lone 749) copied (sorted in place) and kept as a new custom object, the build selection cleared, the tab
 // reloaded
-void EditorUI::onNewCustomItem()
+void EditorUI::onNewCustomItem(Object*)
 {
 	auto* gm = GameManager::getInstance();
 	if (_selectedObjects.size() > 1000)
@@ -3924,13 +3965,13 @@ std::vector<Node*> EditorUI::createCustomItems()
 	{
 		// getSpriteButton's button: ButtonSprite(32, 32, scale 1, GJ_button_0x, no scale9), item scale and +0x194 0.9, offset
 		// (0, 0) (0x90a768)
-		auto add = [this](const char* frame, int bg, void (EditorUI::*fn)()) {
-			_customTabButtons.emplace_back(getSpriteButton(frame, [this, fn](Node*) { (this->*fn)(); }, nullptr, 0.9f, bg, Vec2(0.f, 0.f), 0.f));
+		auto add = [this](const char* frame, int bg, std::function<void(Node*)> fn) {
+			_customTabButtons.emplace_back(getSpriteButton(frame, std::move(fn), nullptr, 0.9f, bg, Vec2(0.f, 0.f), 0.f));
 		};
-		add("edit_upBtn_001.png", 5, &EditorUI::orderUpCustomItem);
-		add("edit_downBtn_001.png", 5, &EditorUI::orderDownCustomItem);
-		add("edit_addCBtn_001.png", 1, &EditorUI::onNewCustomItem);
-		add("edit_delCBtn_001.png", 6, &EditorUI::onDeleteCustomItem);
+		add("edit_upBtn_001.png", 5, [this](Node*) { orderUpCustomItem(); });
+		add("edit_downBtn_001.png", 5, [this](Node*) { orderDownCustomItem(); });
+		add("edit_addCBtn_001.png", 1, [this](Node* n) { onNewCustomItem(n); });
+		add("edit_delCBtn_001.png", 6, [this](Node*) { onDeleteCustomItem(); });
 	}
 	for (auto& b : _customTabButtons) items.push_back(b.get());
 	return items;
@@ -4110,10 +4151,13 @@ void EditButtonBar::loadFromItems(const std::vector<Node*>& items, int columns, 
 	// the pages' top centre: (bar x, (rows * cell + gapH) / 2 + (bar y + 6 + (one page ? 0 : 8)) / 2)
 	const float y0 = (_position.y + 6.f + (pages > 1 ? 8.f : 0.f)) * 0.5f;
 	const Vec2 pagePoint(_position.x, ((float)rows * cell + gapH) * 0.5f + y0);
+	// GD's bar node stays at (0, 0) with its menus in parent space; this one sits at the bar's x with its menus shifted
+	// back by it (the same screen positions), so a mod that moves the bar to the screen centre leaves it in place
+	setPosition(Vec2(_position.x, 0.f));
 	for (int pg = 0; pg < pages; pg++)
 	{
 		auto* menu = GDMenu::create();
-		menu->setPosition(Vec2(0.f, 0.f));
+		menu->setPosition(Vec2(-_position.x, 0.f));
 		const int first = pg * perPage, last = std::min((int)items.size(), first + perPage);
 		// ButtonPage::create (0x177dc0): item i at x0 + (i % cols) * (cell + 4), (top - cell / 2) - (i / cols) * (cell + 4),
 		// x0 = x - cols * cell / 2 - (cols - 1) * 2 + cell / 2
@@ -4134,7 +4178,7 @@ void EditButtonBar::loadFromItems(const std::vector<Node*>& items, int columns, 
 	if (pages > 1)
 	{
 		_arrows = GDMenu::create();
-		_arrows->setPosition(Vec2(0.f, 0.f));
+		_arrows->setPosition(Vec2(-_position.x, 0.f));
 		addChild(_arrows);
 		const float side = areaW * 0.5f + 16.f;
 		auto l = Sprite::createWithSpriteFrameName("GJ_arrow_02_001.png");
@@ -4154,7 +4198,7 @@ void EditButtonBar::loadFromItems(const std::vector<Node*>& items, int columns, 
 	// (the page dots show for one page too: GD's view bar has one)
 	{
 		_dots = GDMenu::create();
-		_dots->setPosition(Vec2(_position.x, 2.f));   // (W / 2, 2)
+		_dots->setPosition(Vec2(0.f, 2.f));   // (W / 2, 2)
 		addChild(_dots);
 		for (int i = 0; i < pages; i++)
 		{

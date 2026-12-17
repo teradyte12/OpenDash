@@ -1,5 +1,4 @@
-// GD 2.209 NewsPopup (see NewsPopup.h). Reference: references/decomps/gd-2.209-ghidra/out/news209.cpp (0x49a000-0x49e100) +
-// tools/gdcallargs.py for the float arguments Ghidra drops.
+// GD 2.209 NewsPopup (see NewsPopup.h), 0x49a000-0x49e100.
 #include "NewsPopup.h"
 
 #include <algorithm>
@@ -309,9 +308,9 @@ void NewsPopup::showPage(int page)
 					y -= 10.f;
 					continue;
 				}
-				// (the plain name: EmoteText::init adds the quality suffix itself)
-				auto text = EmoteText::create(line, "chatFont.fnt", 1.f,
-											  (textW - kMargin) / kTextScale, {0.f, 1.f}, kLineHeight);
+				// (the plain name: TextArea::init adds the quality suffix itself)
+				auto text = TextArea::create(line, "chatFont.fnt", 1.f, (textW - kMargin) / kTextScale, {0.f, 1.f},
+											 kLineHeight, false, 10);
 				text->setAnchorPoint({0.f, 1.f});
 				text->setScale(kTextScale);
 				text->setPosition({kMargin, y});

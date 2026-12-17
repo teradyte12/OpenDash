@@ -12,7 +12,7 @@
 class GameObject;
 
 namespace gdf {
-    // Ghidra's types (the generated bodies keep the decompile's locals)
+    // decompiler types (the generated bodies keep GD's locals)
     using undefined = unsigned char;
     using undefined1 = unsigned char;
     using undefined2 = unsigned short;
@@ -25,7 +25,7 @@ namespace gdf {
     using code = void;
     using CCArray = void;
     using CCString = void;
-    struct CCPoint { float x, y; };   // (a Ghidra local of that type; the field is gdf::Point)
+    struct CCPoint { float x, y; };   // (a local of that type; the field is gdf::Point)
 
     struct Color3B { unsigned char r = 0, g = 0, b = 0; };
     struct Point { float x = 0.f, y = 0.f; };
@@ -41,7 +41,7 @@ namespace gdf {
     struct Keys {
         ::GameObject const* object;
         bool has(int key) const;
-        char* str(int key) const;   // (char*: the decompile's locals are)
+        char* str(int key) const;   // (char*: the generated locals are)
     };
 
     // "a.b.c.d" -> ChanceObject(a, b), ChanceObject(c, d) (customObjectSetup: split by '.', 0x495350)

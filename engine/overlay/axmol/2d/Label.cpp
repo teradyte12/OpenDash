@@ -179,7 +179,7 @@ public:
     bool isVisible() const override { return _letterVisible; }
 
     // LabelLetter doesn't need to draw directly.
-    void draw(Renderer* /*renderer*/, const Mat4& /*transform*/, uint32_t /*flags*/) override {}
+    void axDraw(Renderer* /*renderer*/, const Mat4& /*transform*/, uint32_t /*flags*/) override {}
 
 private:
     bool _letterVisible;
@@ -2104,7 +2104,7 @@ void Label::updateEffectUniforms(BatchCommand& batch,
     renderer->addCommand(&batch.textCommand);
 }
 
-void Label::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void Label::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
     if (_batchNodes.empty() || _utf32Text.empty())
     {
@@ -2203,7 +2203,7 @@ void Label::updateBlendState()
     updateBlend(_quadCommand.blendDesc(), _blendFunc);
 }
 
-void Label::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
+void Label::axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
 {
     if (!_visible || (_utf8Text.empty() && _children.empty()))
     {
@@ -2259,7 +2259,7 @@ void Label::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t pare
             auto node = _children.at(i);
 
             if (node && node->getLocalZOrder() < 0)
-                node->visit(renderer, _modelViewTransform, flags);
+                node->axVisit(renderer, _modelViewTransform, flags);
             else
                 break;
         }
@@ -2268,7 +2268,7 @@ void Label::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t pare
 
         for (auto it = _children.cbegin() + i, itCend = _children.cend(); it != itCend; ++it)
         {
-            (*it)->visit(renderer, _modelViewTransform, flags);
+            (*it)->axVisit(renderer, _modelViewTransform, flags);
         }
     }
     else
@@ -2277,7 +2277,7 @@ void Label::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t pare
     }
 
 #if AX_LABEL_DEBUG_DRAW
-    _debugDrawNode->visit(renderer, _modelViewTransform, parentFlags | FLAGS_TRANSFORM_DIRTY);
+    _debugDrawNode->axVisit(renderer, _modelViewTransform, parentFlags | FLAGS_TRANSFORM_DIRTY);
 #endif
 
     _director->popMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
@@ -2289,13 +2289,13 @@ void Label::drawSelf(bool visibleByCamera, Renderer* renderer, uint32_t flags)
     {
         if (_shadowNode)
         {
-            _shadowNode->visit(renderer, _modelViewTransform, flags);
+            _shadowNode->axVisit(renderer, _modelViewTransform, flags);
         }
-        _textSprite->visit(renderer, _modelViewTransform, flags);
+        _textSprite->axVisit(renderer, _modelViewTransform, flags);
     }
     else if (visibleByCamera && !_utf8Text.empty())
     {
-        draw(renderer, _modelViewTransform, flags);
+        axDraw(renderer, _modelViewTransform, flags);
     }
 }
 
@@ -2387,6 +2387,17 @@ Sprite* Label::getLetter(int letterIndex)
 
     return letter;
 }
+
+#ifdef OD_GEODE_HOST
+Node* Label::getChildByTag(int tag) const
+{
+    if (auto child = Node::getChildByTag(tag))
+        return child;
+    if (_currentLabelType != LabelType::BMFONT || tag < 0)
+        return nullptr;
+    return const_cast<Label*>(this)->getLetter(tag);
+}
+#endif
 
 void Label::setLineHeight(float height)
 {
@@ -2616,7 +2627,7 @@ std::string Label::getDescription() const
     return ret;
 }
 
-const Vec2& Label::getContentSize() const
+const Size& Label::getContentSize() const
 {
     if (_systemFontDirty || _contentDirty)
     {

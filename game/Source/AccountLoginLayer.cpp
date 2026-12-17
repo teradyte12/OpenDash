@@ -8,6 +8,7 @@
 #include "ButtonSprite.h"
 #include "GDMenu.h"
 #include "GDTextInput.h"
+#include "GJAccountManager.h"
 #include "GameManager.h"
 #include "LoadingCircle.h"
 #include "MenuItemSpriteExtra.h"
@@ -61,14 +62,13 @@ bool AccountLoginLayer::initLayer(const std::string& username)
 	_mainLayer->addChild(title);
 	title->setScale(0.6f);
 
-	_menu = GDMenu::create();
-	_menu->setPosition(Vec2::zero);
+	_menu = GDMenu::create();   // AccountLoginLayer::init 0x90b00: m_buttonMenu stays at the centre
 	_mainLayer->addChild(_menu, 10);
 	auto cancel = OnlineUI::item(ButtonSprite::create("Cancel"), [this](Node*) { close(); });
 	_menu->addChild(cancel);
 	auto login = OnlineUI::item(ButtonSprite::create("Login"), [this](Node*) { onSubmit(); });
 	_menu->addChild(login);
-	OnlineUI::alignItemsHorisontally({cancel, login}, 15.f, {cx, cy - 128.f});
+	OnlineUI::alignItemsHorisontally({cancel, login}, 15.f, OnlineUI::toMenu(_menu, {cx, cy - 128.f}));
 
 	// createTextBackground / createTextLabel / createTextInput (:412563-412657)
 	auto field = [&](Vec2 pos, const char* labelText, const char* placeholder, Label** outLabel) {
@@ -129,8 +129,8 @@ bool AccountLoginLayer::initLayer(const std::string& username)
 	const float total = h1 + h2 + 15.f;
 	// the array is [Forgot Password, Forgot Username] and GameToolbox::alignItemsVertically stacks from the bottom
 	// up (2.206 :42155), so Forgot Password is the lower one
-	fp->setPosition({cx, cy - 45.f - total * 0.5f + h1 * 0.5f});
-	fu->setPosition({cx, cy - 45.f + total * 0.5f - h2 * 0.5f});
+	fp->setPosition(OnlineUI::toMenu(_menu, {cx, cy - 45.f - total * 0.5f + h1 * 0.5f}));
+	fu->setPosition(OnlineUI::toMenu(_menu, {cx, cy - 45.f + total * 0.5f - h2 * 0.5f}));
 
 	_loading = LoadingCircle::create();
 	_mainLayer->addChild(_loading, 100);
@@ -276,11 +276,13 @@ void AccountLayer::customSetup()
 	menu->setPosition(Vec2::zero);
 	_dropLayer->addChild(menu, 5);
 	_menu = menu;
-	// LoadingCircle::create + show, hidden until a sync runs (customSetup :409536-409546)
+	// LoadingCircle::create + show on the main layer, hidden until a sync runs; only its sprite is placed, at the middle
+	// of the screen (customSetup, 2.2091)
 	_loadingCircle = LoadingCircle::create();
-	_dropLayer->addChild(_loadingCircle, 100);
-	_loadingCircle->setPosition({cx, cy});
+	_loadingCircle->m_parentLayer = _dropLayer;
+	_loadingCircle->show();
 	_loadingCircle->setVisible(false);
+	if (auto circle = _loadingCircle->getCircle()) circle->setPosition({cx, cy});
 	auto button = [&](const char* text, Vec2 pos, std::function<void(Node*)> cb) {
 		auto item = OnlineUI::item(ButtonSprite::create(text, 160, 0, 1.f), cb);
 		menu->addChild(item);
@@ -305,17 +307,32 @@ void AccountLayer::customSetup()
 		});
 		alert->show();
 	});
-	_more = button("More", base + Vec2(0.f, -90.f), [this](Node*) {
-		// AccountHelpLayer's "Refresh Login" / unlink, in short: log out
-		auto alert = AlertLayer::create("Account", "Do you want to <cr>log out</c> of this account?", "Cancel", "Log out", 300.f, nullptr, nullptr);
-		alert->setBtn2Callback([this, alert](Node*) {
-			alert->close();
-			GameToolbox::setAccount(0, 0, "", "");
-			updatePage();
-		});
-		alert->show();
-	});
+	_more = button("More", base + Vec2(0.f, -90.f), [this](Node*) { onMore(); });
 	updatePage();
+}
+
+// AccountLayer::onMore (2.2091 0x93e20): hide; layerHidden opens AccountHelpLayer
+void AccountLayer::onMore()
+{
+	_openHelp = true;
+	_menu->setEnabled(false);
+	if (_backBtn) _backBtn->setEnabled(false);
+	hideLayer();
+}
+
+// AccountLayer::layerHidden (2.2091 0x94b60)
+void AccountLayer::layerHidden()
+{
+	if (_openHelp)
+	{
+		if (auto parent = getParent())
+		{
+			auto help = AccountHelpLayer::create();
+			parent->addChild(help, 100);
+			help->showLayer(false);
+		}
+	}
+	DropDownLayer::layerHidden();
 }
 
 // updatePage (:409192-409315): "linked" = an account id AND a stored password/gjp2 (GJAccountManager +284). An
@@ -347,7 +364,7 @@ void AccountLayer::updatePage()
 }
 
 // ---- Load (GD "sync"): AccountLayer::onSync / doSync, GJAccountManager::getAccountSyncURL / syncAccount /
-// onSyncAccountCompleted (gd-ida-decomp.cpp:406945-408106). Download only - nothing is ever uploaded.
+// onSyncAccountCompleted (:406945-408106). Download only - nothing is ever uploaded.
 
 namespace
 {
@@ -514,4 +531,140 @@ OD_SMOKE_UI(acc_login_pw)
 	auto layer = AccountLoginLayer::create("RobTop", nullptr);
 	layer->show();
 	layer->smokeSetPassword("hunter2!");
+}
+
+AccountHelpLayer* AccountHelpLayer::create()
+{
+	auto ret = new AccountHelpLayer();
+	if (ret && ret->init(nullptr, "Account Help", 220.f))
+	{
+		ret->autorelease();
+		return ret;
+	}
+	AX_SAFE_DELETE(ret);
+	return nullptr;
+}
+
+// AccountHelpLayer::customSetup (2.2091 0x94ce0)
+void AccountHelpLayer::customSetup()
+{
+	const Size win = Director::getInstance()->getVisibleSize();
+	const float cx = win.width * 0.5f, cy = win.height * 0.5f;
+
+	_loginStatus = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), "");
+	_loginStatus->setScale(0.8f);
+	_dropLayer->addChild(_loginStatus);
+	_loginStatus->setPosition({cx, cy + 90.f});
+	_textArea = TextArea::create(" ", "bigFont.fnt", 1.f, 1000.f, {0.5f, 1.f}, 35.f);
+	_textArea->setScale(0.4f);
+	_dropLayer->addChild(_textArea);
+	_textArea->setPosition(_loginStatus->getPosition() + Vec2(0.f, -18.f));
+
+	_menu = GDMenu::create();
+	_menu->setPosition(Vec2::zero);
+	_dropLayer->addChild(_menu, 5);
+	auto button = [&](const char* text, Vec2 pos, std::function<void(Node*)> cb) {
+		auto item = OnlineUI::item(ButtonSprite::create(text, 160, 0, 1.f), cb);
+		_menu->addChild(item);
+		item->setPosition(pos);
+		return item;
+	};
+	const Vec2 base{cx, cy + 30.f};
+	button("Refresh Login", base, [this](Node*) { onReLogin(); });
+	button("Manage Account", base + Vec2(0.f, -45.f), [this](Node*) { onAccountManagement(); });
+	_unlinkButton = button("Unlink Account", base + Vec2(0.f, -90.f), [this](Node*) { onUnlink(); });
+	updatePage();
+}
+
+// AccountHelpLayer::updatePage (2.2091 0x95430)
+void AccountHelpLayer::updatePage()
+{
+	const bool hasAccount = GameToolbox::accountID() != 0;
+	const bool linked = hasAccount && !GameToolbox::accountGJP2().empty();
+	_textArea->colorAllCharactersTo(Color32(255, 255, 255, 255));
+	std::string text;
+	if (linked)
+		_loginStatus->setString(fmt::format("Linked to account: {}", GameToolbox::accountName()));
+	else if (!hasAccount)
+	{
+		_loginStatus->setString("Not logged in");
+		text = "Create an account to backup\nand sync your data";
+	}
+	else
+	{
+		_loginStatus->setString(fmt::format("Linked to account: {}", GameToolbox::accountName()));
+		text = "Login required";
+	}
+	_textArea->setString(text);
+	_unlinkButton->setVisible(hasAccount);
+}
+
+// AccountHelpLayer::onReLogin (2.2091 0x95110): AccountLoginLayer with an empty name
+void AccountHelpLayer::onReLogin()
+{
+	AccountLoginLayer::create("", [this]() { updatePage(); })->show();
+}
+
+// AccountHelpLayer::onAccountManagement (2.2091 0x95160) + FLAlert_Clicked tag 5
+void AccountHelpLayer::onAccountManagement()
+{
+	auto alert = AlertLayer::create("Manage", "Open the account management page?", "Cancel", "Yes", 360.f, nullptr, nullptr);
+	alert->setBtn2Callback([alert](Node*) {
+		alert->close();
+		Application::getInstance()->openURL("https://www.boomlings.com/database/accounts/accountManagement.php");
+	});
+	alert->show();
+}
+
+// AccountHelpLayer::onUnlink (2.2091 0x95280): tag 3
+void AccountHelpLayer::onUnlink()
+{
+	const std::string desc = fmt::format("Are you sure you want to <cg>unlink</c> from the account <cl>{}</c>?\n"
+		"<cy>Unlinking will delete all data from this device.</c>", GameToolbox::accountName());
+	auto alert = AlertLayer::create("Unlink Account", desc, "Cancel", "Unlink", 300.f, nullptr, nullptr);
+	if (auto btn = alert->button2())
+		static_cast<ButtonSprite*>(btn->getSprite())->updateBGImage(GameToolbox::getTextureString("GJ_button_05.png"));
+	alert->setBtn2Callback([this, alert](Node*) {
+		alert->close();
+		onUnlinkConfirmed();
+	});
+	alert->show();
+}
+
+// FLAlert_Clicked (2.2091 0x956e0) tag 3 -> the "Warning" alert, tag 4
+void AccountHelpLayer::onUnlinkConfirmed()
+{
+	auto alert = AlertLayer::create("Warning",
+		"This will <cr>delete</c> ALL <cl>save data</c>.\nDo you want to continue?\n<cy>(You cannot undo this action)</c>",
+		"Cancel", "DELETE", 300.f, nullptr, nullptr);
+	if (auto btn = alert->button2())
+		static_cast<ButtonSprite*>(btn->getSprite())->updateBGImage(GameToolbox::getTextureString("GJ_button_06.png"));
+	alert->setBtn2Callback([this, alert](Node*) {
+		alert->close();
+		onDeleteConfirmed();
+	});
+	alert->show();
+}
+
+// FLAlert_Clicked tag 4: GJAccountManager::unlinkFromAccount (0x309900), then the layer hides (setKeypadEnabled(false),
+// disableUI, hideLayer). The save reset unlinkFromAccount runs after the account fields (GameManager::firstLoad keeping
+// game variables 1-249, LocalLevelManager::firstLoad, GameLevelManager / GameStatsManager::firstSetup) is not ported.
+void AccountHelpLayer::onDeleteConfirmed()
+{
+	GJAccountManager::sharedState()->unlinkFromAccount();
+	_menu->setEnabled(false);
+	if (_backBtn) _backBtn->setEnabled(false);
+	hideLayer();
+}
+
+// AccountHelpLayer::layerHidden (2.2091 0x95920): AccountLayer comes back on the same parent
+void AccountHelpLayer::layerHidden()
+{
+	if (auto parent = getParent())
+	{
+		auto account = AccountLayer::create();
+		parent->addChild(account, 100);
+		account->showLayer(false);
+	}
+	DropDownLayer::layerHidden();
 }

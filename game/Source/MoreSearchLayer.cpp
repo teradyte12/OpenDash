@@ -54,11 +54,11 @@ bool MoreSearchLayer::initLayer()
 	auto closeSpr = Sprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
 	auto closeBtn = OnlineUI::item(closeSpr, [this](Node*) { close(); });
 	closeBtn->setSizeMult(1.6f);
-	_menu = GDMenu::create();
-	_menu->addChild(closeBtn);
+	_buttonMenu = GDMenu::create();
+	_buttonMenu->addChild(closeBtn);
 	closeBtn->setPosition(Vec2::zero);
-	_menu->setPosition({cx - 220.f + 10.f, cy + 145.f - 10.f});
-	_mainLayer->addChild(_menu, 10);
+	_buttonMenu->setPosition({cx - 220.f + 10.f, cy + 145.f - 10.f});
+	_mainLayer->addChild(_buttonMenu, 10);
 
 	auto title = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), "Advanced Options");
 	title->setScale(0.7f);
@@ -88,19 +88,19 @@ bool MoreSearchLayer::initLayer()
 
 	auto normalSpr = ButtonSprite::create("Normal", 40, 0, 0.4f, false, GameToolbox::getTextureString("bigFont.fnt"),
 										  GameToolbox::getTextureString("GJ_button_01.png"), 20.f);
-	_normalBtn = OnlineUI::item(normalSpr, [this](Node*) { onSongMode(1); });
+	_normalBtn = OnlineUI::item(normalSpr, [this](Node* sender) { onSongMode(static_cast<ax::Object*>(sender)); });
 	_normalBtn->setSizeMult(1.1f);
-	_menu->addChild(_normalBtn);
-	_normalBtn->setPosition(OnlineUI::toMenu(_menu, _mainLayer->convertToWorldSpace({cx - 30.f, cy - 70.f})));
+	_buttonMenu->addChild(_normalBtn);
+	_normalBtn->setPosition(OnlineUI::toMenu(_buttonMenu, _mainLayer->convertToWorldSpace({cx - 30.f, cy - 70.f})));
 	_normalBtn->setTag(1);
 	_selectNodes.push_back(_normalBtn);
 
 	auto customSpr = ButtonSprite::create("Custom", 40, 0, 0.4f, false, GameToolbox::getTextureString("bigFont.fnt"),
 										  GameToolbox::getTextureString("GJ_button_01.png"), 20.f);
-	_customBtn = OnlineUI::item(customSpr, [this](Node*) { onSongMode(2); });
+	_customBtn = OnlineUI::item(customSpr, [this](Node* sender) { onSongMode(static_cast<ax::Object*>(sender)); });
 	_customBtn->setSizeMult(1.1f);
-	_menu->addChild(_customBtn);
-	_customBtn->setPosition(OnlineUI::toMenu(_menu, _mainLayer->convertToWorldSpace({cx + 30.f, cy - 70.f})));
+	_buttonMenu->addChild(_customBtn);
+	_customBtn->setPosition(OnlineUI::toMenu(_buttonMenu, _mainLayer->convertToWorldSpace({cx + 30.f, cy - 70.f})));
 	_customBtn->setTag(2);
 	_selectNodes.push_back(_customBtn);
 
@@ -112,23 +112,17 @@ bool MoreSearchLayer::initLayer()
 
 	auto leftSpr = Sprite::createWithSpriteFrameName("edit_leftBtn_001.png");
 	leftSpr->setScale(1.2f);
-	auto left = OnlineUI::item(leftSpr, [this](Node*) {
-		const int s = OnlineUI::getIntForKey("song_filter");
-		if (s != 1) selectSong(s - 1);
-	});
-	_menu->addChild(left);
-	left->setPosition(OnlineUI::toMenu(_menu, _mainLayer->convertToWorldSpace({cx - 120.f, cy - 120.f})));
+	auto left = OnlineUI::item(leftSpr, [this](Node* n) { audioPrevious(n); });
+	_buttonMenu->addChild(left);
+	left->setPosition(OnlineUI::toMenu(_buttonMenu, _mainLayer->convertToWorldSpace({cx - 120.f, cy - 120.f})));
 	left->setSizeMult(2.f);
 	_officialNodes.push_back(left);
 
 	auto rightSpr = Sprite::createWithSpriteFrameName("edit_rightBtn_001.png");
 	rightSpr->setScale(1.2f);
-	auto right = OnlineUI::item(rightSpr, [this](Node*) {
-		const int s = OnlineUI::getIntForKey("song_filter");
-		if (s != 22) selectSong(s + 1);
-	});
-	_menu->addChild(right);
-	right->setPosition(OnlineUI::toMenu(_menu, _mainLayer->convertToWorldSpace({cx + 120.f, cy - 120.f})));
+	auto right = OnlineUI::item(rightSpr, [this](Node* n) { audioNext(n); });
+	_buttonMenu->addChild(right);
+	right->setPosition(OnlineUI::toMenu(_buttonMenu, _mainLayer->convertToWorldSpace({cx + 120.f, cy - 120.f})));
 	right->setSizeMult(2.f);
 	_officialNodes.push_back(right);
 
@@ -155,15 +149,15 @@ bool MoreSearchLayer::initLayer()
 						   "OK", 300.f, nullptr)->show();
 	});
 	info->setSizeMult(2.f);
-	_menu->addChild(info);
-	info->setPosition(OnlineUI::toMenu(_menu, _mainLayer->convertToWorldSpace({cx + 220.f - 17.f, cy + 145.f - 17.f})));
+	_buttonMenu->addChild(info);
+	info->setPosition(OnlineUI::toMenu(_buttonMenu, _mainLayer->convertToWorldSpace({cx + 220.f - 17.f, cy + 145.f - 17.f})));
 
 	// :244793-244813
-	onSongFilter(false);
+	onSongFilter(static_cast<ax::Object*>(nullptr));
 	const bool custom = OnlineUI::getBoolForKey("customsong_filter");
 	const bool enabled = OnlineUI::getBoolForKey("enable_songFilter");
 	const int song = OnlineUI::getIntForKey("song_filter");
-	onSongMode(custom ? 2 : 1);
+	onSongMode(static_cast<ax::Object*>(custom ? _customBtn : _normalBtn));
 	if (enabled && custom && song != 0)
 		_songInput->setString(fmt::format("{}", song));
 	return true;
@@ -178,15 +172,15 @@ void MoreSearchLayer::addToggle(const char* text, const char* key, Vec2 world)
 	auto offSpr = Sprite::createWithSpriteFrameName("GJ_checkOff_001.png");
 	offSpr->setScale(0.6f);
 	const std::string k = key;
-	auto tog = MenuItemToggler::create(offSpr, onSpr, [this, k](MenuItemToggler*) {
+	auto tog = MenuItemToggler::create(offSpr, onSpr, [this, k](MenuItemToggler* sender) {
 		if (k == "enable_songFilter")
-			onSongFilter(true);
+			onSongFilter(static_cast<ax::Object*>(sender));
 		else
 			OnlineUI::setBoolForKey(!OnlineUI::getBoolForKey(k), k);
 	});
 	tog->toggle(OnlineUI::getBoolForKey(k));
-	_menu->addChild(tog);
-	tog->setPosition(OnlineUI::toMenu(_menu, _mainLayer->convertToWorldSpace(world)));
+	_buttonMenu->addChild(tog);
+	tog->setPosition(OnlineUI::toMenu(_buttonMenu, _mainLayer->convertToWorldSpace(world)));
 	tog->setSizeMult(1.5f);
 
 	auto label = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), text);
@@ -224,6 +218,16 @@ void MoreSearchLayer::toggleSongNodes(bool custom, bool hidden)
 	_customBtn->setEnabled(enabled);
 }
 
+void MoreSearchLayer::onSongFilter(ax::Object* sender)
+{
+	onSongFilter(sender != nullptr);
+}
+
+void MoreSearchLayer::onSongMode(ax::Object* sender)
+{
+	onSongMode(sender ? static_cast<ax::Node*>(sender)->getTag() : 0);
+}
+
 // onSongMode (:244156-244211)
 void MoreSearchLayer::onSongMode(int tag)
 {
@@ -250,7 +254,20 @@ void MoreSearchLayer::updateAudioLabel()
 	_songLabel->setScale(std::min(0.8f, 200.f / _songLabel->getContentSize().width));
 }
 
-// selectSong (:243963-243978): clamped to 1..22
+// MoreSearchLayer::audioNext (0x43f970) / audioPrevious (0x43fab0): the next / previous official track, up to 22 / from 1
+void MoreSearchLayer::audioNext(ax::Object*)
+{
+	const int s = OnlineUI::getIntForKey("song_filter");
+	if (s != 22) selectSong(s + 1);
+}
+
+void MoreSearchLayer::audioPrevious(ax::Object*)
+{
+	const int s = OnlineUI::getIntForKey("song_filter");
+	if (s != 1) selectSong(s - 1);
+}
+
+// selectSong (0x43fbf0): clamped to 1..22
 void MoreSearchLayer::selectSong(int song)
 {
 	song = std::max(1, std::min(22, song));

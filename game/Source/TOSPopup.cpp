@@ -33,7 +33,7 @@ TOSPopup* TOSPopup::create()
 // "Privacy Policy" (+80, -14) open the pages
 bool TOSPopup::initPopup()
 {
-	_shade = 150;
+	setOpacity(150);
 	_noElasticity = true;
 
 	const Size win = Director::getInstance()->getCanvasSize();

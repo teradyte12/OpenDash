@@ -4,6 +4,7 @@
 #include "axmol/base/Vector.h"
 #include "BoomScrollTouchTarget.h"
 #include "DialogLayer.h"
+#include "GDArrayRef.h"
 
 class GJGameLevel;
 namespace ax
@@ -21,20 +22,22 @@ class LevelPage : public ax::Layer, public BoomScrollTouchTarget, public DialogD
 {
 public:
 	static LevelPage* create(GJGameLevel* level);
-	bool init(GJGameLevel* level);
+	// LevelPage::init (2.2091 0x443150)
+	OD_HOOKABLE bool init(GJGameLevel* level);
 
-	void updateDynamicPage(GJGameLevel* level);
-	void onPlay(ax::Node* sender);
+	// LevelPage::updateDynamicPage (2.2091 0x443df0)
+	OD_HOOKABLE void updateDynamicPage(GJGameLevel* level);
+	OD_HOOKABLE void onPlay(ax::Node* sender);
 	void playStep2();
 	void playStep3();
 	void onInfo(ax::Node* sender);
 	// 0x445240
-	void onTheTower(ax::Node* sender);
+	OD_HOOKABLE void onTheTower(ax::Node* sender);
 	// 0x446c60
 	void dialogClosed(DialogLayer* dialog) override;
 	void onSecretDoor(ax::Node* sender);
-	void addSecretDoor();
-	void addSecretCoin();
+	OD_HOOKABLE void addSecretDoor();   // 0x446030
+	OD_HOOKABLE void addSecretCoin();   // 0x445910
 	void playCoinEffect();
 
 	// LevelPage::ccTouchBegan (:339848, priority 0): the secret coin on the Coming Soon page
@@ -60,6 +63,7 @@ public:
 	ax::Size _levelDisplaySize;                       // +372
 	ax::Vector<ax::Sprite*> _coins;                   // +380
 	ax::Vector<ax::Node*> _dynamicObjects;            // +384
+	GDArrayRef _gdDynamicObjects;                     // the GD API's m_dynamicObjects: _dynamicObjects + what mods add
 	ax::Vector<ax::Node*> _levelObjects;              // +388
 	ax::Vector<ax::Node*> _progressObjects;           // +392
 	ax::Sprite* _coinObject = nullptr;                // +396
@@ -67,4 +71,8 @@ public:
 	ax::Menu* _secretDoorMenu = nullptr;              // the menu addSecretDoor adds (GD never removes it)
 	bool _touchEnabled = true;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelPage.inc>
+#endif
 };

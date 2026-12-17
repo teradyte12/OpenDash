@@ -169,6 +169,7 @@ void MessageThreadsPage::buildButtons()
 	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
 
 	_menu = GDMenu::create();
+	_buttonMenu = _menu;   // m_buttonMenu
 	_menu->setPosition(Vec2::zero);
 	_content->addChild(_menu, 10);
 

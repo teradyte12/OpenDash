@@ -201,6 +201,8 @@ bool GauntletNode::init(const GauntletPack& pack)
 	if (!Node::init())
 		return false;
 	_pack = pack;
+	_gauntletPack.packID = pack.id;
+	_gauntletPack.levels = pack.levels;
 	generateNode();
 	return true;
 }
@@ -217,6 +219,8 @@ void GauntletNode::setLocked(bool locked)
 void GauntletNode::generateNode()
 {
 	removeAllChildrenWithCleanup(true);
+	_gauntletInfoNode = nullptr;
+	_rewardNode = nullptr;
 	if (_pack.id == 0)
 		return;
 
@@ -229,6 +233,16 @@ void GauntletNode::generateNode()
 	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
 	const std::string goldFont = GameToolbox::getTextureString("goldFont.fnt");
 
+	// m_gauntletInfoNode (+0x140): island / count or lock; m_rewardNode (+0x148): the completed reward, starts hidden.
+	// Both are added before the background, as GD
+	auto contentA = Node::create();
+	_gauntletInfoNode = contentA;
+	addChild(contentA, 1);
+	auto contentB = Node::create();
+	_rewardNode = contentB;
+	addChild(contentB, 2);
+	contentB->setVisible(false);
+
 	auto square = ui::Scale9Sprite::create(GameToolbox::getTextureString("GJ_squareB_01.png"), Rect(0.f, 0.f, 86.f, 86.f));
 	if (square)
 	{
@@ -238,12 +252,6 @@ void GauntletNode::generateNode()
 		addChild(square, -1);
 	}
 
-	// containerA (+0x140): island / count or lock; containerB (+0x148): the completed reward, starts hidden
-	auto contentA = Node::create();
-	addChild(contentA, 1);
-	auto contentB = Node::create();
-	addChild(contentB, 2);
-	contentB->setVisible(false);
 
 	auto name = Label::createWithBMFont(bigFont, nameForType(id));
 	addChild(name, 2);

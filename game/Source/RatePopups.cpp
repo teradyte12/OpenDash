@@ -49,7 +49,7 @@ bool LikeItemLayer::initLayer(int type, int itemID, int special)
 	const float hw = win.width * 0.5f, hh = win.height * 0.5f;
 	addPanel(_mainLayer, 200.f, 115.f);
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
+	_buttonMenu = menu;   // m_buttonMenu: LikeItemLayer::init 0x4689f0 leaves it at the centre
 	_mainLayer->addChild(menu, 10);
 
 	auto closeSpr = Sprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
@@ -57,18 +57,18 @@ bool LikeItemLayer::initLayer(int type, int itemID, int special)
 	auto closeBtn = OnlineUI::item(closeSpr, [this](Node*) { close(); });
 	closeBtn->setSizeMult(1.5f);
 	menu->addChild(closeBtn);
-	closeBtn->setPosition({hw - 100.f + 5.f, hh + 57.5f - 5.f});
+	closeBtn->setPosition({-100.f + 5.f, 57.5f - 5.f});
 
 	auto likeSpr = Sprite::createWithSpriteFrameName("GJ_likeBtn_001.png");
 	likeSpr->setScale(0.9f);
 	auto like = OnlineUI::item(likeSpr, [this](Node*) { triggerLike(true); });
 	menu->addChild(like);
-	like->setPosition({hw - 43.f, hh - 15.f});
+	like->setPosition({-43.f, -15.f});
 	auto dislikeSpr = Sprite::createWithSpriteFrameName("GJ_dislikeBtn_001.png");
 	dislikeSpr->setScale(0.9f);
 	auto dislike = OnlineUI::item(dislikeSpr, [this](Node*) { triggerLike(false); });
 	menu->addChild(dislike);
-	dislike->setPosition({hw + 43.f, hh - 15.f});
+	dislike->setPosition({43.f, -15.f});
 
 	auto title = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "Vote");
 	title->setPosition({hw, hh + 57.5f - 20.f});
@@ -109,7 +109,7 @@ bool RateStarsLayer::initLayer(int levelID, bool platformer)
 	_mainLayer->addChild(title);
 
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
+	_buttonMenu = menu;   // m_buttonMenu stays at the centre (init 0x55e4e0 / 0x55cfe0)
 	_mainLayer->addChild(menu, 10);
 	std::vector<Node*> rowA, rowB;
 	for (int r = 1; r <= 10; r++)
@@ -123,8 +123,8 @@ bool RateStarsLayer::initLayer(int levelID, bool platformer)
 		_stars.push_back(item);
 		(r <= 5 ? rowA : rowB).push_back(item);
 	}
-	OnlineUI::alignItemsHorisontally(rowA, 18.f, {hw - 30.f, hh + 23.f + 3.f});
-	OnlineUI::alignItemsHorisontally(rowB, 18.f, {hw - 30.f, hh - 23.f + 3.f});
+	OnlineUI::alignItemsHorisontally(rowA, 18.f, OnlineUI::toMenu(menu, {hw - 30.f, hh + 23.f + 3.f}));
+	OnlineUI::alignItemsHorisontally(rowB, 18.f, OnlineUI::toMenu(menu, {hw - 30.f, hh - 23.f + 3.f}));
 
 	_face = Sprite::createWithSpriteFrameName("difficulty_00_btn_001.png");
 	_face->setScale(0.9f);
@@ -142,7 +142,7 @@ bool RateStarsLayer::initLayer(int levelID, bool platformer)
 		GameLevelManager::getInstance()->rateStars(id, stars);
 	});
 	menu->addChild(_submit);
-	OnlineUI::alignItemsHorisontally({cancel, _submit}, 15.f, {hw, hh - 90.f + 25.f});
+	OnlineUI::alignItemsHorisontally({cancel, _submit}, 15.f, OnlineUI::toMenu(menu, {hw, hh - 90.f + 25.f}));
 	selectRating(-1);
 	return true;
 }
@@ -190,7 +190,7 @@ bool RateDemonLayer::initLayer(int levelID)
 	_mainLayer->addChild(title);
 
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
+	_buttonMenu = menu;   // m_buttonMenu stays at the centre (init 0x55e4e0 / 0x55cfe0)
 	_mainLayer->addChild(menu, 10);
 	// byte_983924: easy, medium, hard, insane, extreme demon faces
 	static const int kFaces[5] = {7, 8, 6, 9, 10};
@@ -205,7 +205,7 @@ bool RateDemonLayer::initLayer(int levelID)
 		_faces.push_back(item);
 		row.push_back(item);
 	}
-	OnlineUI::alignItemsHorisontally(row, 18.f, {hw, hh + 3.f});
+	OnlineUI::alignItemsHorisontally(row, 18.f, OnlineUI::toMenu(menu, {hw, hh + 3.f}));
 
 	auto cancel = OnlineUI::item(ButtonSprite::create("Cancel"), [this](Node*) { close(); });
 	menu->addChild(cancel);
@@ -216,7 +216,7 @@ bool RateDemonLayer::initLayer(int levelID)
 		close();
 	});
 	menu->addChild(_submit);
-	OnlineUI::alignItemsHorisontally({cancel, _submit}, 15.f, {hw, hh - 90.f + 25.f});
+	OnlineUI::alignItemsHorisontally({cancel, _submit}, 15.f, OnlineUI::toMenu(menu, {hw, hh - 90.f + 25.f}));
 	selectRating(-1);
 	return true;
 }

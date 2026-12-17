@@ -1,4 +1,4 @@
-// EmoteText: GD 2.209 emote-aware MultilineBitmapFont (see EmoteText.h for the function map).
+// GD 2.209 emote-aware MultilineBitmapFont: the emote helpers and TextArea's emote layout (see EmoteText.h).
 #include "EmoteText.h"
 
 #include <algorithm>
@@ -297,78 +297,6 @@ namespace
 	}
 }
 
-EmoteText* EmoteText::create(std::string_view text, std::string_view font, float scale, float width, Vec2 anchor,
-							 float lineHeight)
-{
-	auto ret = new (std::nothrow) EmoteText();
-	if (ret && ret->init(text, font, scale, width, anchor, lineHeight))
-	{
-		ret->autorelease();
-		return ret;
-	}
-	AX_SAFE_DELETE(ret);
-	return nullptr;
-}
-
-bool EmoteText::init(std::string_view text, std::string_view font, float scale, float width, Vec2 anchor,
-					 float lineHeight)
-{
-	if (!Node::init())
-		return false;
-	_font = GameToolbox::getTextureString(std::string(font));
-	_scale = scale;
-	_width = width;
-	_anchor = anchor;
-	_lineHeight = lineHeight;
-	_emoteLimit = EmoteConfig::limits().maxMessage;
-	setAnchorPoint({0.5f, 0.5f});
-	_text = std::string(text);
-	rebuild();
-	return true;
-}
-
-void EmoteText::setString(std::string_view text)
-{
-	_text = std::string(text);
-	rebuild();
-}
-
-void EmoteText::setGDTextAreaLayout(bool on)
-{
-	_gdLayout = on;
-	rebuild();
-}
-
-void EmoteText::setWidth(float width)
-{
-	_width = width;
-	rebuild();
-}
-
-void EmoteText::setJumbo(float jumbo)
-{
-	_jumbo = jumbo;
-	rebuild();
-}
-
-void EmoteText::setDisableColor(bool disable)
-{
-	_disableColor = disable;
-	rebuild();
-}
-
-void EmoteText::setRawColorRuns(const std::vector<TextArea::ColorRun>& runs)
-{
-	_rawRuns = runs;
-	rebuild();
-}
-
-void EmoteText::setEmoteLimit(int limit)
-{
-	_emoteLimit = limit;
-	rebuild();
-}
-
 std::vector<EmoteSegment> EmoteText::layoutSegments(std::string_view text, const std::string& font, float scale,
 													float width)
 {
@@ -473,20 +401,22 @@ void EmoteText::addLabelEmotes(Label* label, Node* parent, const std::vector<con
 }
 
 // TextArea::setString + MultilineBitmapFont::initWithFont: one CCLabelBMFont per wrapped line with its colour runs, each
-// emote sprite at its placeholder glyph, then the FUN_14007f090 fit + offset.
-void EmoteText::rebuild()
+// emote sprite at its placeholder glyph, then the FUN_14007f090 fit + offset. TextArea::setString has removed the old lines.
+void TextArea::layoutEmotes()
 {
-	removeAllChildren();
-	_emotes.clear();
+	if (_emoteNode)
+		_emoteNode->removeFromParent();
+	if (_emoteHost)
+		_emoteHost->removeFromParent();
 	_emoteNode = nullptr;
-	_lineCount = 0;
+	_emoteHost = nullptr;
+	_emotes.clear();
+	_maxWidth = 0.f;
 
 	auto measure = Label::createWithBMFont(_font, " ");
 	Layout lay = computeLayout(_text, measure ? measure->getFontAtlas() : nullptr, _scale * advanceUnit(measure), _width, _emoteLimit,
 							   _jumbo, _disableColor, &_rawRuns);
 	const int lines = (int)lay.lines.size();
-	_lineCount = lines;
-	_lineLabels.clear();
 	// the node spans every line (lines x line height); each line sits from the top by its label anchor
 	const float totalH = (float)std::max(lines, 1) * _lineHeight;
 	Node* host = this;
@@ -505,6 +435,7 @@ void EmoteText::rebuild()
 		setContentSize({(float)w, (float)_gdHeight});
 		host = Node::create();
 		addChild(host, 1);
+		_emoteHost = host;
 		host->setPosition({fx, (float)_gdHeight});
 	}
 	else
@@ -547,7 +478,8 @@ void EmoteText::rebuild()
 			label->setPosition({_width * _anchor.x, totalH - (float)li * _lineHeight - (1.f - _anchor.y) * _lineHeight});
 		}
 		host->addChild(label);
-		_lineLabels.push_back(label);
+		_lines.push_back(label);
+		_maxWidth = std::max(_maxWidth, label->getContentSize().width * label->getScale());
 
 		const size_t lineStart = lay.lineStarts[li];
 		for (const auto& run : lay.colors)
@@ -601,12 +533,4 @@ void EmoteText::rebuild()
 			_emotes.push_back(spr);
 		}
 	}
-}
-
-void EmoteText::colorAllCharactersTo(ax::Color32 color)
-{
-	for (auto* label : _lineLabels)
-		for (int i = 0; i < label->getStringLength(); i++)
-			if (auto* glyph = label->getLetter(i))
-				glyph->setColor(color);
 }

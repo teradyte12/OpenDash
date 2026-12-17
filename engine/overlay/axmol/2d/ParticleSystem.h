@@ -1696,6 +1696,10 @@ protected:
 
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(ParticleSystem);
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/ParticleSystem.inc>
+#endif
 };
 
 // end of _2d group

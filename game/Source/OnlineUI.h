@@ -46,7 +46,7 @@ namespace OnlineUI
 	// A point in world space expressed in the menu's space (CCNode::convertToNodeSpace).
 	ax::Vec2 toMenu(ax::Menu* menu, ax::Vec2 world);
 
-	// GameToolbox::alignItemsHorisontally (gd-ida-decomp.cpp:42056): one row centred on origin, `padding` apart
+	// GameToolbox::alignItemsHorisontally (:42056): one row centred on origin, `padding` apart
 	void alignItemsHorisontally(const std::vector<ax::Node*>& items, float padding, ax::Vec2 origin);
 
 	// True while a PopupLayer is up in the running scene: the screen's own Escape handler must leave the key to it.

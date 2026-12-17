@@ -42,13 +42,28 @@ Node* popupHost(int* zOut)
 	// a level's camera scrolls the scene, so its popups go in the HUD; the editor hides that layer and uses the scene
 	PlayLayer* pl = PlayLayer::getInstance();
 	if (pl && pl->getScene() == scene && pl->m_pHudLayer && !pl->isEditor())
-		host = pl->m_pHudLayer;
+	{
+		// a layer the scene holds above the level (the pause menu, z 10) would cover the HUD: the popup goes in the scene
+		bool covered = false;
+		for (Node* child : scene->getChildren())
+			if (child != pl && child->getLocalZOrder() != INT_MAX && child->getLocalZOrder() > pl->getLocalZOrder() &&
+				child->isVisible())
+				covered = true;
+		if (!covered)
+			host = pl->m_pHudLayer;
+	}
 	if (zOut) *zOut = popupZOrder(host);
 	return host;
 }
 
-// FLAlertLayer::show (2.2091 0x5b8a0): added to m_scene (else the running scene) at the highest z + 1; the shade fades in over
-// 0.14 s and the box scales in with EaseElasticOut(0.6), unless Fast Menu (gv 0168) is on
+// FLAlertLayer::show (0x5b8a0): GD's show() is OpenDash's show(kScaleUp)
+void PopupLayer::show()
+{
+	show(kScaleUp);
+}
+
+// FLAlertLayer::show (2.2091 0x5b8a0): added to m_scene (else the running scene) at the highest z + 1; the shade fades in to
+// its opacity over 0.14 s and the box scales in with EaseElasticOut(0.6), unless Fast Menu (gv 0168) is on
 void PopupLayer::show(Transitions transitions)
 {
 	int z = 0;
@@ -60,31 +75,28 @@ void PopupLayer::show(Transitions transitions)
 	}
 	host->addChild(this, z);
 
-	if (_noElasticity)
+	if (!_noElasticity)
 	{
-		setOpacity(_shade);
-	}
-	else
-	{
+		const uint8_t shade = getOpacity();
 		setOpacity(0);
 		if (transitions != kNone)
 		{
 			_mainLayer->setScale(0.1f);
-			_mainLayer->runAction(EaseElasticOut::create(ScaleTo::create(0.5f, 1.f), 0.6f));
+			_mainLayer->runAction(EaseElasticOut::create(ScaleTo::create(_showDuration, 1.f), _showPeriod));
 		}
-		runAction(FadeTo::create(0.14f, _shade));
+		runAction(FadeTo::create(0.14f, shade));
 	}
 
 	GameToolbox::onKeyDown(true, this, [this](EventKeyboard::KeyCode code, Event*) {
-		if (code == EventKeyboard::KeyCode::KEY_BACK) onKeyBack();
+		if (code == EventKeyboard::KeyCode::KEY_BACK) keyBackClicked();
 	});
 }
 
-// FLAlertLayer::init (2.2091 0x5a720): the shade colour layer (black), Fast Menu (gv 0168) -> m_noElasticity, an empty layer
+// FLAlertLayer::init(150) (2.2091 0x5a720): the shade colour layer (black, that opacity), Fast Menu (gv 0168) -> m_noElasticity, an empty layer
 // for the box (m_mainLayer). GD's touch priority swallow is a pointer listener that takes every hit here.
 bool PopupLayer::init()
 {
-	if (!initWithColor(Color32(0, 0, 0, 106))) return false;
+	if (!initWithColor(Color32(0, 0, 0, 150))) return false;
 	_noElasticity = GameManager::getInstance()->getGameVariable("0168");
 
 	_mainLayer = Layer::create();
@@ -97,7 +109,7 @@ bool PopupLayer::init()
 	_blockListener = blocker;
 	Director::getInstance()->getEventDispatcher()->addEventListenerWithSceneGraphPriority(blocker, this);
 
-	setup();
+	setupPopupContent();
 	return true;
 }
 

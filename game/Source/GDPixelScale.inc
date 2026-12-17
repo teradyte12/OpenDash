@@ -1,4 +1,4 @@
-// GameObject::setupPixelScale (2.2081 PC 0x1c3300), generated from the Ghidra pseudocode: pixel-art object scale
+// GameObject::setupPixelScale (2.2081 PC 0x1c3300): pixel-art object scale
 // (+0x528 / +0x52c) by id and the default z order step it adds (+0x420).
 // clang-format off
 static void gdSetupPixelScale(int gdId, float& sx, float& sy, int& zDelta)

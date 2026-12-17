@@ -1,6 +1,6 @@
 #pragma once
-// OpenDash side of tools/visual_compare.py (OPENDASH_CAPTURE_DIR on top of OPENDASH_REPLAY_QUEUE): per tick of <dir>/<id>/ticks.txt writes
-// <tick>.json (the GD mod's schema) and <tick>.bmp (PrintWindow). Frames are exactly 1/OPENDASH_CAPTURE_FPS s; scheduler frozen while grabbing, OpenAL muted.
+// Frame capture (OPENDASH_CAPTURE_DIR on top of OPENDASH_REPLAY_QUEUE): per tick of <dir>/<id>/ticks.txt writes
+// <tick>.json (the GD side's schema) and <tick>.bmp (PrintWindow). Frames are exactly 1/OPENDASH_CAPTURE_FPS s; scheduler frozen while grabbing, OpenAL muted.
 #include <cstdint>
 #include <string>
 
@@ -22,17 +22,17 @@ class VisualCapture
 	static void restartLevel(PlayLayer* pl);
 	// Director fast-forward stop: the frame just stepped is a capture frame (or the level ended).
 	static bool holdFrame();
-	static void grabWindowTo(const std::string& bmp);    // tools/scene_compare.py: the window now (from a worker thread)
+	static void grabWindowTo(const std::string& bmp);    // scene script: the window now (from a worker thread)
 	static std::string circleWaveJson(void* node);   // CircleWave* or nullptr -> "null"
 	// Activity log (OPENDASH_ACTIVITY=<every n ticks>, needs OPENDASH_CAPTURE_DIR): <dir>/<id>/activity.txt, in the format of
-	// tools/gdcapture's job "activity" (tools/activity_compare.py diffs the two).
+	// the GD side's activity log.
 	static void activitySample(PlayLayer* pl);
 	static void activityTrigger(class GameObject* o);
 	static void activityEnd(int tick, const char* verdict);
 	// debug sampling profiler (OPENDASH_PROFILE=<file>, SamplingProfiler.h): start once from the main thread; dump writes
 	// the hottest functions
 	static void profilerStart();
-	static void profilerFrame(uint64_t frame);   // (Linux: tags the samples, tools/linux_prof.py --frames)
+	static void profilerFrame(uint64_t frame);   // (Linux: tags the samples)
 	static void profilerDump(const std::string& tag);
 	static void profilerPause(bool p);
 

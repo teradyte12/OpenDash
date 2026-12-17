@@ -4,6 +4,7 @@
 #include <tuple>
 #include <map>
 #include <memory>
+#include <cstddef>
 #include <cstdint>
 
 #include <vector>
@@ -17,12 +18,17 @@
 #include "GDRemap.h"
 #include "GDKeyframe.h"
 #include "GDHSV.h"
+#include "axmol/base/GDHSVValue.h"
 #include "axmol/2d/Layer.h"
 #include "axmol/2d/ActionTween.h"
 #include "axmol/2d/ActionManager.h"
 #include "axmol/base/RefPtr.h"
 #include "EffectManager.h"
 #include "GameToolbox/conv.h"
+#include "GDArrayRef.h"
+#ifdef OD_GEODE  // headers the GD API below uses
+#    include <Geode/opendash/mixin/GJBaseGameLayer.pre.inc>
+#endif
 
 class GameObject;
 // BaseGameLayer::packGdZ (the object layer's sort key: GD z order | object z order). The object z gets 19 bits (+-262144) for 3D levels.
@@ -55,6 +61,7 @@ struct LevelSettings
 	int speed;
 	float songOffset;
 	bool fadeIn = false, fadeOut = false;   // kA15 / kA16: music fades in at the level start / out on completion
+	bool dontReset = false;                 // kA46 (LevelSettingsObject +0x15e): the music is not repositioned on a reset
 	bool playerSqueeze = false;   // kA31 "Enable Player Squeeze" (on by default only for 2.2 levels)
 	bool platformer = false;      // kA22 (+281)
 	bool dynamicHeight = false;   // kA37 (+361) - with kA22, LevelSettingsObject::shouldUseYSection
@@ -68,7 +75,7 @@ struct LevelSettings
 	// collision, kA40 enable 2.2 changes (forced for platformer and official level 22), kA42 reverse sync
 	bool fixGravityBug = false, fixRobotJump = false, fixRadiusCollision = false, enable22Changes = false, freeRotation = false,
 		 reverseSync = false;
-	// kA45 (+367) "Decrease Boost Slide": resetPlayer (IDA :425077) writes player +2072 = it ^ 1 (platformer updateMove)
+	// kA45 (+367) "Decrease Boost Slide": resetPlayer (:425077) writes player +2072 = it ^ 1 (platformer updateMove)
 	bool decreaseBoostSlide = false;
 	// kA27 m_allowMultiRotation (2.2091 LevelSettingsObject +0x1c8): off (every 2.1 level) -> only the newest rotate
 	// command per target group turns it
@@ -76,6 +83,8 @@ struct LevelSettings
 	// LevelSettingsObject::objectFromDict: kA63 m_mirrorMode (+0x152), kA29 m_rotateGameplay (+0x153), kA48
 	// m_enableImpulseFix - read for GD's view; OpenDash's level start does not apply the first two yet
 	bool mirror = false, rotateGameplay = false, enableImpulseFix = false;
+	// kA43 (+0x1b6) "No Time Penalty": a completed platformer run keeps its points (levelComplete)
+	bool noTimePenalty = false;
 };
 
 struct GroupProperties
@@ -89,7 +98,7 @@ struct GroupProperties
 	float _alpha = 1.f;
 	ax::Color32 _color;
 	GroupState groupState = NOT_CHANGING;
-	// Group pulse, gdclone-style (pulse.rs + color.rs apply_color_mods): every object lerps its live channel color toward _color by _pulseProgress
+	// Group pulse: every object lerps its live channel color toward _color by _pulseProgress
 	// each frame; HSV pulses with no copied channel (_pulseUseHsv) shift each object's live color by _pulseHsv instead.
 	float _pulseProgress = 0.f;
 	bool _pulseUseHsv = false;
@@ -170,6 +179,8 @@ struct HotObj
 class BaseGameLayer : public ax::Layer, public ax::ActionTweenDelegate {
 	friend struct CheckpointAccess;   // practice checkpoints (LevelCheckpoint.inl)
 public:
+	// GD's anti-cheat spike (m_anticheatSpike) does not exist here: a pointer no object has, never dereferenced
+	static GameObject* anticheatSpike() { static const char tag = 0; return reinterpret_cast<GameObject*>(const_cast<char*>(&tag)); }
 	// A node of the level's moving world (GD's m_objectLayer and other camera-moved children): this whole layer moves as the camera, so its
 	// children go in through here. A plain addChild on a PlayLayer is GD's: screen space (PlayLayer::addChild).
 	void addWorldChild(ax::Node* child) { addWorldChild(child, child->getLocalZOrder()); }
@@ -220,6 +231,13 @@ public:
 	void stopEffectAction(ax::Action* a) { if (_effectAM && a) _effectAM->removeAction(a); }
 	void stopEffectActionByTag(int tag) { if (_effectAM) _effectAM->removeActionByTag(tag, this); }
 	void stopAllEffectActions() { if (_effectAM) _effectAM->removeAllActionsFromTarget(this); }
+	// GJBaseGameLayer::updateColor (2.2091 0x32b610, virtual): channel colorID's colour action is replaced by one fading
+	// from what the channel shows to `color` / `opacity` over fadeTime (EffectGameObject::triggerObject calls it, once
+	// more for a BG trigger's Tint Ground). copyHSV is the trigger's GDHSV; copyOpacity, unk1 (the trigger's unique id)
+	// and unk2 (its control id) are not read
+	OD_HOOKABLE virtual void updateColor(ax::Color32& color, float fadeTime, int colorID, bool blending, float opacity,
+										 ax::gd::ccHSVValue& copyHSV, int colorIDToCopy, bool copyOpacity,
+										 class EffectGameObject* callerObject, int unk1, int unk2);
 	void cleanup() override
 	{
 		stopAllEffectActions();
@@ -271,13 +289,13 @@ protected:
 	std::string _mainBatchNodeTexture = "GJ_GameSheet.png";
 	std::string _main2BatchNodeTexture = "GJ_GameSheet02.png";
 
-	// One SpriteBatchNode per gdclone "adjusted z-layer" bucket K in [kZLayerMin..kZLayerMax], per sheet (S1 = GJ_GameSheet at scene-z K*10, S2 = GJ_GameSheet02
-	// at K*10+2); adjusted = base - ((blending ^ (base even)) ? 1 : 0) (gdclone src/render/object.rs:470-475). Index by (K - kZLayerMin).
+	// One SpriteBatchNode per "adjusted z-layer" bucket K in [kZLayerMin..kZLayerMax], per sheet (S1 = GJ_GameSheet at scene-z K*10, S2 = GJ_GameSheet02
+	// at K*10+2); adjusted = base - ((blending ^ (base even)) ? 1 : 0). Index by (K - kZLayerMin).
 	static constexpr int kZLayerMin = -4;
 	static constexpr int kZLayerMax = 9;
 	static constexpr int kZLayerCount = kZLayerMax - kZLayerMin + 1;  // 14 buckets (B4 blend .. T3 main)
 
-	// gdclone flat global sort: one plain container Node holds every object sub-sprite, sorted by a packed int localZOrder =
+	// Flat global sort: one plain container Node holds every object sub-sprite, sorted by a packed int localZOrder =
 	// packLocalZ(adjusted_z_layer, z_order, accumulated childZ); Axmol auto-batches consecutive same-sheet sprites.
 	ax::Node* _objectLayer = nullptr;
 	// GD's UI-object node (GJBaseGameLayer +0x3558, setupLayers): the 3613 UI trigger's objects at screen positions, not
@@ -293,9 +311,45 @@ protected:
 	EffectManager* _effectManager;
 
 public:
+	// the layer whose _levelSettings `s` is (GD's level settings point back at the layer's level: m_level, set by
+	// PlayLayer::prepareCreateObjectsFromSetup)
+	static BaseGameLayer* ownerOfLevelSettings(LevelSettings* s)
+	{
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+#endif
+		return reinterpret_cast<BaseGameLayer*>(reinterpret_cast<char*>(s) - offsetof(BaseGameLayer, _levelSettings));
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+	}
 
     std::vector<GameObject*> _allObjects;
 	std::vector<std::vector<GameObject*>> _sectionObjects;
+
+	// GJBaseGameLayer +0x316c..+0x3178: the sections preUpdateVisibility (0x33f0f0) walks this frame, x then y
+	int m_leftSectionIndex = 0;
+	int m_rightSectionIndex = 0;
+	int m_bottomSectionIndex = 0;
+	int m_topSectionIndex = 0;
+	// GJBaseGameLayer m_sections / m_sectionSizes (+0x3698 / +0x3740): every sectioned object by x section, then y section
+	// (addToSection 0x32f280), with each cell's count. OpenDash files its objects by x only (_sectionObjects): these are
+	// built from them when read, at most once a frame.
+	std::vector<std::vector<std::vector<GameObject*>*>*>& gdSections();
+	std::vector<std::vector<int>*>& gdSectionSizes();
+	// GJBaseGameLayer::shouldExitHackedLevel (0x311160): a section holding more than 8000 objects (4000 when over 90% of
+	// the sections are empty)
+	OD_HOOKABLE bool shouldExitHackedLevel();
+private:
+	void buildGdSections();
+	std::vector<std::vector<std::vector<GameObject*>*>*> _gdSections;
+	std::vector<std::vector<int>*> _gdSectionSizes;
+	std::vector<std::unique_ptr<std::vector<std::vector<GameObject*>*>>> _gdSectionColumns;
+	std::vector<std::unique_ptr<std::vector<GameObject*>>> _gdSectionCells;
+	std::vector<std::unique_ptr<std::vector<int>>> _gdSectionSizeColumns;
+	unsigned int _gdSectionsFrame = ~0u;
+public:
 
 	// ---- Lazy group combinations (positions bit-identical to moving every object). An out-of-layer decoration whose groups only take
 	// plain move deltas keeps its offset in the combination, outside sections and move lists; the visibility walk materializes it (materializeLazy).
@@ -590,7 +644,7 @@ public:
 	// GJBaseGameLayer::optimizeMoveGroups (2.2081 0x230a20), once at level start: which decorations leave the
 	// "optimized" move arrays for the static ones (GameObject::_staticMove)
 	void optimizeMoveGroups(const std::vector<GameObject*>& objects);
-	// GJBaseGameLayer::addRemapTargets (IDA :addRemapTargets): every group a spawn remap links to one in the set
+	// GJBaseGameLayer::addRemapTargets: every group a spawn remap links to one in the set
 	void addRemapTargets(std::set<int>& groups, const std::vector<GameObject*>& objects);
 	unsigned int _moveStamp = 0;   // one per applied move node (the static arrays hold a promoted object once)
 	// the follow triggers' target (1347 / 3016): tryGetMainObject, else the lowest-uniqueID member
@@ -690,7 +744,7 @@ public:
 		float prevEased = 0.f;        // record+36
 		float lastEase = 0.f;         // record+40
 		bool first = true;            // record+44: the firing tick takes no step and does not accumulate
-		// controlDynamicCommand (IDA :421877) from a Stop trigger: +45 stopped (dropped on the next step), +46/+47 paused (Pause sets both: the next
+		// controlDynamicCommand (:421877) from a Stop trigger: +45 stopped (dropped on the next step), +46/+47 paused (Pause sets both: the next
 		// step takes the inactive branch once and clears +47, later steps skip the record until Resume clears them)
 		bool killed = false, paused = false, pauseEdge = false;
 	};
@@ -869,7 +923,7 @@ public:
 	std::vector<TouchAct> _touchActions;
 	void playerButton(bool down, bool player1);
 	// GD's light-BG glow colour (PlayLayer+11040): transformColor(ch1000, 0, S-0.2, V+0.2), refreshed
-	// every frame (IDA :95845-95849); custom-glow objects (orbs 1330/1594, ice spikes, blades) use it.
+	// every frame (:95845-95849); custom-glow objects (orbs 1330/1594, ice spikes, blades) use it.
 	ax::Color32 _glowLightBG{255, 255, 255};
 
 protected:
@@ -877,6 +931,13 @@ protected:
     virtual void addObject(GameObject* obj);
 	virtual void fillColorChannel(std::span<std::string_view> colorString, int id);
 public:
+	// GJBaseGameLayer::addToSection (0x32f280, virtual as GD's; PlayLayer.cpp): files a level object in its x section
+	// (PlayLayer::finishInit, for every object)
+	OD_HOOKABLE virtual void addToSection(GameObject* obj);
+#ifdef OD_GEODE_HOST
+	// GJBaseGameLayer::visit (0x351210): the layer draws through its axVisit (PlayLayer::axVisit: the shader pass)
+	OD_HOOKABLE void visit() override;
+#endif
     AX_SYNTHESIZE(GJGameLevel*, _level, Level);
 
 	// GJBaseGameLayer::init (2.2081 0x206f30, virtual): the game layer's own init, from PlayLayer::init (OpenDash sets the
@@ -964,4 +1025,16 @@ public:
 	// Dynamic Mode (397 + 100|394, real duration): no command is created - the trigger is filed here and the
 	// group is re-aimed EVERY tick (triggerDynamicRotateCommand :443660 -> processDynamicObjectActions(...,1,dt)).
 	void addDynamicRotate(GameObject* trigger);
+
+	GDArrayRef _gdCollectedItems;      // the GD API's m_collectedItems: the coins picked up this run + what mods add
+	GDArrayRef _gdStartPosObjects;     // m_startPosObjects: PlayLayer::_startPosObjects + what mods add
+	GDArrayRef _gdObjects;             // m_objects: PlayLayer::_pObjects + what mods add
+	GDArrayRef _gdParticlesDict;       // m_particlesDict: the object particle pools + what mods add
+	GDArrayRef _gdCustomParticles;     // m_customParticles: made once, only mods fill it
+	GDArrayRef _gdUnclaimedParticles;  // m_unclaimedParticles: the fading particle systems + what mods add
+	GDArrayRef _gdClaimedParticles;    // m_claimedParticles: the parented particle systems by particle string + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJBaseGameLayer.inc>
+#endif
 };

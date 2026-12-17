@@ -34,6 +34,15 @@ public:
 	bool _appendNewPoints = true;   // the stroke flag stopStroke / resumeStroke write
 	float _maxSeg = 0.f;            // m_fMaxSeg: a head further than this from the last point restarts the streak (0 = off)
 	bool _dontOpacityFade = false;  // m_dontOpacityFade (+0x1d4): every point stays at alpha 255
+#ifdef OD_GEODE
+	// RobTop's m_bStroke (stopStroke / resumeStroke) and m_fMaxSeg
+	__declspec(property(get = _gd_getStroke, put = _gd_setStroke)) bool m_bStroke;
+	bool _gd_getStroke() const { return _appendNewPoints; }
+	void _gd_setStroke(bool v) { _appendNewPoints = v; }
+	__declspec(property(get = _gd_getMaxSeg, put = _gd_setMaxSeg)) float m_fMaxSeg;
+	float _gd_getMaxSeg() const { return _maxSeg; }
+	void _gd_setMaxSeg(float v) { _maxSeg = v; }
+#endif
 	bool _repeatMode = false;
 	float _repeatSpeed = 0.f;
 	float _repeatTime = 0.f;

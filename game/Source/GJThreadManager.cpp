@@ -8,7 +8,7 @@
 #include <cstring>
 
 // Verbatim request/response logic of GD 2.209 threads (see GJThreadManager.h for the RVA table).
-// Field separators (decomp constants checked against the parsers): '#' sections, '|' records, ':' fields.
+// Field separators: '#' sections, '|' records, ':' fields.
 
 namespace
 {

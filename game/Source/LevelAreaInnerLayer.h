@@ -17,7 +17,7 @@ class LevelAreaInnerLayer : public ax::Layer, public DialogDelegate
 public:
 	static ax::Scene* scene(bool returning);   // 0x3df700
 	static LevelAreaInnerLayer* create(bool returning);
-	bool init(bool returning);                 // 0x3df810
+	OD_HOOKABLE bool init(bool returning);                 // 0x3df810
 	void onExit() override;
 	void dialogClosed(DialogLayer* dialog) override;
 
@@ -37,4 +37,8 @@ private:
 	int _levelID = 0;
 	bool _exiting = false;                             // onExit unloads TowerSheet
 	bool _keypadEnabled = true;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelAreaInnerLayer.inc>
+#endif
 };

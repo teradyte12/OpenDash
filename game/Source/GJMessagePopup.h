@@ -44,4 +44,8 @@ private:
 	ax::Menu* _menu = nullptr;
 	std::vector<ax::Node*> _buttons; // Reply / Remove / Block of the current loadFromGJMessage
 	std::shared_ptr<bool> _alive;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJMessagePopup.inc>
+#endif
 };

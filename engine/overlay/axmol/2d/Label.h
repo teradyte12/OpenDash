@@ -416,9 +416,11 @@ public:
 
     /** Sets the text that this Label is to display.*/
     void setString(std::string_view text) override;
+    /** cocos2d 2.2 CCLabelBMFont::setString(const char*), virtual as there (Geode mods override it) */
+    virtual void setString(const char* text) { setString(std::string_view(text ? text : "")); }
 
     /** Return the text the Label is currently displaying.*/
-    std::string_view getString() const override { return _utf8Text; }
+    LabelString getString() const override { return _utf8Text; }
 
     [[internal]] std::u32string_view getUTF32String() const { return _utf32Text; }
 
@@ -662,6 +664,12 @@ public:
      * @warning No support system font.
      */
     virtual Sprite* getLetter(int lettetIndex);
+#ifdef OD_GEODE_HOST
+    // GD's CCLabelBMFont keeps letter i of its string as the child tagged i (createFontChars): a BMFont label's
+    // getChildByTag(i) gives that letter (made on demand by getLetter) when no child carries the tag
+    Node* getChildByTag(int tag) const override;
+    using Node::getChildByTag;
+#endif
 
     /** Clips upper and lower margin to reduce height of Label.*/
     void setClipMarginEnabled(bool clipEnabled) { _clipEnabled = clipEnabled; }
@@ -728,11 +736,11 @@ public:
 
     std::string getDescription() const override;
 
-    const Vec2& getContentSize() const override;
+    const Size& getContentSize() const override;
     Rect getBoundingBox() const override;
 
-    void visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override;
-    void draw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
+    void axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override;
+    void axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
 
     void setCameraMask(unsigned short mask, bool applyChildren = true) override;
 
@@ -978,6 +986,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(Label);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Label.inc>
+#endif
 };
 
 // end group

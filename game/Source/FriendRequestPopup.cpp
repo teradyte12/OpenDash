@@ -5,6 +5,7 @@
 
 #include "AlertLayer.h"
 #include "ButtonSprite.h"
+#include "EmoteSprite.h"
 #include "EmoteText.h"
 #include "GDMenu.h"
 #include "GJSocialManager.h"
@@ -80,7 +81,6 @@ bool FriendRequestPopup::init(const FriendRequestRow& r, bool isSent, bool isIgn
 	bg->setPosition({cx, cy});
 
 	_buttonMenu = GDMenu::create();
-	_buttonMenu->setPosition(Vec2::zero);
 	_mainLayer->addChild(_buttonMenu, 10);
 
 	// title (bigFont, 0.6) at (cx, cy + 95 - 16); "From: " / "To: " + the name (goldFont, 0.6) 20 below
@@ -98,6 +98,7 @@ bool FriendRequestPopup::init(const FriendRequestRow& r, bool isSent, bool isIgn
 	auto closeSpr = Sprite::createWithSpriteFrameName("GJ_closeBtn_001.png");
 	closeSpr->setScale(0.8f);
 	auto closeBtn = MenuItemSpriteExtra::create(closeSpr, [this](Node* s) { onClose(s); });
+	_closeBtn = closeBtn;
 	closeBtn->setSizeMult(1.6f);
 	_buttonMenu->addChild(closeBtn);
 	closeBtn->setPosition(_buttonMenu->convertToNodeSpace({(cx - 170.f) + 5.f, (cy + 95.f) - 5.f}));
@@ -129,8 +130,8 @@ bool FriendRequestPopup::init(const FriendRequestRow& r, bool isSent, bool isIgn
 	const int len = EmoteText::visibleLength(msg, 5);
 	if (len > 70)
 		scale = ((float)(180 - std::min(len, 180)) / 180.f) * 0.3f + 0.7f;
-	auto text = EmoteText::create(msg, "chatFont.fnt", 1.f, 231.f / scale, {0.5f, 0.5f}, 20.f);
-	text->setDisableColor(true);
+	auto text = TextArea::create(msg, "chatFont.fnt", 1.f, 231.f / scale, {0.5f, 0.5f}, 20.f, true,
+								 EmoteConfig::limits().maxComment);
 	_mainLayer->addChild(text);
 	text->setPosition(Vec2(cx, cy - 4.f) + Vec2(0.f, 1.f));
 	text->setScale(scale);

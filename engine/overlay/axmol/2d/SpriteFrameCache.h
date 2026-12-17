@@ -37,6 +37,8 @@ THE SOFTWARE.
 #include "axmol/base/Value.h"
 #include "axmol/base/Map.h"
 #include "axmol/base/Data.h"
+#include <set>
+#include <unordered_map>
 
 namespace ax
 {
@@ -155,6 +157,18 @@ public:
     void addSpriteFramesWithFileContent(const Data& content,
                                         Texture2D* texture,
                                         uint32_t spriteSheetFormat = SpriteSheetFormat::PLIST);
+
+    // (OpenDash: GD's CCSpriteFrameCache::addSpriteFramesWithFile(const char*), libcocos2d 0x94770) once per plist name
+    // (the loaded file names): the plist and its texture (metadata textureFileName, else the plist's name with .png) as
+    // CCFileUtils::fullPathForFilename(file, false) finds them (FileUtils::odQualityFullPath)
+    AX_OD_HOOKABLE void addSpriteFramesWithFile(const char* plist);
+    // (OpenDash: GD's CCSpriteFrameCache::removeSpriteFramesFromFile, 0x95580) the frames the plist names, and the plist
+    // off the loaded file names
+    void removeSpriteFramesFromFile(const char* plist);
+    // (OpenDash) CCSpriteFrameCache::m_pLoadedFileNames: the plists addSpriteFramesWithFile(const char*) loaded
+    static std::set<std::string>& odLoadedFileNames();
+    // (OpenDash) CCSpriteFrameCache::m_pSpriteFramesAliases: alias -> frame name (getSpriteFrameByName looks them up)
+    static std::unordered_map<std::string, std::string>& odFrameAliases();
 
     /** Adds an sprite frame with a given name.
      If the name already exists, then the contents of the old name will be replaced with the new one.
@@ -306,6 +320,10 @@ private:
 
     std::map<uint32_t, std::shared_ptr<ISpriteSheetLoader>> _spriteSheetLoaders;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/SpriteFrameCache.inc>
+#endif
 };
 
 // end of _2d group

@@ -3,10 +3,10 @@
 *************************************************************************/
 
 // ============================================================================================================
-// SPEC: Geometry Dash 2.2 CCParticleSystem / CCParticleSystemQuad  -> field map (IDA = asm/gd-ida-decomp.cpp,
-// Android ARM32 2.206; offsets are BYTE offsets into the object, `+N`).  CCParticleSystemQuad is 0x2D8 bytes.
+// SPEC: Geometry Dash 2.2 CCParticleSystem / CCParticleSystemQuad  -> field map (Android
+// ARM32 2.206; offsets are BYTE offsets into the object, `+N`).  CCParticleSystemQuad is 0x2D8 bytes.
 //
-// Functions ported (IDA line numbers):
+// Functions ported (2.206 line numbers):
 //   initParticle 844618-845110            update 845383-845834           resetSystem 845326
 //   stopSystem 845126  resumeSystem 845148  isFull 845168  addParticle 845191   updateVisible 845301
 //   setVisible 845850  saveDefaults 845870  loadDefaults 846586  loadScaledDefaults 846625
@@ -80,7 +80,7 @@
 // UNCERTAIN / NOT PORTED:
 //  1. GD's RNG initial state (qword_A9ED58) is not in the dump: a time seed here (seedRandom() overrides). The LCG
 //     itself is exact (= MSVC rand()).
-//  2. +593: the decompiler dropped removeChild's arguments; read as +593 clear -> unscheduleUpdate (if +464) +
+//  2. +593: +593 clear -> unscheduleUpdate (if +464) +
 //     removeChild(this, true), +593 set -> removeChild(this, false).
 //  3. vtable+508 at the end of initWithDictionary has no visible arguments: ported as updateEmissionRate()
 //     = totalParticles / life.
@@ -228,7 +228,7 @@ inline float bitsToFloat(uint32_t b)
     return f;
 }
 
-// ApproxAtan2(y, x) 844340-: IDA signature (float a1 = y, float a2 = x)
+// ApproxAtan2(y, x) (:844340): float a1 = y, float a2 = x
 float gdApproxAtan2(float y, float x)
 {
     if (x == 0.0f)
@@ -1388,7 +1388,7 @@ void GDParticleSystem::updateQuadWithParticle(const GDParticle& p, float x, floa
 }
 
 // ---- draw (CCParticleSystemQuad::draw 847953 -> axmol QuadCommand) ----
-void GDParticleSystem::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void GDParticleSystem::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
     if (!_texture || !_programState || _particleCount == 0 || _particleIdx == 0) return;
     auto* ps = _quadCommand.unsafePS();
@@ -1609,3 +1609,159 @@ GDParticleSystem* GameToolbox::particleFromString(const std::string& s, GDPartic
     GDParticleSystem::particleStringToStruct(s, d);
     return GDParticleSystem::particleFromStruct(d, existing, dontScheduleUpdate);
 }
+
+#ifdef OD_GEODE_HOST
+void gdParticleStructToCocos(const GDParticleStruct& d, cocos2d::ParticleStruct& out)
+{
+    out.TotalParticles = d.totalParticles;
+    out.Duration = d.duration;
+    out.Life = d.life;
+    out.LifeVar = d.lifeVar;
+    out.EmissionRate = d.emissionRate;
+    out.Angle = d.angle;
+    out.AngleVar = d.angleVar;
+    out.Speed = d.speed;
+    out.SpeedVar = d.speedVar;
+    out.PosVarX = d.posVarX;
+    out.PosVarY = d.posVarY;
+    out.GravityX = d.gravityX;
+    out.GravityY = d.gravityY;
+    out.RadialAccel = d.radialAccel;
+    out.RadialAccelVar = d.radialAccelVar;
+    out.TangentialAccel = d.tangentialAccel;
+    out.TangentialAccelVar = d.tangentialAccelVar;
+    out.StartSize = d.startSize;
+    out.StartSizeVar = d.startSizeVar;
+    out.StartSpin = d.startSpin;
+    out.StartSpinVar = d.startSpinVar;
+    out.StartColorR = d.startColor[0];
+    out.StartColorVarR = d.startColorVar[0];
+    out.StartColorG = d.startColor[1];
+    out.StartColorVarG = d.startColorVar[1];
+    out.StartColorB = d.startColor[2];
+    out.StartColorVarB = d.startColorVar[2];
+    out.StartColorA = d.startColor[3];
+    out.StartColorVarA = d.startColorVar[3];
+    out.EndSize = d.endSize;
+    out.EndSizeVar = d.endSizeVar;
+    out.EndSpin = d.endSpin;
+    out.EndSpinVar = d.endSpinVar;
+    out.EndColorR = d.endColor[0];
+    out.EndColorVarR = d.endColorVar[0];
+    out.EndColorG = d.endColor[1];
+    out.EndColorVarG = d.endColorVar[1];
+    out.EndColorB = d.endColor[2];
+    out.EndColorVarB = d.endColorVar[2];
+    out.EndColorA = d.endColor[3];
+    out.EndColorVarA = d.endColorVar[3];
+    out.FadeInTime = d.fadeIn;
+    out.FadeInTimeVar = d.fadeInVar;
+    out.FadeOutTime = d.fadeOut;
+    out.FadeOutTimeVar = d.fadeOutVar;
+    out.StartRadius = d.startRadius;
+    out.StartRadiusVar = d.startRadiusVar;
+    out.EndRadius = d.endRadius;
+    out.EndRadiusVar = d.endRadiusVar;
+    out.RotatePerSecond = d.rotatePerSecond;
+    out.RotatePerSecondVar = d.rotatePerSecondVar;
+    out.EmitterMode = d.emitterMode;
+    out.PositionType = d.positionType;
+    out.isBlendAdditive = d.additive;
+    out.startSpinEqualToEndSpin = d.endSpinRelative;
+    out.rotationIsDir = d.rotationIsDir;
+    out.dynamicRotationIsDir = d.dynamicRotation;
+    out.customParticleIdx = d.textureIndex;
+    out.uniformColorMode = d.uniformObjColor;
+    out.frictionPos = d.frictionP;
+    out.frictionPosVar = d.frictionPVar;
+    out.respawn = d.respawn;
+    out.respawnVar = d.respawnVar;
+    out.orderSensitive = d.orderSensitive;
+    out.startSizeEqualToEndSize = d.endSizeRelative;
+    out.startRadiusEqualToEndRadius = d.endRadiusRelative;
+    out.startRGBVarSync = d.startColorVarUniform;
+    out.endRGBVarSync = d.endColorVarUniform;
+    out.frictionSize = d.frictionS;
+    out.frictionSizeVar = d.frictionSVar;
+    out.frictionRot = d.frictionR;
+    out.frictionRotVar = d.frictionRVar;
+    out.sFrame = d.frameName;
+}
+
+void gdParticleStructFromCocos(const cocos2d::ParticleStruct& s, GDParticleStruct& out)
+{
+    out.totalParticles = s.TotalParticles;
+    out.duration = s.Duration;
+    out.life = s.Life;
+    out.lifeVar = s.LifeVar;
+    out.emissionRate = s.EmissionRate;
+    out.angle = s.Angle;
+    out.angleVar = s.AngleVar;
+    out.speed = s.Speed;
+    out.speedVar = s.SpeedVar;
+    out.posVarX = s.PosVarX;
+    out.posVarY = s.PosVarY;
+    out.gravityX = s.GravityX;
+    out.gravityY = s.GravityY;
+    out.radialAccel = s.RadialAccel;
+    out.radialAccelVar = s.RadialAccelVar;
+    out.tangentialAccel = s.TangentialAccel;
+    out.tangentialAccelVar = s.TangentialAccelVar;
+    out.startSize = s.StartSize;
+    out.startSizeVar = s.StartSizeVar;
+    out.startSpin = s.StartSpin;
+    out.startSpinVar = s.StartSpinVar;
+    out.startColor[0] = s.StartColorR;
+    out.startColorVar[0] = s.StartColorVarR;
+    out.startColor[1] = s.StartColorG;
+    out.startColorVar[1] = s.StartColorVarG;
+    out.startColor[2] = s.StartColorB;
+    out.startColorVar[2] = s.StartColorVarB;
+    out.startColor[3] = s.StartColorA;
+    out.startColorVar[3] = s.StartColorVarA;
+    out.endSize = s.EndSize;
+    out.endSizeVar = s.EndSizeVar;
+    out.endSpin = s.EndSpin;
+    out.endSpinVar = s.EndSpinVar;
+    out.endColor[0] = s.EndColorR;
+    out.endColorVar[0] = s.EndColorVarR;
+    out.endColor[1] = s.EndColorG;
+    out.endColorVar[1] = s.EndColorVarG;
+    out.endColor[2] = s.EndColorB;
+    out.endColorVar[2] = s.EndColorVarB;
+    out.endColor[3] = s.EndColorA;
+    out.endColorVar[3] = s.EndColorVarA;
+    out.fadeIn = s.FadeInTime;
+    out.fadeInVar = s.FadeInTimeVar;
+    out.fadeOut = s.FadeOutTime;
+    out.fadeOutVar = s.FadeOutTimeVar;
+    out.startRadius = s.StartRadius;
+    out.startRadiusVar = s.StartRadiusVar;
+    out.endRadius = s.EndRadius;
+    out.endRadiusVar = s.EndRadiusVar;
+    out.rotatePerSecond = s.RotatePerSecond;
+    out.rotatePerSecondVar = s.RotatePerSecondVar;
+    out.emitterMode = s.EmitterMode;
+    out.positionType = s.PositionType;
+    out.additive = s.isBlendAdditive;
+    out.endSpinRelative = s.startSpinEqualToEndSpin;
+    out.rotationIsDir = s.rotationIsDir;
+    out.dynamicRotation = s.dynamicRotationIsDir;
+    out.textureIndex = s.customParticleIdx;
+    out.uniformObjColor = s.uniformColorMode;
+    out.frictionP = s.frictionPos;
+    out.frictionPVar = s.frictionPosVar;
+    out.respawn = s.respawn;
+    out.respawnVar = s.respawnVar;
+    out.orderSensitive = s.orderSensitive;
+    out.endSizeRelative = s.startSizeEqualToEndSize;
+    out.endRadiusRelative = s.startRadiusEqualToEndRadius;
+    out.startColorVarUniform = s.startRGBVarSync;
+    out.endColorVarUniform = s.endRGBVarSync;
+    out.frictionS = s.frictionSize;
+    out.frictionSVar = s.frictionSizeVar;
+    out.frictionR = s.frictionRot;
+    out.frictionRVar = s.frictionRotVar;
+    out.frameName = s.sFrame;
+}
+#endif

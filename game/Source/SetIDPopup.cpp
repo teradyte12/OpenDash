@@ -139,7 +139,7 @@ void SetIDPopup::updateTextInputLabel()
 	if (onValueChanged) onValueChanged(_value);
 }
 
-// onClose (:492174-492192): the delegate hears the clamped value unless X cancelled
+// onClose (2.2091 0x3a62a0): the delegate hears the clamped value unless X cancelled
 void SetIDPopup::finish(bool cancelled)
 {
 	if (_done)
@@ -147,10 +147,14 @@ void SetIDPopup::finish(bool cancelled)
 	_done = true;
 	_input->detach();
 	_value = std::max(_min, std::min(_max, _value));
+	if (!cancelled && m_delegate)
+		m_delegate->setIDPopupClosed(this, _value);
 	if (!cancelled && _onClosed)
 		_onClosed(_value);
 	PopupLayer::close();
 }
+
+void SetIDPopupDelegate::setIDPopupClosed(SetIDPopup*, int) {}
 
 void SetIDPopup::close()
 {

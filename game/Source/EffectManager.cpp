@@ -1,4 +1,5 @@
 #include "EffectManager.h"
+#include "BaseGameLayer.h"
 #include <algorithm>
 #include <unordered_set>
 
@@ -241,4 +242,9 @@ void EffectManager::reset()
 	recycleMoveNodes();
 	_xAccel = 0.f;
 	_yAccel = 0.f;
+}
+
+void EffectManager::playerButton(bool down, bool player1)
+{
+	if (_gameLayer) _gameLayer->playerButton(down, player1);
 }

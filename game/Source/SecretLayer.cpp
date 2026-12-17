@@ -165,7 +165,7 @@ bool SecretLayer::init()
 	if (!GameStatsManager::isAchievementEarned("geometry.ach.v2.secret03") && GameStatsManager::getUGV("2"))
 		_messageThreads.push_back(11);
 
-	Sprite* background = Sprite::create("GJ_gradientBG.png");
+	Sprite* background = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	background->setAnchorPoint(Vec2(0.f, 0.f));
 	addChild(background, -3);
 	background->setScaleX((win.width + 10.f) / background->getTextureRect().size.width);
@@ -254,7 +254,7 @@ void SecretLayer::onSubmit()
 	{
 		if (!earned("geometry.ach.secret06"))
 		{
-			GameToolbox::playEffect("highscoreGet02.ogg", 1.f, 1.f);
+			GameManager::fmodPlayEffect("highscoreGet02.ogg", 1.f, 0.f, 1.f);
 			reportAchievement("geometry.ach.secret06");
 			GameStatsManager::storeSecretCoin("secret06", false);
 			GameStatsManager::incrementStat("8", 1);

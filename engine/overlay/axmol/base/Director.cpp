@@ -30,6 +30,9 @@ THE SOFTWARE.
 // axmol includes
 #include <chrono>
 #include "axmol/base/Director.h"
+#ifdef OD_GEODE_HOST
+#    include "axmol/base/Protocols.h"
+#endif
 #include "axmol/base/LatencyProbe.h"
 
 // standard includes
@@ -98,6 +101,9 @@ namespace ax
 #define kDefaultFPS 60  // 60 frames per second
 
 void (*Director::s_odWillSwitchToScene)(Scene*) = nullptr;
+#ifdef OD_GEODE_HOST
+void (*Director::s_odBeforeRender)(Renderer*) = nullptr;
+#endif
 
 std::string_view Director::EVENT_BEFORE_SET_NEXT_SCENE = "director_before_set_next_scene"sv;
 std::string_view Director::EVENT_AFTER_SET_NEXT_SCENE  = "director_after_set_next_scene"sv;
@@ -691,6 +697,13 @@ void Director::odDeepFallback()
     s_odFrameBegun = true;
 }
 
+namespace
+{
+// (drawScene -> odEndScene: the render-thread policy's frame start, and whether that frame is timed)
+std::chrono::steady_clock::time_point s_odSceneT0;
+bool s_odSceneTimed = false;
+}  // namespace
+
 void Director::drawScene()
 {
     odtl::Frame odTl;
@@ -901,8 +914,16 @@ void Director::drawScene()
     // draw the notifications node
     if (_notificationNode)
     {
-        _notificationNode->visit(_renderer, Mat4::identity, 0);
+#ifdef OD_GEODE_HOST
+        Node::odVisitRoot(_notificationNode, _renderer, Mat4::identity, 0);
+#else
+        _notificationNode->axVisit(_renderer, Mat4::identity, 0);
+#endif
     }
+#ifdef OD_GEODE_HOST
+    if (s_odBeforeRender)
+        s_odBeforeRender(_renderer);
+#endif
 
     updateFrameRate();
 
@@ -912,6 +933,32 @@ void Director::drawScene()
         showStats();
 #endif
     }
+
+    // (the rest - render, present - is odEndScene's, after drawScene returns: what a hook adds after the original
+    // drawScene lands in this frame; the render-thread policy's frame time ends there)
+    _odSceneRecorded = true;
+    _odSceneDefer    = odDefer;
+    s_odSceneT0      = odFrameEnd.t0;
+    s_odSceneTimed   = odFrameEnd.drawn;
+    odFrameEnd.drawn = false;
+}
+
+void Director::odEndScene()
+{
+    if (!_odSceneRecorded)
+        return;
+    _odSceneRecorded  = false;
+    const bool odDefer = _odSceneDefer;
+    struct OdFrameEnd
+    {
+        ~OdFrameEnd()
+        {
+            if (s_odSceneTimed && odRenderThreadMode() == 1)
+                s_odRtPolicy.frameEnd(
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s_odSceneT0).count());
+            s_odSceneTimed = false;
+        }
+    } odFrameEnd;
 
     if (odDefer)
         _renderer->odDetachBatch();
@@ -1009,7 +1056,7 @@ void Director::drawScene()
 // OpenDash: GD "Smooth Fix" (game variable 0023, set by the game). GD CCApplication::run (PC libcocos2d
 // 0x73794-0x737bc) snaps the frame delta to exactly the animation interval when it is within 10% of it.
 bool g_axSmoothFix = true;
-// OpenDash: a fixed frame delta (seconds, 0 = off) for tools/visual_compare.py - every frame advances
+// OpenDash: a fixed frame delta (seconds, 0 = off) for frame captures - every frame advances
 // exactly this much game time whatever the real frame time was (the GD side runs the same clock).
 float g_axFixedDelta = 0.f;
 // OpenDash: run the scheduler this many times per rendered frame (capture fast-forward), stopping early
@@ -1024,6 +1071,9 @@ void Director::calculateDeltaTime()
     {
         _deltaTime         = 1e-6f;
         s_axRawDt          = 1e-6;
+#ifdef OD_GEODE_HOST
+        _odActualDeltaTime = 0.f;
+#endif
         _nextDeltaTimeZero = false;
         _lastUpdate        = std::chrono::steady_clock::now();
     }
@@ -1039,6 +1089,9 @@ void Director::calculateDeltaTime()
             _lastUpdate = now;
         }
         s_axRawDt  = g_axFixedDelta > 0.f ? (double)g_axFixedDelta : (double)MAX(0.f, _deltaTime);
+#ifdef OD_GEODE_HOST
+        _odActualDeltaTime = (float)s_axRawDt;
+#endif
         _deltaTime = MAX(1e-6f, _deltaTime);
         // Not for a delta measured from display refresh timestamps (web, iOS): snapping 3-refresh frames to 1/60
         // drifts from the music. Windows applies Smooth Fix in its platform loop, like GD CCApplication::run.
@@ -1336,6 +1389,10 @@ void Director::setProjection(Projection projection)
     case Projection::CUSTOM:
         // Projection Delegate is no longer needed
         // since the event "PROJECTION CHANGED" is emitted
+#ifdef OD_GEODE_HOST
+        if (_odProjectionDelegate)
+            _odProjectionDelegate->updateProjection();
+#endif
         break;
 
     default:
@@ -2006,9 +2063,9 @@ void Director::showStats()
         }
 
         const Mat4& identity = Mat4::identity;
-        _drawnVerticesLabel->visit(_renderer, identity, 0);
-        _drawnBatchesLabel->visit(_renderer, identity, 0);
-        _FPSLabel->visit(_renderer, identity, 0);
+        _drawnVerticesLabel->axVisit(_renderer, identity, 0);
+        _drawnBatchesLabel->axVisit(_renderer, identity, 0);
+        _FPSLabel->axVisit(_renderer, identity, 0);
     }
 }
 
@@ -2328,6 +2385,7 @@ void Director::renderFrame()
     else if (!_invalid)
     {
         drawScene();
+        odEndScene();
 
         // release the objects
         PoolManager::getInstance()->getCurrentPool()->clear();

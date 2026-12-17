@@ -14,6 +14,9 @@
 #include "external/json.hpp"
 #include "GDHSV.h"
 #include "GameToolbox/conv.h"
+#ifdef OD_GEODE  // headers the GD API below uses
+#    include <Geode/opendash/mixin/GameObject.pre.inc>
+#endif
 
 class PlayerObject;
 namespace gdf { struct GameObject; }
@@ -233,7 +236,7 @@ class GameObject : public ax::Sprite
 	// _uiPinPos is its screen position, set once per session by positionUIObjects
 
 	float _effectOpacityMultipler = 1.f;
-	// GD invisible blocks (byte +928): PlayLayer::updateInvisibleBlock (IDA :91356) drives opacity, glow and colour
+	// GD invisible blocks (byte +928): PlayLayer::updateInvisibleBlock (:91356) drives opacity, glow and colour
 	bool _invisibleBlock = false;
 	// GD +740 / +742 black state of the main / detail sprite (setObjectColor :165316): 1 black, 2 stays black, 0 otherwise
 	uint16_t _blackState[2] = {0, 0};
@@ -302,6 +305,7 @@ class GameObject : public ax::Sprite
 	virtual void setScaleX(float scalex) override;
 	virtual void setScaleY(float scaley) override;
 	virtual void setOpacity(uint8_t opacity) override;
+	OD_HOOKABLE void setVisible(bool visible) override;   // 0x295d10
 	
 
 	void setStartPosition(ax::Vec2 pos) { _startPosition = pos; }
@@ -334,6 +338,23 @@ class GameObject : public ax::Sprite
 		return ax::Vec2(static_cast<float>(static_cast<double>(_startPosition.x) + _offDX),
 						static_cast<float>(static_cast<double>(_startPosition.y) + _offDY));
 	}
+	// GD m_positionX / m_positionY (+0x3b8 / +0x3c0) written: the offset that makes the double position `v`
+	void setGdPosXD(double v)
+	{
+		syncOffD();
+		_offDX = v - static_cast<double>(_startPosition.x);
+		_startPosOffset.x = static_cast<float>(_offDX);
+		_offSync = _startPosOffset;
+	}
+	void setGdPosYD(double v)
+	{
+		syncOffD();
+		_offDY = v - static_cast<double>(_startPosition.y);
+		_startPosOffset.y = static_cast<float>(_offDY);
+		_offSync = _startPosOffset;
+	}
+	// GD m_lastPosition (+0x4d0): the position before this tick's first move
+	ax::Vec2 gdLastPosition() { return gdPosD() - gdMoveDelta(); }
 	ax::Vec2 getRealPosition() { return _rotOv.on ? _rotOv.pos : (_isUIObject ? _uiPinPos + _startPosOffset : gdPosD()); }
 	// a rect cached at the start position, moved to the live position as GD's (float) node position would
 	ax::Vec2 movedOrigin(ax::Vec2 o)
@@ -408,7 +429,8 @@ class GameObject : public ax::Sprite
 
 	SpriteColor* _mainColor = nullptr, * _secColor = nullptr;
 
-	bool _hasGlow;
+	bool _hasGlow = false;
+	void setupGlow();   // the glow sprite's pieces once _hasGlow is set (addGlow, setupCustomSprites' addEmptyGlow)
 	// the glow sprite exists only while the object is in the layer: _glowFrame is what materializeGlow builds it from,
 	// _glowOpacity what GD's setOpacity last gave it
 	ax::SpriteFrame* _glowFrame = nullptr;
@@ -455,7 +477,7 @@ class GameObject : public ax::Sprite
 	// GJBaseGameLayer::generateVisibilityGroups (:457154) class id: a Visibility Link (3662) class shows together; 0 = none
 	int _visibilityGroupID = 0;
 
-	// GameObject::objectFromVector (IDA :184098): the physics flags +1107..+1114; classic code reads only key 134
+	// GameObject::objectFromVector (:184098): the physics flags +1107..+1114; classic code reads only key 134
 	bool _isNonStickX = false;    // key 136 (+1107)
 	bool _isNonStickY = false;    // key 289 (+1108)
 	bool _isIceBlock = false;     // key 137 (+1109)
@@ -474,7 +496,7 @@ class GameObject : public ax::Sprite
 	// the id's hitbox from GD's own setup (gdHitbox), set by customSetup
 	bool _hasGdHitbox = false;
 	Hitbox _gdHitbox{};
-	// GameObject::updateOrientedBox (IDA :170865): rotated off the 90-degree grid, the object also collides through an OBB
+	// GameObject::updateOrientedBox (:170865): rotated off the 90-degree grid, the object also collides through an OBB
 	// of w*|scaleX| x h*|scaleY| at -rotation; the AABB stays the broad phase
 	bool _obbRotated = false;
 	float _obbW = 0.f, _obbH = 0.f, _obbAngle = 0.f;
@@ -537,7 +559,7 @@ class GameObject : public ax::Sprite
 	// item family: 80 item id, 77 count, 78 subtract, 79 pickup mode, 88 compare op (0 ==, 1 >, 2 <), 104 multi activate
 	int _itemID = 0, _itemTarget = 0, _compareOp = 0;
 	bool _pickupItem = false, _subtractCount = false, _multiActivate = false;
-	// 2.2 collectibles (EffectGameObject::triggerObject IDA :314857): key 382 toggles the key-51 group, key 383 adds points
+	// 2.2 collectibles (EffectGameObject::triggerObject :314857): key 382 toggles the key-51 group, key 383 adds points
 	bool _collectToggle = false;
 	int _collectPoints = 0;
 	// EffectGameObject::updateInteractiveHover (2.2081 0x4a8630): a collectible's art child rides the layer's hover bob;
@@ -680,6 +702,7 @@ class GameObject : public ax::Sprite
 		std::unordered_map<int, std::string> _gdKeys;
 		std::unique_ptr<gdf::GameObject, GdfDeleter> _gdFields;   // gdFields(), made on first use
 		bool _gdFieldsDone = false;
+		std::vector<short> _gdGroupArr;   // GD's m_groups container as a view of _groups (gdGroupArray)
 		ax::RefPtr<OBB2D> _orientedBox;   // +0x2e0 m_orientedBox (updateOrientedBox)
 	};
 	std::unique_ptr<Cold> _cold;
@@ -703,6 +726,8 @@ class GameObject : public ax::Sprite
 	// GameObject::getObjectRect(w, h) (2.2081 0x1976c0): the hitbox scaled by (w, h) about its centre; used only while
 	// s_objectRectHooked is set
 	ax::Rect getObjectRect(float w, float h);
+	// GameObject::getObjectRect() (0x294820): the object's rect; a player's is its body box (PlayerObject::gdRect)
+	ax::Rect gdObjectRectAny();
 	// GameObject::playDestroyObjectAnim (2.2081 0x1aa4a0): coin pickup animation, breakable block glass
 	void playDestroyObjectAnim(class BaseGameLayer* layer);
 	static bool s_objectRectHooked;
@@ -718,12 +743,14 @@ class GameObject : public ax::Sprite
 
 	GDParticleSystem* _particle;
 
-	static GameObject* create(std::string_view frame, std::string_view glowFrame = "");
+	static GameObject* create(std::string_view frame);
 	// EditorUI::getCreateBtn (2.2091 0x1f1390): the object as the editor's create button shows it; null if none
 	static GameObject* createEditorIcon(int id);
-	bool init(std::string_view frame, std::string_view glowFrame = "");
-	static GameObject* createFast(ax::SpriteFrame* frame, ax::SpriteFrame* glowFrame);   // (frames already looked up: the level load)
-	bool initTail(ax::SpriteFrame* glowFrame);
+	bool init(std::string_view frame);
+	static GameObject* createFast(ax::SpriteFrame* frame);   // (frame already looked up: the level load)
+	bool initTail();
+	// GameObject::addGlow (0x28b0d0): the level load calls it once the object's keys are read, with the object's frame
+	OD_HOOKABLE void addGlow(std::string frame);
 
 	// GameObject::customSetup (2.2081 0x190e20; virtual as in GD)
 	virtual void customSetup();
@@ -765,7 +792,7 @@ class GameObject : public ax::Sprite
 	bool isSlope() { return _isSlope; }
 	// GameObject::getObjectRotation (2.2091 0x29e3f0): start + trigger turn; the auto-spin never enters it
 	float gdRotation() { return (_hasRotateAnim || isRingObject()) ? _startRotation + _trRot : getRotation(); }
-	// GameObject::isFacingDown (IDA :170986); flip Y is a negative scale here, not the sprite flag
+	// GameObject::isFacingDown (:170986); flip Y is a negative scale here, not the sprite flag
 	bool isFacingDown()
 	{
 		int rot = static_cast<int>(gdRotation());
@@ -779,7 +806,7 @@ class GameObject : public ax::Sprite
 	// the level transform applied to a canonical slope (surface rising to +x, solid below); a level flip is a negative scale
 	void slopeTriangle(ax::Vec2& a, ax::Vec2& b, ax::Vec2& c);  // a,b = surface ends (a=left); c = solid corner
 	bool slopeSolidBelow();          // true = solid is below the surface (a FLOOR slope you stand on)
-	// GD's own slope geometry (IDA :170491), on the GD rect:
+	// GD's own slope geometry (:170491), on the GD rect:
 	bool gdSlopeWallLeft() const { return (_slopeDirection >= 2 && _slopeDirection <= 4) || _slopeDirection == 6; }
 	bool gdSlopeFloorTop() const { return _slopeDirection == 1 || _slopeDirection == 3 || _slopeDirection == 5 || _slopeDirection == 6; }
 	float gdSlopeYPos(float x);              // GameObject::slopeYPos(float)
@@ -809,7 +836,10 @@ class GameObject : public ax::Sprite
 	void update();
 	void updateColors();   // (update()'s colour pass alone)
 
-	void createAndAddParticle(const char* particle, int a3, int posType = 2);   // posType: 0 FREE, 1 RELATIVE, 2 GROUPED
+	// GameObject::createAndAddParticle (0x295be0): objectType = the particle key's first part, positionType 0 FREE,
+	// 1 RELATIVE, 2 GROUPED (tCCPositionType)
+	OD_HOOKABLE GDParticleSystem* createAndAddParticle(int objectType, const char* plistName, int tag, int positionType);
+	int particleKeyType();   // the objectType customSetup passes: the id for 200-203, 1334, 3004, 3005, else the type
 	void applyClaimParticleColors();   // GameObject::claimParticle colour rules (:169146-169225)
 	// +669 (m_particleUseObjectColor): setObjectColor re-tints the system on every main-colour change
 	static bool particleUsesObjectColor(int id) { return id == 1583 || id == 1586 || id == 1700 || id == 1594 || id == 3027; }
@@ -821,7 +851,6 @@ class GameObject : public ax::Sprite
 
 	void removeFromGameLayer();
 	
-	static std::string getGlowFrame(int objectID);
 	// Custom/object.json (parsed once)
 	static const nlohmann::json& objectJson();
 	// ObjectToolbox::intKeyToFrame (2.2091, GDObjectHitboxes.gen.inc): the frame GD creates the id with, ".png"
@@ -834,8 +863,12 @@ class GameObject : public ax::Sprite
 	// GD's getObjectRect() hitbox of an id from m_width / m_height (customSetup's, or the frame's texture rect at the loaded quality),
 	// m_spriteWidthScale / m_spriteHeightScale and m_customBoxOffset; radius = m_objectRadius (0: a box). false: no GD object for the id.
 	static bool gdHitbox(int id, Hitbox& box, float& radius);
+	// m_width / m_height of an id as customSetup / commonSetup leave them (before the sprite scales); false: no GD object
+	static bool gdSize(int id, float& w, float& h);
+	// GD m_groups (+0x490): null until the object has a group, else its group ids (loadGroupsFromString keeps every entry)
+	short* gdGroupArray();
 
-	// GameObject::isTrigger (IDA :173416): GD's rule for whether an id is a trigger (+1080)
+	// GameObject::isTrigger (:173416): GD's rule for whether an id is a trigger (+1080)
 	static bool isTrigger(int id);
 	// isTrigger(id), or one of the objects GD's customSetup makes m_isInvisible in play (collision blocks, state
 	// blocks, camera guide, keyframes) and 34 / 2065: created as invisible EffectGameObjects
@@ -861,4 +894,8 @@ class GameObject : public ax::Sprite
 	~GameObject() override;
 	void reattachFlatChildren();            // (re)route+add each flattened child to its own per-sprite node
 	void detachFlatChildrenFromNode();
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GameObject.inc>
+#endif
 };

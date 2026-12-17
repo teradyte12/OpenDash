@@ -10,12 +10,13 @@ namespace ax
     class PointerEventListener;
 }
 
+class BaseGameLayer;
 class MenuItemSpriteExtra;
 class GDMenu;
 class LevelControlConfig;
 struct LevelTouchSlot;
 
-// UIButtonConfig (GameManager +960 .. +1120, 40 bytes each; IDA UIButtonConfig::reset :108228): one platformer touch
+// UIButtonConfig (GameManager +960 .. +1120, 40 bytes each; UIButtonConfig::reset :108228): one platformer touch
 // control's layout - a dpad or a one-button node
 struct UIButtonConfig
 {
@@ -57,7 +58,7 @@ bool loadDPadLayoutSlot(int slot, bool dual);
 // a level's touch slot as the UIButtonConfig a node loads (LevelTouchSlot -> UIButtonConfig)
 UIButtonConfig buttonConfigFromSlot(const LevelTouchSlot& s);
 
-// GJUINode (IDA :83849-86110, 2.206 Android): one platformer touch control (dpad, or mode B's range arrow).
+// GJUINode (:83849-86110, 2.206 Android): one platformer touch control (dpad, or mode B's range arrow).
 // Touch results: 0 none, 1 the one button (jump), 2 left, 3 right, 5 the dead zone / range anchor.
 class GJUINode : public ax::Node
 {
@@ -108,7 +109,9 @@ public:
 class UILayer : public ax::Layer {
 public:
 	static UILayer* create();
-	bool init();
+	// UILayer::init (2.2091 0x66ff70)
+	OD_HOOKABLE bool init(BaseGameLayer* layer);
+	BaseGameLayer* _gameLayer = nullptr;   // m_gameLayer
 
     ax::PointerEventListener *_listener;
 
@@ -121,6 +124,17 @@ public:
 	GDMenu* _checkpointMenu = nullptr;
 	std::vector<ax::Sprite*> _checkpointSprites;   // +0x278
 	bool _checkKeyDown = false;                      // +0x244: the Place Checkpoint key is held (no repeat)
+	bool _p1Jumping = false;                         // +0x242 m_p1Jumping: the Jump P1 action is held (handleAction)
+	bool _p2Jumping = false;                         // +0x243 m_p2Jumping: the Jump P2 action is held
+	// UILayer::handleKeypress (GD inline): the key's keybind actions, each through handleAction; a jump (both Jump
+	// actions on one key are one jump) is applied once, after every action of the key
+	void handleKeypress(ax::gd::enumKeyCodes key, bool down, double timestamp);
+	// UILayer::handleAction (2.2091 0x6713c0): one keybind action pressed / released; false = not a gameplay action.
+	// OpenDash's queueButton stamps the key itself, so timestamp is unused
+	OD_HOOKABLE virtual bool handleAction(int action, bool down, double timestamp);
+	int _keypressKey = 0;            // the key handleKeypress dispatches (queueButton's key)
+	bool _inKeypress = false;
+	bool _keypressJump = false;      // a Jump action came with that key
 	void toggleCheckpointsMenu(bool on);        // 0x4cded0
 	void updateCheckState();                    // 0x4cd420
 	void relayoutForWindow();
@@ -162,4 +176,8 @@ public:
 	bool processUINodesTouch(int phase, ax::PointerEvent* event);                              // :85622
 	void queueButton(int button, bool down, bool player2);   // GJBaseGameLayer::queueButton (:438352), applied by the layer
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/UILayer.inc>
+#endif
 };

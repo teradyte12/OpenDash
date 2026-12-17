@@ -53,14 +53,13 @@ std::string GameToolbox::getBasePostString()
 	return out;
 }
 
-int GameToolbox::accountID() { return kAccountsEnabled ? GameManager::getInstance()->get<int>("acc_id") : 0; }
-int GameToolbox::accountUserID() { return kAccountsEnabled ? GameManager::getInstance()->get<int>("acc_user") : 0; }
-std::string GameToolbox::accountName() { return kAccountsEnabled ? GameManager::getInstance()->get<std::string>("acc_name") : std::string(); }
-std::string GameToolbox::accountGJP2() { return kAccountsEnabled ? GameManager::getInstance()->get<std::string>("acc_gjp2") : std::string(); }
+int GameToolbox::accountID() { return GameManager::getInstance()->get<int>("acc_id"); }
+int GameToolbox::accountUserID() { return GameManager::getInstance()->get<int>("acc_user"); }
+std::string GameToolbox::accountName() { return GameManager::getInstance()->get<std::string>("acc_name"); }
+std::string GameToolbox::accountGJP2() { return GameManager::getInstance()->get<std::string>("acc_gjp2"); }
 
 void GameToolbox::setAccount(int accountID, int userID, const std::string& name, const std::string& gjp2)
 {
-	if (!kAccountsEnabled) return;
 	auto gm = GameManager::getInstance();
 	gm->set<int>("acc_id", accountID);
 	gm->set<int>("acc_user", userID);

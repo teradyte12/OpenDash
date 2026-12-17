@@ -27,6 +27,10 @@
 #include "axmol/network/HttpResponse.h"
 #include "GJGameLevel.h"
 #include "LocalLevelManager.h"
+#include "MsvcQsort.h"
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/CCDictionary.hpp"   // GD's CCDictionary (m_onlineLevels)
+#endif
 #include "GJAccountManager.h"
 #include "GameManager.h"
 #include "LevelTools.h"
@@ -68,6 +72,23 @@ static std::map<std::string, std::string> responseToDict(std::string_view s, std
 		out[parts[i]] = parts[i + 1];
 	return out;
 }
+
+// GD LevelManagerDelegate: the two-argument forms pass type 0 on (0xd2ad0 / 0xd2ae0), the rest do nothing
+void LevelManagerDelegate::loadLevelsFinished(cocos2d::CCArray* levels, char const* key)
+{
+	loadLevelsFinished(levels, key, 0);
+}
+
+void LevelManagerDelegate::loadLevelsFailed(char const* key)
+{
+	loadLevelsFailed(key, 0);
+}
+
+void LevelManagerDelegate::loadLevelsFinished(cocos2d::CCArray*, char const*, int) {}
+
+void LevelManagerDelegate::loadLevelsFailed(char const*, int) {}
+
+void LevelManagerDelegate::setupPageInfo(std::string, char const*) {}
 
 GameLevelManager* GameLevelManager::getInstance()
 {
@@ -218,6 +239,7 @@ void GameLevelManager::handleUsersResponse(const std::string& key, const std::st
 		return;
 	}
 	StoredResult result;
+	result.pageInfo = parts[1];
 	auto info = splitStr(parts[1], ":");
 	if (info.size() > 2)
 	{
@@ -255,6 +277,7 @@ void GameLevelManager::handleListsResponse(const std::string& key, const std::st
 			storeUserName(GameToolbox::stoi(f[0]), GameToolbox::stoi(f[2]), f[1]);
 	}
 	StoredResult result;
+	result.pageInfo = parts[2];
 	auto info = splitStr(parts[2], ":");
 	if (info.size() > 2)
 	{
@@ -267,7 +290,7 @@ void GameLevelManager::handleListsResponse(const std::string& key, const std::st
 		if (rec.empty()) continue;
 		auto d = responseToDict(rec, ":");
 		auto get = [&](const char* k) { auto it = d.find(k); return it == d.end() ? std::string() : it->second; };
-		auto l = std::make_shared<GJLevelList>();
+		auto l = GJLevelList::makeShared();
 		l->listID = GameToolbox::stoi(get("1"));
 		l->name = get("2");
 		l->description = get("3");
@@ -284,6 +307,7 @@ void GameLevelManager::handleListsResponse(const std::string& key, const std::st
 			if (!id.empty()) l->levels.push_back(GameToolbox::stoi(id));
 		l->reward = GameToolbox::stoi(get("55"));
 		l->rewardCount = GameToolbox::stoi(get("56"));
+		updateSavedLevelList(*l);   // (onGetLevelListsCompleted 0x22dd90)
 		result.lists.push_back(l);
 	}
 	result.time = nowSeconds();
@@ -356,6 +380,7 @@ void GameLevelManager::handleLevelsResponse(const std::string& key, const std::s
 				MusicDownloadManager::getInstance()->storeSongInfo(SongInfo::parse(song));
 
 	StoredResult result;
+	result.pageInfo = parts[3];
 	auto info = splitStr(parts[3], ":");
 	if (info.size() > 2)
 	{
@@ -434,6 +459,7 @@ GJGameLevel* GameLevelManager::saveLevel(GJGameLevel* level)
 		if (GameStatsManager::hasCompletedLevel(level))
 			level->_normalPercent = 100.f;
 		_saved[level->_levelID] = level;
+		geodeLevelSet(false, level->_levelID, level);
 		return level;
 	}
 	GJGameLevel* old = it->second;
@@ -467,7 +493,11 @@ void GameLevelManager::mergeSavedLevel(GJGameLevel* old, GJGameLevel* level)
 	// the death tracker stays with the saved copy (a fresh download only brings the server's marker value)
 	GJGameLevel::DeathData deaths = old->_deathData;
 	if (level->_deathData.k151 != 1000) deaths.k151 = level->_deathData.k151;
+	// the local best times / points stay with the saved copy (saveFetchedLevels 0x21e400 updates the saved object)
+	std::string localTimes = std::move(old->_localBestTimes), localPoints = std::move(old->_localBestPoints);
 	*old = *level;
+	old->_localBestTimes = std::move(localTimes);
+	old->_localBestPoints = std::move(localPoints);
 	old->_deathData = deaths;
 	old->_lowDetailModeToggled = ldm;
 	old->_disableShake = noShake;
@@ -481,6 +511,7 @@ void GameLevelManager::mergeSavedLevel(GJGameLevel* old, GJGameLevel* level)
 	old->_newNormalPercent2 = newNormal2;
 	old->_attempts = attempts;
 	old->_jumps = jumps;
+	if (bestTime != old->_bestTime) old->_bestTimeCoins = level->_bestTimeCoins;
 	old->_bestTime = bestTime;
 	old->_bestPoints = bestPoints;
 	old->_levelCreator = creator;
@@ -488,7 +519,7 @@ void GameLevelManager::mergeSavedLevel(GJGameLevel* old, GJGameLevel* level)
 	delete level;
 }
 
-// GameLevelManager::updateLevelRewards (gd-ida-decomp.cpp:270691): records a completed level's completion and coins; a
+// GameLevelManager::updateLevelRewards (:270691): records a completed level's completion and coins; a
 // rated level pays any orbs still owed on its m_orbCompletion.
 void GameLevelManager::updateLevelRewards(GJGameLevel* level)
 {
@@ -643,7 +674,7 @@ void GameLevelManager::downloadLevel(int levelID, int dailyID)
 				level->_accountID = old->_accountID;
 			}
 			const bool fresh = !self->getSavedLevel(levelID) || self->getSavedLevel(levelID)->_levelString.empty();
-			// GameLevelManager download (IDA :271778-271784): a level with Low Detail objects (+408) gets its LDM (+409)
+			// GameLevelManager download (:271778-271784): a level with Low Detail objects (+408) gets its LDM (+409)
 			// switched on when the "Enable Low Detail" option (gv 0108) is set
 			if (level->_LDM && GameManager::getInstance()->getGameVariable("0108")) level->_lowDetailModeToggled = true;
 			// processOnDownloadLevelCompleted (2.2091 Android 0x858d68): the response's 7th '#' section is the level's death
@@ -841,6 +872,7 @@ GJGameLevel* GameLevelManager::saveDailyLevel(GJGameLevel* level)
 	if (it == _dailyLevels.end())
 	{
 		_dailyLevels[level->_dailyNumber] = level;
+		geodeLevelSet(true, level->_dailyNumber, level);
 		return level;
 	}
 	GJGameLevel* old = it->second;
@@ -883,7 +915,10 @@ void GameLevelManager::cleanupDailyLevels()
 			m = std::max(m, d);
 		}
 		if (drop && l->_orbCompletion < 1)
+		{
 			_dailyLevels.erase(*k);   // (the object is not deleted: a page may still show it - GD refcounts it)
+			geodeLevelRemove(true, *k);
+		}
 	}
 }
 
@@ -1051,7 +1086,7 @@ GameLevelManager::CommentResult GameLevelManager::parseCommentResponse(const std
 }
 
 // ------------------------------------------------------------------------------------------------
-// account posts, comment upload / delete / timers (2.209 0x23ac00 .. 0x23fce0; IDA 2.206 :281922 .. :266368)
+// account posts, comment upload / delete / timers (2.209 0x23ac00 .. 0x23fce0; 2.206 :281922 .. :266368)
 
 // GameToolbox::getTimeString (ChallengesPage.cpp port; 2.209 0x6fdc0, shortForm = 0)
 static std::string commentBanTimeString(int seconds)
@@ -1164,7 +1199,7 @@ bool GameLevelManager::isUploadInFlight(const std::string& key) const
 }
 
 // one comment POST (GameLevelManager::uploadComment 2.209 0x23c070); false when the key is pending. GD builds stripped
-// copies of the name and text but sends the raw name and the encoded text (IDA :281922).
+// copies of the name and text but sends the raw name and the encoded text (:281922).
 bool GameLevelManager::postComment(bool accountPost, int levelID, int percent, const std::string& text)
 {
 	auto self = GameLevelManager::getInstance();
@@ -1506,7 +1541,10 @@ static GJGameLevel* levelFromJson(const nlohmann::json& e, std::string (*dataPat
 		l->_attempts = e.value("attempts", 0);
 		l->_jumps = e.value("jumps", 0);
 		l->_bestTime = e.value("bestTime", 0);
+		l->_bestTimeCoins = e.value("bestTimeCoins", 0);   // k121
 		l->_bestPoints = e.value("bestPoints", 0);
+		l->_localBestTimes = e.value("localBestTimes", std::string());     // k109
+		l->_localBestPoints = e.value("localBestPoints", std::string());   // k110
 		l->_platformerSeed = e.value("platformerSeed", 0);
 		l->_favourite = e.value("favourite", false);
 		l->_isVerified = e.value("verified", false);
@@ -1541,6 +1579,31 @@ void GameLevelManager::loadLevelsFromDisk()
 		if (const char* key = i ? "createdFolderNames" : "folderNames"; j.contains(key) && j[key].is_object())
 			for (auto& [k, v] : j[key].items())
 				if (v.is_string()) _folderNames[i][std::atoi(k.c_str())] = v.get<std::string>();
+	if (j.contains("savedLists") && j["savedLists"].is_array())
+		for (auto& e : j["savedLists"])
+		{
+			if (!e.is_object()) continue;
+			auto l = GJLevelList::makeShared();
+			l->listID = e.value("id", 0);
+			l->name = e.value("name", std::string());
+			l->description = e.value("desc", std::string());
+			l->version = e.value("version", 0);
+			l->difficulty = e.value("difficulty", -1);
+			l->downloads = e.value("downloads", 0);
+			l->likes = e.value("likes", 0);
+			l->featured = e.value("featured", false);
+			l->uploadDate = e.value("uploaded", 0);
+			l->updateDate = e.value("updated", 0);
+			l->accountID = e.value("account", 0);
+			l->userName = e.value("user", std::string());
+			l->levels = e.value("levels", std::vector<int>());
+			l->reward = e.value("reward", 0);
+			l->rewardCount = e.value("rewardCount", 0);
+			l->favourite = e.value("favourite", false);
+			l->folder = e.value("folder", 0);
+			l->order = e.value("order", 0);
+			_savedLists.push_back(l);
+		}
 	if (j.contains("levels") && j["levels"].is_array())
 	for (auto& e : j["levels"])
 		if (GJGameLevel* l = levelFromJson(e, savedLevelDataPath)) _saved[l->_levelID] = l;
@@ -1553,6 +1616,8 @@ void GameLevelManager::loadLevelsFromDisk()
 				if (l->_dailyNumber > 0 && !_dailyLevels.contains(l->_dailyNumber)) _dailyLevels[l->_dailyNumber] = l;
 				else delete l;
 			}
+	geodeLevelsSync();
+	geodeFavoriteListsSync();
 	if (j.contains("daily") && j["daily"].is_object())
 	{
 		auto& d = j["daily"];
@@ -1629,7 +1694,10 @@ static nlohmann::json levelToJson(GJGameLevel* l, std::string (*dataPath)(const 
 		e["attempts"] = l->_attempts;
 		e["jumps"] = l->_jumps;
 		if (l->_bestTime) e["bestTime"] = l->_bestTime;
+		if (l->_bestTimeCoins) e["bestTimeCoins"] = l->_bestTimeCoins;
 		if (l->_bestPoints) e["bestPoints"] = l->_bestPoints;
+		if (!l->_localBestTimes.empty()) e["localBestTimes"] = l->_localBestTimes;
+		if (!l->_localBestPoints.empty()) e["localBestPoints"] = l->_localBestPoints;
 		if (l->_platformerSeed) e["platformerSeed"] = l->_platformerSeed;
 		e["favourite"] = l->_favourite;
 		if (l->_isVerified) e["verified"] = true;
@@ -1653,8 +1721,10 @@ void GameLevelManager::saveLevelsToDisk()
 	nlohmann::json levels = nlohmann::json::array();
 	for (auto& [id, l] : _saved)
 	{
-		// only what the player kept: downloaded, played or marked levels (purgeUnusedLevels :~)
-		if (l->_levelString.empty() && l->_normalPercent <= 0.f && !l->_favourite && DeathTracker::isEmpty(l))
+		// listings only seen in a browser are not stored; a level with data, progress (as deleteLevel 0x21c870 keeps
+		// it), a favourite mark or death markers is
+		if (l->_levelString.empty() && l->_normalPercent <= 0.f && l->_practicePercent <= 0 && l->_bestTime <= 0
+			&& l->_bestPoints == 0 && !l->_favourite && DeathTracker::isEmpty(l))
 			continue;
 		levels.push_back(levelToJson(l, savedLevelDataPath));
 	}
@@ -1665,7 +1735,15 @@ void GameLevelManager::saveLevelsToDisk()
 	nlohmann::json users = nlohmann::json::array();
 	for (auto& [u, v] : _userNames)
 		users.push_back({{"u", u}, {"a", v.first}, {"n", v.second}});
+	nlohmann::json savedLists = nlohmann::json::array();
+	for (const auto& l : _savedLists)
+		savedLists.push_back({{"id", l->listID}, {"name", l->name}, {"desc", l->description}, {"version", l->version},
+			{"difficulty", l->difficulty}, {"downloads", l->downloads}, {"likes", l->likes}, {"featured", l->featured},
+			{"uploaded", l->uploadDate}, {"updated", l->updateDate}, {"account", l->accountID}, {"user", l->userName},
+			{"levels", l->levels}, {"reward", l->reward}, {"rewardCount", l->rewardCount}, {"favourite", l->favourite},
+			{"folder", l->folder}, {"order", l->order}});
 	nlohmann::json root;
+	root["savedLists"] = std::move(savedLists);
 	root["levels"] = std::move(levels);
 	root["users"] = std::move(users);
 	root["dailyLevels"] = std::move(dailyLevels);
@@ -1709,7 +1787,7 @@ std::string GameLevelManager::encodeDescription(const std::string& raw)
 }
 
 // GameLevelManager::getSavedLevels: downloaded online levels, highest level order first
-std::vector<GJGameLevel*> GameLevelManager::getSavedLevels(bool favouritesOnly, int folder) const
+std::vector<GJGameLevel*> GameLevelManager::getSavedLevelsVector(bool favouritesOnly, int folder) const
 {
 	std::vector<GJGameLevel*> out;
 	for (auto& [id, l] : _saved)
@@ -1723,14 +1801,31 @@ std::vector<GJGameLevel*> GameLevelManager::getSavedLevels(bool favouritesOnly, 
 	return out;
 }
 
-// LevelInfoLayer::onDelete (:247710) -> GameLevelManager::deleteLevel: the downloaded copy goes
-void GameLevelManager::deleteSavedLevel(int levelID)
+// GameLevelManager::deleteLevel (0x21c870), an online level: the stored copy (the daily one when it has a daily id)
+// keeps its entry, without its data or death markers, when it has progress (percent, practice percent, best time or
+// points) or is a favorite; otherwise the entry goes
+void GameLevelManager::deleteSavedLevel(int levelID, int dailyID)
 {
-	if (GJGameLevel* l = getSavedLevel(levelID))
+	auto& store = dailyID > 0 ? _dailyLevels : _saved;
+	auto it = store.find(dailyID > 0 ? dailyID : levelID);
+	if (it != store.end())
 	{
-		l->_levelString.clear();
-		l->_favourite = false;
-		l->_folder = 0;
+		GJGameLevel* l = it->second;
+		const std::string dataFile = dailyID > 0 ? dailyLevelDataPath(l) : savedLevelDataPath(l);
+		ax::FileUtils::getInstance()->removeFile(dataFile);
+		s_dataWritten.erase(dataFile);
+		if (l->_normalPercent > 0 || l->_practicePercent > 0 || l->_bestTime > 0 || l->_bestPoints != 0 || l->_favourite)
+		{
+			l->_levelString.clear();
+			l->_deathData.markerCells.clear();
+			l->_deathData.dirty = false;
+		}
+		else
+		{
+			const int key = it->first;
+			store.erase(it);
+			geodeLevelRemove(dailyID > 0, key);
+		}
 	}
 	saveLevelsToDisk();
 }
@@ -1834,6 +1929,7 @@ GJGameLevel* GameLevelManager::getMainLevel(int levelID, bool dontGetLevelString
 		controlsFromJson(fresh, p->second.controls);
 	}
 	_mainLevels[levelID] = fresh;
+	geodeMainLevelsSync();
 	return fresh;
 }
 
@@ -1935,7 +2031,10 @@ namespace
 		l->_orbCompletion = lvInt(d, "k71");
 		l->_newNormalPercent2 = lvInt(d, "k90");
 		l->_bestTime = lvInt(d, "k107");
+		l->_bestTimeCoins = lvInt(d, "k121");
 		l->_bestPoints = lvInt(d, "k108");
+		l->_localBestTimes = lvStr(d, "k109");
+		l->_localBestPoints = lvStr(d, "k110");
 		l->_platformerSeed = lvInt(d, "k111");
 		l->_favourite = lvBool(d, "k82");
 		l->_isVerified = lvBool(d, "k14");
@@ -2045,6 +2144,7 @@ void GameLevelManager::loadCloudLevels(const GameToolbox::GDNode& root)
 				{
 					winner = remote.release();
 					_saved[winner->_levelID] = winner;
+					geodeLevelSet(false, winner->_levelID, winner);
 				}
 			}
 			if (winner->_normalPercent > 99.f)
@@ -2258,12 +2358,13 @@ GJGameLevel* GameLevelManager::createNewLevel()
 	}
 	auto& v = llm->localLevels();
 	v.insert(v.begin(), level);
+	llm->geodeSync();
 	return level;
 }
 
 std::shared_ptr<GJLevelList> GameLevelManager::createNewLocalList()
 {
-	auto list = std::make_shared<GJLevelList>();
+	auto list = GJLevelList::makeShared();
 	list->listType = 2;
 	list->userName = GameManager::getInstance()->get<std::string>("playerName");
 	list->accountID = GJAccountManager::sharedState()->getAccountID();
@@ -2279,10 +2380,147 @@ std::shared_ptr<GJLevelList> GameLevelManager::createNewLocalList()
 		}
 	}
 	lists.insert(lists.begin(), list);
+	LocalLevelManager::sharedState()->geodeSync();
 	return list;
 }
 
 void GameLevelManager::deleteLevel(GJGameLevel* level)
 {
-	if (level && level->_levelType == 2) LocalLevelManager::sharedState()->removeLevel(level);
+	if (!level)
+		return;
+	if (level->_levelType == 2)
+		LocalLevelManager::sharedState()->removeLevel(level);
+	else
+		deleteSavedLevel(level->_levelID, level->_dailyNumber);
+}
+
+// the list under its id: the same id replaces the saved one in place
+void GameLevelManager::saveLevelList(const std::shared_ptr<GJLevelList>& list)
+{
+	auto it = std::find_if(_savedLists.begin(), _savedLists.end(), [&](const auto& l) { return l->listID == list->listID; });
+	if (it != _savedLists.end())
+		*it = list;
+	else
+		_savedLists.push_back(list);
+	geodeFavoriteListsSync();
+	saveLevelsToDisk();
+}
+
+// a created list (levelType 2) leaves the local lists, any other one the saved lists
+void GameLevelManager::deleteLevelList(GJLevelList* list)
+{
+	if (!list)
+		return;
+	if (list->listType == 2)
+	{
+		auto& local = LocalLevelManager::sharedState()->localLists();
+		std::erase_if(local, [&](const auto& l) { return l.get() == list; });
+		LocalLevelManager::sharedState()->geodeSync();
+		return;
+	}
+	const int id = list->listID;   // (list may be one of the handles erased)
+	std::erase_if(_savedLists, [&](const auto& l) { return l->listID == id; });
+	geodeFavoriteListsSync();
+	saveLevelsToDisk();
+}
+
+// the saved lists of the folder (all when it is 0 or less), the highest list order first
+std::vector<std::shared_ptr<GJLevelList>> GameLevelManager::getSavedLevelLists(int folder) const
+{
+	std::vector<std::shared_ptr<GJLevelList>> out;
+	for (const auto& l : _savedLists)
+		if (folder <= 0 || l->folder == folder)
+			out.push_back(l);
+	// qsort with 0x2190b0: m_listOrder descending, the difference taken through float
+	msvcQsort(out, [](const auto& a, const auto& b) { return (int)((float)b->order - (float)a->order); });
+	return out;
+}
+
+// a saved list with this id takes the fresh copy's server fields
+void GameLevelManager::updateSavedLevelList(const GJLevelList& list)
+{
+	auto it = std::find_if(_savedLists.begin(), _savedLists.end(), [&](const auto& l) { return l->listID == list.listID; });
+	if (it == _savedLists.end() || it->get() == &list)
+		return;
+	GJLevelList& saved = **it;
+	saved.version = list.version;
+	saved.downloads = list.downloads;
+	saved.likes = list.likes;
+	saved.difficulty = list.difficulty;
+	saved.accountID = list.accountID;
+	saved.featured = list.featured;
+	saved.userName = list.userName;
+	saved.name = list.name;
+	saved.description = list.description;
+	saved.uploadDate = list.uploadDate;
+	saved.updateDate = list.updateDate;
+	saved.levels = list.levels;
+}
+
+#ifdef OD_GEODE_HOST
+namespace
+{
+	cocos2d::CCDictionary* geodeLevelDict(GDArrayRef& ref)
+	{
+		if (!ref.array)
+		{
+			auto dict = cocos2d::CCDictionary::create();
+			dict->retain();
+			ref.array = dict;
+		}
+		return static_cast<cocos2d::CCDictionary*>(ref.array);
+	}
+}
+#endif
+
+void GameLevelManager::geodeLevelsSync()
+{
+#ifdef OD_GEODE_HOST
+	auto fill = [](GDArrayRef& ref, const std::map<int, GJGameLevel*>& levels) {
+		auto dict = geodeLevelDict(ref);
+		dict->removeAllObjects();
+		for (auto& [key, level] : levels) dict->setObject(level, std::to_string(key));
+	};
+	fill(_gdOnlineLevels, _saved);
+	fill(_gdDailyLevels, _dailyLevels);
+#endif
+}
+
+void GameLevelManager::geodeMainLevelsSync(bool create)
+{
+#ifdef OD_GEODE_HOST
+	if (!create && !_gdMainLevels.array)
+		return;
+	std::vector<std::pair<std::string, ax::Object*>> game;
+	for (auto& [id, level] : _mainLevels)
+		game.emplace_back(std::to_string(id), level);
+	gdMirrorDict<cocos2d::CCDictionary>(_gdMainLevels, game);
+#endif
+}
+
+void GameLevelManager::geodeFavoriteListsSync(bool create)
+{
+#ifdef OD_GEODE_HOST
+	if (!create && !_gdFavoriteLists.array)
+		return;
+	std::vector<std::pair<std::string, ax::Object*>> game;
+	for (auto& list : _savedLists)
+		if (list)
+			game.emplace_back(std::to_string(list->listID), list.get());
+	gdMirrorDict<cocos2d::CCDictionary>(_gdFavoriteLists, game);
+#endif
+}
+
+void GameLevelManager::geodeLevelSet(bool daily, int key, GJGameLevel* level)
+{
+#ifdef OD_GEODE_HOST
+	geodeLevelDict(daily ? _gdDailyLevels : _gdOnlineLevels)->setObject(level, std::to_string(key));
+#endif
+}
+
+void GameLevelManager::geodeLevelRemove(bool daily, int key)
+{
+#ifdef OD_GEODE_HOST
+	geodeLevelDict(daily ? _gdDailyLevels : _gdOnlineLevels)->removeObjectForKey(std::to_string(key));
+#endif
 }

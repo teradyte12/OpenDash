@@ -28,7 +28,7 @@ public:
 	static ax::Scene* scene();
 	static LeaderboardsLayer* create(int type, int stat);
 
-	bool init(int type, int stat);
+	OD_HOOKABLE bool init(int type, int stat);
 	~LeaderboardsLayer() override;
 	void onExit() override;
 
@@ -62,4 +62,8 @@ private:
 	std::vector<std::pair<ButtonSprite*, MenuItemSpriteExtra*>> _statButtons;
 
 	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LeaderboardsLayer.inc>
+#endif
 };

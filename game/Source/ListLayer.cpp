@@ -10,7 +10,7 @@ using namespace ax;
 ListLayer* ListLayer::create(Node* list, const char* title, Color32 color, Vec2 size, int mode)
 {
 	auto layer = new (std::nothrow) ListLayer();
-	if (layer && layer->init(list, title, color, size, mode))
+	if (layer && layer->init(list, title, color, size.x, size.y, mode))
 	{
 		layer->autorelease();
 		return layer;
@@ -20,13 +20,12 @@ ListLayer* ListLayer::create(Node* list, const char* title, Color32 color, Vec2 
 }
 
 // GJListLayer::init (0x38dcc0)
-bool ListLayer::init(Node* list, const char* title, Color32 color, Vec2 size, int mode)
+bool ListLayer::init(Node* list, const char* title, Color32 color, float width, float height, int mode)
 {
-	if (!initWithColor(color, size.x, size.y))
+	if (!initWithColor(color, width, height))
 		return false;
 
-	const float width = size.x;
-	const float height = size.y;
+	const Vec2 size(width, height);
 	const bool sideways = mode == 1;
 
 	const char* bottomFrame = sideways ? "GJ_table_side_001.png" : "GJ_table_bottom_001.png";
@@ -97,8 +96,15 @@ bool ListLayer::init(Node* list, const char* title, Color32 color, Vec2 size, in
 		// (an Axmol list view needs its size and place given: GD's BoomListView carries its own)
 		list->setContentSize(size);
 		list->setPosition(size * 0.5f);
+		_listView = list;
+		list->retain();
 		addChild(list, 6);
 		list->setTag(9);
 	}
 	return true;
+}
+
+ListLayer::~ListLayer()
+{
+	AX_SAFE_RELEASE(_listView);
 }

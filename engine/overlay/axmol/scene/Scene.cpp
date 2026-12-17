@@ -226,7 +226,11 @@ void Scene::render(Renderer* renderer, const Mat4& eyeTransform, const Mat4* eye
         // clear background with max depth
         camera->clearBackground();
         // visit the scene
-        visit(renderer, transform, 0);
+#ifdef OD_GEODE_HOST
+        odVisitRoot(this, renderer, transform, 0);
+#else
+        axVisit(renderer, transform, 0);
+#endif
 #if defined(AX_ENABLE_NAVMESH)
         if (_navMesh)
             _navMesh->debugDraw(renderer);
@@ -282,13 +286,21 @@ void Scene::render(Renderer* renderer, const Mat4& eyeTransform, const Mat4* eye
     Camera::_visitingCamera = nullptr;
 }
 
-void Scene::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
+void Scene::axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
 {
-    Node::visit(renderer, parentTransform, parentFlags);
+    Node::axVisit(renderer, parentTransform, parentFlags);
 }
 
 void Scene::visit()
 {
+#ifdef OD_GEODE_HOST
+    // (the running scene's visit from render(): its cameras are set up there)
+    if (s_odVisitCtx.node == this)
+    {
+        Node::visit();
+        return;
+    }
+#endif
     const auto eyeTransform = Mat4::identity;
 
     for (const auto& camera : getCameras())

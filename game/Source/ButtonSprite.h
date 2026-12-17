@@ -17,9 +17,10 @@ namespace ax
 	}
 }
 
-// GD ButtonSprite (CCSprite subclass, 0x2c8 bytes in 2.2091). Field names follow the GeometryDash.bro layout.
+// GD ButtonSprite (CCSprite subclass, 0x2c8 bytes in 2.2091).
 class ButtonSprite : public ax::Sprite
 {
+public:   // GD's fields (mods read them)
 	int m_mode = 0;                         // 0x258: 1 = text button, 0 = sprite button
 	float m_width = 0.f;                    // 0x25c
 	float m_minWidth = 0.f;                 // 0x260
@@ -79,4 +80,8 @@ public:
 	void setColor(ax::Color32 color);
 	void updateSpriteBGSize();
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ButtonSprite.inc>
+#endif
 };

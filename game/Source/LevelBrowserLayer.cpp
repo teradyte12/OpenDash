@@ -1,4 +1,7 @@
 #include "LevelBrowserLayer.h"
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/CCArray.hpp"   // GD's CCArray (setupLevelBrowserGD)
+#endif
 #include "WindowLayout.h"
 #include "RewardUnlockLayer.h"
 #include "GetGJRewards.h"
@@ -32,16 +35,19 @@
 #include "GJMapPack.h"
 #include "LevelCell.h"
 #include "MapPackCell.h"
+#include "InfoLayer.h"
 #include "OnlineCells.h"
 #include "SetIDPopup.h"
 #include "GJUserScore.h"
 #include "AlertLayer.h"
 #include "RatePopups.h"
+#include "MusicDownloadManager.h"
 #include "TextArea.h"
 #include "ProfilePage.h"
 #include "LoadingCircle.h"
 #include "MenuItemSpriteExtra.h"
 #include "OnlineUI.h"
+#include "GDTextInput.h"
 #include "axmol/2d/Label.h"
 #include "axmol/2d/Layer.h"
 #include "axmol/2d/Sprite.h"
@@ -60,6 +66,17 @@
 #include "axmol/ui/Scale9Sprite.h"
 
 USING_NS_AX;
+
+// the LevelCell a list item holds (setupLevelBrowser wraps each one)
+static LevelCell* levelCellOf(Node* item)
+{
+	if (!item)
+		return nullptr;
+	for (Node* child : item->getChildren())
+		if (auto* cell = dynamic_cast<LevelCell*>(child))
+			return cell;
+	return nullptr;
+}
 
 // LevelBrowserLayer::scene (2.2091): a scene holding the browser for this search
 ax::Scene* LevelBrowserLayer::scene(GJSearchObject* search)
@@ -86,7 +103,7 @@ LevelBrowserLayer* LevelBrowserLayer::createForList(const std::shared_ptr<GJLeve
 {
 	auto ret = new (std::nothrow) LevelBrowserLayer();
 	ret->_levelList = list;
-	if (ret->init(GJSearchObject::create((SearchType)25, std::to_string(list->listID))))
+	if (ret->initList())
 	{
 		ret->autorelease();
 		return ret;
@@ -119,9 +136,10 @@ std::string LevelBrowserLayer::getSearchTitle(GJSearchObject* search)
 	switch (search->_screenID)
 	{
 	case kGJSearchTypeSavedLevels: return folderTitle("Saved Levels", search, false);
-	case kGJSearchTypeFavouriteLevels: return "Favorite Levels";
+	case kGJSearchTypeFavouriteLevels: return folderTitle("Favorite Levels", search, false);
 	case kGJSearchTypeMyLevels: return folderTitle("My Levels", search, true);
 	case (SearchType)0x66: return folderTitle("My Lists", search, false);
+	case (SearchType)0x67: return folderTitle("Favorite Lists", search, false);
 	case kGJSearchTypeMapPack: return "Map Packs";
 	case kGJSearchTypeUsers: return "Find Users";
 	case kGJSearchTypeFeatured:
@@ -134,9 +152,57 @@ std::string LevelBrowserLayer::getSearchTitle(GJSearchObject* search)
 	case kGJSearchTypeType32:
 	case kGJSearchTypeType33:
 	case kGJSearchTypeType34: return " ";
-	case (SearchType)25: return "";
+	case (SearchType)25:
+	case (SearchType)26: return " ";
 	default: return search->_searchMode == 1 ? "Online Lists" : "Online Levels";
 	}
+}
+
+// GJListLayer::init (0x38dcc0), type 1: the top and bottom are side sprites turned 90 degrees, with four corners
+static LayerColor* createListFrameLayer(Node* list, const std::string& title, Color32 color, float w, float h)
+{
+	auto layer = LayerColor::create(color, w, h);
+	auto bottom = Sprite::createWithSpriteFrameName("GJ_table_side_001.png");
+	bottom->setPosition({w * 0.5f, -10.f});
+	layer->addChild(bottom, 10);
+	auto top = Sprite::createWithSpriteFrameName("GJ_table_side_001.png");
+	top->setPosition({w * 0.5f, (h - 5.f) + 20.f});
+	top->setAnchorPoint({0.5f, 0.5f});
+	layer->addChild(top, 10);
+	top->setScaleY((w - 2.f) / top->getTextureRect().size.height);
+	top->setRotation(90.f);
+	top->setPosition({w * 0.5f, (h - 14.f) + 20.f});
+	bottom->setScaleY((w - 2.f) / bottom->getTextureRect().size.height);
+	bottom->setRotation(-90.f);
+	bottom->setPosition({w * 0.5f, -6.f});
+	// top-left, top-right, bottom-left, bottom-right
+	const Vec2 corners[4] = {{-5.f, h + 6.f}, {w + 5.f, h + 6.f}, {-5.f, -6.f}, {w + 5.f, -6.f}};
+	for (int i = 0; i < 4; i++)
+	{
+		auto corner = Sprite::createWithSpriteFrameName("GJ_table_corner_001.png");
+		layer->addChild(corner, 11);
+		corner->setPosition(corners[i]);
+		corner->setFlippedX(i == 1 || i == 3);
+		corner->setFlippedY(i >= 2);
+	}
+	auto left = Sprite::createWithSpriteFrameName("GJ_table_side_001.png");
+	left->setAnchorPoint({0.f, 0.f});
+	layer->addChild(left, 9);
+	left->setPosition({-20.f, 1.f});
+	left->setScaleY((h - 2.f) / left->getTextureRect().size.height);
+	auto right = Sprite::createWithSpriteFrameName("GJ_table_side_001.png");
+	right->setAnchorPoint({1.f, 0.f});
+	layer->addChild(right, 9);
+	right->setPosition({w + 20.f, 1.f});
+	right->setScaleY(left->getScaleY());
+	right->setFlippedX(true);
+	auto label = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), title);
+	layer->addChild(label, 11);
+	GameToolbox::limitLabelWidth(label, 280.f, 0.8f, 0.f);
+	label->setPosition(top->getPosition() + Vec2(0.f, 3.f));
+	if (list)
+		layer->addChild(list, 6);
+	return layer;
 }
 
 // GJListLayer::init (:340867-341058): the brown 356 x h table with the top/bottom/side frame sprites
@@ -172,9 +238,17 @@ static LayerColor* createListLayer(Node* list, const std::string& title, Color32
 	return layer;
 }
 
+// a search's browser; the list page (createForList) has its own initList. (Clearing the list also keeps init from
+// being a bare jump to initBrowser, which a hook on init would follow.)
 bool LevelBrowserLayer::init(GJSearchObject* search)
 {
-	if (!ax::Node::init())
+	_levelList.reset();
+	return initBrowser(search);
+}
+
+bool LevelBrowserLayer::initBrowser(GJSearchObject* search)
+{
+	if (!ax::Layer::init())
 		return false;
 	_searchObject = search;
 	_searchObject->retain();
@@ -217,7 +291,7 @@ bool LevelBrowserLayer::init(GJSearchObject* search)
 	pageSpr->addChild(_pageLabel, 1);
 	_pageLabel->setPosition({pageSpr->getContentSize().width * 0.5f, pageSpr->getContentSize().height * 0.5f + 1.f});
 	pageSpr->setScale(0.7f);
-	_pageBtn = OnlineUI::item(pageSpr, [this](Node*) { onGoToPage(); });
+	_pageBtn = OnlineUI::item(pageSpr, [this](Node* sender) { onGoToPage(static_cast<ax::Object*>(sender)); });
 	_pageBtn->setSizeMult(1.2f);
 	menu->addChild(_pageBtn);
 	_pageBtn->setPosition(OnlineUI::toMenu(menu, {sR - 24.f + 1.f, arrowsY + 122.f}));
@@ -231,18 +305,19 @@ bool LevelBrowserLayer::init(GJSearchObject* search)
 	const float H2 = H * 0.5f;
 
 	// the folder button (+0x2c0), 35 under the page button: only the local screens reach this part of init
-	if (search->isLevelSearchObject() && (localScreen || type == 99 || type == 100))
+	if (search->isLevelSearchObject() && (localScreen || type == 99 || type == 100 || type == 103))
 	{
 		auto spr = Sprite::createWithSpriteFrameName("gj_folderBtn_001.png");
 		_folderLabel = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "0");
 		spr->addChild(_folderLabel, 1);
 		_folderLabel->setPosition({spr->getContentSize().width * 0.5f, spr->getContentSize().height * 0.5f + 0.5f});
 		auto folder = OnlineUI::item(spr, [this](Node*) { onGoToFolder(); });
+		_folderBtn = folder;
 		menu->addChild(folder);
 		folder->setPosition(_pageBtn->getPosition() + Vec2(0.f, -35.f));
 	}
 
-	if (localScreen || type == 99 || type == 100)
+	if (localScreen || type == 99 || type == 100 || type == 103)
 	{
 		// last page (+0x278): two GJ_arrow_02 at 0.4 (the child at (15, 0) from the parent's origin), page button + (-2, -65)
 		auto last = Sprite::createWithSpriteFrameName("GJ_arrow_02_001.png");
@@ -267,95 +342,80 @@ bool LevelBrowserLayer::init(GJSearchObject* search)
 		_clearSearchBtn->setVisible(false);
 	}
 
-	// the selection strip (+0x2c8)
-	if (type == 98)
-	{
-		auto smenu = GDMenu::create();
-		addChild(smenu, 2);
-		smenu->setPosition(Vec2::zero);
-		_strip = std::make_unique<GJSelectionStrip>(smenu, this, Vec2(W * 0.5f - 150.f, H * 0.5f - 121.5f), 0.715f,
-			[this](Node*) { onSelectAll(); });
-		_strip->addCountLabel(27.f, 10);
-		_strip->addSelectionButton(_strip->addButton("threadBtn_export_001.png", 53.f, [this](Node*) { onExportSelected(); }, 1.4f));
-		auto del = _strip->addButton("threadBtn_delete_001.png", 79.f, [this](Node*) { onDeleteSelected(); }, 1.2f);
-		del->setTag(5);
-		_strip->addSelectionButton(del);
-		_strip->update(0);
-		auto listener = EventListenerCustom::create("LevelSelectionChangedNotification", [this](EventCustom*) { updateSelection(); });
-		_eventDispatcher->addEventListenerWithSceneGraphPriority(listener, this);
-		// LevelsImportedNotification: a restored backup
-		_eventDispatcher->addEventListenerWithSceneGraphPriority(
-			EventListenerCustom::create("LevelsImportedNotification", [this](EventCustom*) { loadPage(_searchObject); }), this);
-	}
-
-	// loading circle (:258003-258013), hidden until a page loads
+	// loading circle (init 0x3e2000: after the page arrows), hidden until a page loads
 	_loading = LoadingCircle::create();
 	addChild(_loading, 105);
 	_loading->setVisible(false);
 
-	// "%i to %i of %i" (:258014-258031)
+	// m_countText: "%i to %i of %i"
 	_countLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), " ");
 	addChild(_countLabel);
 	_countLabel->setAnchorPoint({1.f, 1.f});
 	_countLabel->setPosition({sR - 7.f, sT - 3.f});
 	_countLabel->setScale(0.6f);
 
-	// "No Internet connection!" (:258032-258051)
-	auto noInternet = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "No Internet connection!", TextHAlignment::CENTER);
-	noInternet->setAnchorPoint({0.5f, 1.f});
+	// m_noInternet (init 0x3e2b4a): a TextArea at scale 0.6
+	auto noInternet = TextArea::create("No <cg>Internet</c> connection!", "bigFont.fnt", 1.f, 600.f, {0.5f, 1.f}, 20.f);
 	noInternet->setPosition({W / 2, H / 2 + 10.f});
-	noInternet->setOpacity((uint8_t)(0.6f * 255));
+	noInternet->setScale(0.6f);
 	addChild(noInternet, 2);
 	noInternet->setVisible(false);
 	_noInternet = noInternet;
 
-	// featured / hall of fame banner (:258052-258088)
-	if (search->_screenID == kGJSearchTypeFeatured || search->_screenID == kGJSearchTypeFeaturedGDW)
+	// the header: the safe's label 13 right of centre, or the featured / top lists / weekly / bonus label, z 2
 	{
-		auto banner = Sprite::createWithSpriteFrameName(search->_searchMode == 1 ? "topListsLabel_001.png" : "featuredLabel_001.png");
-		banner->setPosition({W / 2, H / 2 + 110.f + 24.f});
-		addChild(banner, 2);
-	}
-	else if (safeScreen)
-	{
-		// 2.2091 init: theSafeLabel_001 at (W / 2 + 13, H / 2 + 110 + 24), z 2
-		auto banner = Sprite::createWithSpriteFrameName("theSafeLabel_001.png");
-		addChild(banner, 2);
-		banner->setPosition({W / 2 + 13.f, H / 2 + 110.f + 24.f});
-	}
-
-	// refresh (:258296-258322): bottom-right, shown once a page is in
-	if (_levelList)
-	{
-		auto rmenu = GDMenu::create();
-		addChild(rmenu, 2);
-		_refreshBtn = OnlineUI::item("GJ_updateBtn_001.png", [this](Node*) { onRefresh(); });
-		rmenu->addChild(_refreshBtn);
-		_refreshBtn->setVisible(false);
-		setupListHeader();
-	}
-	else
-	{
-		auto rmenu = GDMenu::create();
-		addChild(rmenu, 2);
-		auto spr = Sprite::createWithSpriteFrameName("GJ_updateBtn_001.png");
-		_refreshBtn = OnlineUI::item(spr, [this](Node*) { onRefresh(); });
-		rmenu->addChild(_refreshBtn);
-		_refreshBtn->setVisible(false);
-		const float off = spr->getContentSize().width * 0.5f + 4.f;
-		_refreshBtn->setPosition(OnlineUI::toMenu(rmenu, {sR - off, sB + off}));
+		const char* header = nullptr;
+		float headerX = W / 2;
+		if (safeScreen)
+		{
+			header = "theSafeLabel_001.png";
+			headerX = W / 2 + 13.f;
+		}
+		else if (type == 6 && search->_searchMode == 1)
+			header = "topListsLabel_001.png";
+		else if (type == 6 || type == 17)
+			header = "featuredLabel_001.png";
+		else if (type == 28)
+			header = "weeklyLevelsLabel_001.png";
+		else if (type == 29)
+			header = "bonusLevelsLabel_001.png";
+		if (header)
+		{
+			auto banner = Sprite::createWithSpriteFrameName(header);
+			addChild(banner, 2);
+			banner->setPosition({headerX, H / 2 + 110.f + 24.f});
+		}
 	}
 
-	// The local branch of init: New at the bottom-right corner, the others around it. No info button on this branch.
+	// the selection strip (+0x2c8): My Levels, Saved and Favorites; export only on My Levels
+	if (type == 98 || type == 99 || type == 100)
+	{
+		auto smenu = GDMenu::create();
+		addChild(smenu, 2);   // init 0x3e2000: stays at the centre
+		_strip = std::make_unique<GJSelectionStrip>(smenu, this, Vec2(W * 0.5f - 150.f, H * 0.5f - 121.5f), 0.715f,
+			[this](Node*) { onSelectAll(); });
+		_strip->addCountLabel(27.f, 10);
+		if (type == 98)
+			_strip->addSelectionButton(_strip->addButton("threadBtn_export_001.png", 53.f, [this](Node*) { onExportSelected(); }, 1.4f));
+		auto del = _strip->addButton("threadBtn_delete_001.png", type == 98 ? 79.f : 53.f, [this](Node*) { onDeleteSelected(); }, 1.2f);
+		del->setTag(5);
+		_strip->addSelectionButton(del);
+		_strip->update(0);
+		auto listener = EventListenerCustom::create("LevelSelectionChangedNotification", [this](EventCustom*) { updateSelection(); });
+		_eventDispatcher->addEventListenerWithSceneGraphPriority(listener, this);
+	}
+
 	if (localScreen)
 	{
+		// My Levels / My Lists: New at the bottom-right corner, the others around it; no info button
 		auto nmenu = GDMenu::create();
 		addChild(nmenu, 2);
 		auto spr = Sprite::createWithSpriteFrameName("GJ_newBtn_001.png");
 		auto newBtn = OnlineUI::item(spr, [this](Node*) { onNew(); });
 		nmenu->addChild(newBtn);
 		const float off = spr->getContentSize().width * 0.5f + 4.f;
-		newBtn->setPosition(OnlineUI::toMenu(nmenu, {sR - off, sB + off}));
+		// the menu sits on the corner with New at its origin (init 0x3e2000)
+		nmenu->setPosition({sR - off, sB + off});
 		auto gm = GameManager::getInstance();
 		const bool gated = gm->getGameVariable("0218") || gm->getGameVariable("0219") || gm->getGameVariable("0077");
 		auto am = GJAccountManager::sharedState();
@@ -373,6 +433,9 @@ bool LevelBrowserLayer::init(GJSearchObject* search)
 			auto backups = OnlineUI::item("GJ_manageBackupBtn_001.png", [this](Node*) { showAutoBackupPopup(_searchObject->_folder); });
 			nmenu->addChild(backups);
 			backups->setPosition(OnlineUI::toMenu(nmenu, {sL + off - 5.f, sB + off + 82.f}));
+			// LevelsImportedNotification: a restored backup
+			_eventDispatcher->addEventListenerWithSceneGraphPriority(
+				EventListenerCustom::create("LevelsImportedNotification", [this](EventCustom*) { loadPage(_searchObject); }), this);
 		}
 		if (!gated)
 		{
@@ -383,16 +446,58 @@ bool LevelBrowserLayer::init(GJSearchObject* search)
 			viewBtn->setPosition(newBtn->getPosition() + Vec2(2.f, 52.f));
 		}
 	}
+	else if (type == 99 || type == 100 || type == 103)
+	{
+		// Saved / Favorites / Favorite Lists: delete all (the others: remove all favorites) at the bottom-right corner,
+		// the levels / lists switch above it, and (not on the lists) the heart that goes to the other one at the bottom-left
+		const bool favorites = type != 99;
+		auto dmenu = GDMenu::create();
+		addChild(dmenu, 2);
+		auto spr = Sprite::createWithSpriteFrameName("GJ_deleteBtn_001.png");
+		auto delBtn = OnlineUI::item(spr, [this, favorites](Node*) { favorites ? onRemoveAllFavorites() : onDeleteAll(); });
+		dmenu->addChild(delBtn);
+		const float off = spr->getContentSize().width * 0.5f + 4.f;
+		dmenu->setPosition({sR - off, sB + off});
+		auto gm = GameManager::getInstance();
+		if (!gm->getGameVariable("0218") && !gm->getGameVariable("0219") && !gm->getGameVariable("0077"))
+		{
+			auto view = Sprite::createWithSpriteFrameName(type == 103 ? "GJ_viewLevelsBtn_001.png" : "GJ_viewListsBtn_001.png");
+			view->setScale(0.8f);
+			auto viewBtn = OnlineUI::item(view, [this](Node*) { onSavedMode(); });
+			dmenu->addChild(viewBtn);
+			viewBtn->setPosition(delBtn->getPosition() + Vec2(2.f, 52.f));
+		}
+		if (type != 103)
+		{
+			auto heart = OnlineUI::item(favorites ? "gj_heartOff_001.png" : "gj_heartOn_001.png",
+				[this, favorites](Node*) { favorites ? onSaved() : onFavorites(); });
+			heart->setSizeMult(1.1f);
+			dmenu->addChild(heart, 100);
+			heart->setPosition(OnlineUI::toMenu(dmenu, {off + 0.f, sB + off + 50.f}));
+		}
+	}
+	else if (!(type >= 100 && type <= 102) && type != 9 && type != 10 && type != 14)
+	{
+		// refresh: bottom-right, shown once a page is in
+		auto rmenu = GDMenu::create();
+		addChild(rmenu, 2);
+		auto spr = Sprite::createWithSpriteFrameName("GJ_updateBtn_001.png");
+		_refreshBtn = OnlineUI::item(spr, [this](Node*) { onRefresh(); });
+		rmenu->addChild(_refreshBtn);
+		_refreshBtn->setVisible(false);
+		const float off = spr->getContentSize().width * 0.5f + 4.f;
+		rmenu->setPosition({sR - off, sB + off});   // init 0x3e2000: the menu sits on the corner, the button at its origin
+	}
 
-	// info (:258325-258340)
-	if (!_levelList && !localScreen)
+	// info: every screen but My Levels / My Lists
+	if (!localScreen)
 	{
 		auto imenu = GDMenu::create();
 		addChild(imenu, 2);
 		auto info = OnlineUI::item("GJ_infoIcon_001.png", [this](Node*) { onInfo(); });
 		info->setSizeMult(2.f);
 		imenu->addChild(info);
-		info->setPosition(OnlineUI::toMenu(imenu, {sL + 30.f, sB + 30.f}));
+		imenu->setPosition({sL + 30.f, sB + 30.f});   // init 0x3e2000: the menu sits on the corner, the button at its origin
 	}
 
 	// the safe's mode buttons (2.2091 init 0x3e2000): vault / uncompleted / time (tags 0-2), each a FUN_14006c4d0 node
@@ -455,6 +560,9 @@ void LevelBrowserLayer::onEnter()
 {
 	Layer::onEnter();
 	GameLevelManager::getInstance()->_levelManagerDelegate = this;
+	// LevelListLayer::onEnter (0x42cee0): back on the list page, its stats again
+	if (_levelList && _listExited)
+		updateStatsArt();
 	// onEnter (:259726-259777): a local list reloads (a level may have been deleted or moved)
 	if (_list && (_searchObject->_screenID == kGJSearchTypeSavedLevels || _searchObject->_screenID == kGJSearchTypeFavouriteLevels
 		|| _searchObject->_screenID == kGJSearchTypeMyLevels))
@@ -467,6 +575,7 @@ void LevelBrowserLayer::onExit()
 	if (glm->_levelManagerDelegate == this)
 		glm->_levelManagerDelegate = nullptr;
 	Layer::onExit();
+	_listExited = true;   // LevelListLayer::onExit (0x42cf10)
 }
 
 // loadPage (:257135-257545), online path
@@ -492,11 +601,13 @@ void LevelBrowserLayer::loadPage(GJSearchObject* search)
 	// local types (loadPage :257237-257516): saved (99) / favourite (100), 10 per page; My Levels (98) = the local
 	// created levels, newest first
 	const bool myLevels = _searchObject->_screenID == kGJSearchTypeMyLevels;
-	if ((int)_searchObject->_screenID == 0x66)
+	if ((int)_searchObject->_screenID == 0x66 || (int)_searchObject->_screenID == 0x67)
 	{
-		// My Lists: +0x178, the folder when above 0 (+0x170 == folder); the same paging and search as the levels
-		auto all = LocalLevelManager::sharedState()->localLists();
-		if (_searchObject->_folder > 0)
+		// My Lists: +0x178, the folder when above 0 (+0x170 == folder). Favorite Lists: getSavedLevelLists(folder).
+		// The same paging and search as the levels
+		const bool savedLists = (int)_searchObject->_screenID == 0x67;
+		auto all = savedLists ? glm->getSavedLevelLists(_searchObject->_folder) : LocalLevelManager::sharedState()->localLists();
+		if (!savedLists && _searchObject->_folder > 0)
 			std::erase_if(all, [this](const auto& l) { return l->folder != _searchObject->_folder; });
 		_clearSearchBtn->setVisible(false);
 		if (!_searchObject->_searchQuery.empty())
@@ -525,7 +636,9 @@ void LevelBrowserLayer::loadPage(GJSearchObject* search)
 		if (all.empty())
 		{
 			const Size win = Director::getInstance()->getCanvasSize();
-			_emptyText = TextArea::create("Tap <cg>New</c> to create a <cl>list</c>!", "bigFont.fnt", 1.f, 600.f, {0.5f, 1.f}, 40.f);
+			_emptyText = TextArea::create(savedLists ? "You have not <cg>favorited</c>\nany <cl>lists</c> yet!"
+					: "Tap <cg>New</c> to create a <cl>list</c>!",
+				"bigFont.fnt", 1.f, 600.f, {0.5f, 1.f}, 40.f);
 			_emptyText->setPosition({win.width * 0.5f, win.height * 0.5f + 10.f});
 			_emptyText->setScale(0.6f);
 			addChild(_emptyText);
@@ -538,7 +651,7 @@ void LevelBrowserLayer::loadPage(GJSearchObject* search)
 		if (_clearSearchBtn) _clearSearchBtn->setVisible(false);
 		// 98: the levels of the folder when it is above 0 (+0x3dc == folder). 99 / 100: getSavedLevels(.., folder)
 		auto all = myLevels ? LocalLevelManager::sharedState()->localLevels()
-		                    : glm->getSavedLevels(_searchObject->_screenID == kGJSearchTypeFavouriteLevels, _searchObject->_folder);
+		                    : glm->getSavedLevelsVector(_searchObject->_screenID == kGJSearchTypeFavouriteLevels, _searchObject->_folder);
 		if (myLevels && _searchObject->_folder > 0)
 			std::erase_if(all, [this](GJGameLevel* l) { return l->_folder != _searchObject->_folder; });
 		GameLevelManager::StoredResult result;
@@ -590,12 +703,16 @@ void LevelBrowserLayer::loadPage(GJSearchObject* search)
 		return;
 	}
 	_loading->setVisible(true);
-	_refreshBtn->setVisible(false);
-	_prevBtn->setVisible(false);
-
-	auto next = _searchObject->clone();
-	next->_page++;
-	_nextBtn->setVisible(glm->getStoredOnlineLevels(next->getKey()) != nullptr);
+	if (_refreshBtn)
+		_refreshBtn->setVisible(false);
+	// (the list page, +0x2fc, has no page arrows)
+	if (!_listPage)
+	{
+		_prevBtn->setVisible(false);
+		auto next = _searchObject->clone();
+		next->_page++;
+		_nextBtn->setVisible(glm->getStoredOnlineLevels(next->getKey()) != nullptr);
+	}
 
 	if (auto stored = glm->getStoredOnlineLevels(key))
 	{
@@ -604,20 +721,48 @@ void LevelBrowserLayer::loadPage(GJSearchObject* search)
 	}
 	else
 	{
-		setupLevelBrowser(nullptr);
+		if (!_cached)
+			setupLevelBrowser(nullptr);
 		glm->getOnlineLevels(_searchObject);
-		_countLabel->setString(" ");
+		if (_countLabel)
+			_countLabel->setString(" ");
 	}
-	_pageBtn->setVisible(_nextBtn->isVisible() || _prevBtn->isVisible());
+	if (_pageBtn)
+		_pageBtn->setVisible(_nextBtn->isVisible() || _prevBtn->isVisible());
+}
+
+void LevelBrowserLayer::setupLevelBrowser(const GameLevelManager::StoredResult* result)
+{
+#ifdef OD_GEODE_HOST
+	_setupResult = result;
+	auto array = cocos2d::CCArray::create();
+	if (result && result->lists.empty() && result->packs.empty())
+	{
+		for (GJGameLevel* level : result->levels)
+			array->addObject(level);
+		for (auto& user : result->users)
+			array->addObject(user.get());
+	}
+	setupLevelBrowserGD(result && result->lists.empty() && result->packs.empty() ? array : nullptr);
+	array->removeAllObjects();
+#else
+	setupLevelBrowserImpl(result);
+#endif
+}
+
+// 0x3e5440
+void LevelBrowserLayer::setupLevelBrowserGD(ax::Object*)
+{
+	setupLevelBrowserImpl(_setupResult);
 }
 
 // setupLevelBrowser (:256374-256506); row height per cell type (CustomListView::getCellHeight, PC 0xab500)
-void LevelBrowserLayer::setupLevelBrowser(const GameLevelManager::StoredResult* result)
+void LevelBrowserLayer::setupLevelBrowserImpl(const GameLevelManager::StoredResult* result)
 {
 	if (_list)
 		_list->removeFromParent();
 	const Size win = Director::getInstance()->getCanvasSize();
-	const float listH = 220.f;
+	const float listH = _listHeight > 0 ? (float)_listHeight : 220.f;
 
 	auto list = ui::ListView::create();
 	list->setDirection(ui::ScrollView::Direction::VERTICAL);
@@ -628,7 +773,8 @@ void LevelBrowserLayer::setupLevelBrowser(const GameLevelManager::StoredResult* 
 	list->setContentSize({356.f, listH});
 	list->setAnchorPoint({0.f, 0.f});
 	list->setPosition({0.f, 0.f});
-	if (result)
+	// (types 25 / 26: the items are updateResultArray's, which the list page has without a result too)
+	if (result || _levelList)
 	{
 		int row = 0;
 		float cellH = 90.f;
@@ -645,7 +791,7 @@ void LevelBrowserLayer::setupLevelBrowser(const GameLevelManager::StoredResult* 
 			for (const auto& p : result->packs)
 				list->pushBackCustomItem(MapPackCell::create(p, 356.f, cellH, row++));
 		}
-		else if (_searchObject->_searchMode == 1)
+		else if (_searchObject->_searchMode == 1 || (int)_searchObject->_screenID == 0x67)
 		{
 			for (const auto& l : result->lists)
 				list->pushBackCustomItem(OnlineCells::createListCell(l, 356.f, cellH, row++));
@@ -654,12 +800,18 @@ void LevelBrowserLayer::setupLevelBrowser(const GameLevelManager::StoredResult* 
 		{
 			// My Levels (98) is list type 5 (setupLevelBrowser 2.2091 0x3e5440): 70 high rows
 			if (_searchObject->_screenID == kGJSearchTypeMyLevels) cellH = 70.f;
-			for (GJGameLevel* l : result->levels)
+			// the list page (types 25 / 26) is list type 26 / 29: compact 50 high rows numbered by list position
+			if (_levelList) cellH = 50.f;
+			for (GJGameLevel* l : _levelList ? listLevels(result) : result->levels)
 			{
-				auto cell = LevelCell::create(l, 356.f, cellH);
+				auto cell = _levelList ? LevelCell::createCompact(l, 356.f, row + 1) : LevelCell::create(l, 356.f, cellH);
 				cell->updateBGColor(row++);
 				cell->_cellAction = [this](LevelCell* c, int action) { cellPerformedAction(c, action); };
-				list->pushBackCustomItem(cell);
+				// (a TableViewCell is no ui::Widget: the list item holds it)
+				auto item = ax::ui::Widget::create();
+				item->setContentSize(cell->getContentSize());
+				item->addChild(cell);
+				list->pushBackCustomItem(item);
 			}
 		}
 		// BoomListView::init: lockList when the rows don't fill the view
@@ -667,16 +819,18 @@ void LevelBrowserLayer::setupLevelBrowser(const GameLevelManager::StoredResult* 
 			list->setBounceEnabled(false);
 		else
 		{
-			// GD 2.2091 (measured): an overflowing list starts 1 lower and stops 2 short of the end
+			// GD 2.2091: an overflowing list starts 1 lower and stops 2 short of the end
 			list->setTopPadding(1.f);
 			list->setBottomPadding(2.f);
 		}
 	}
 
 	_listView = list;
-	_list = createListLayer(list, getSearchTitle(_searchObject), {191, 114, 62, 255}, 356.f, listH);
+	const int type = (int)_searchObject->_screenID;
+	_list = (type == 25 || type == 26 ? createListFrameLayer : createListLayer)(
+		list, getSearchTitle(_searchObject), {191, 114, 62, 255}, 356.f, listH);
 	addChild(_list);
-	_list->setPosition({(win.width - 356.f) / 2, (win.height - listH) / 2 - 10.f + 5.f});
+	_list->setPosition({(win.width - 356.f) / 2, (win.height - listH) / 2 - 10.f + 5.f + _listYOffset});
 	// 2.2091 0x3e558d: CustomListView::create(..., +0x308) - a reload from FUN_1403eb550 keeps the scroll position
 	if (result && _restoreScroll)
 	{
@@ -685,109 +839,452 @@ void LevelBrowserLayer::setupLevelBrowser(const GameLevelManager::StoredResult* 
 	}
 }
 
-// LevelBrowserLayer::onGoToPage (:255533-255559) + setIDPopupClosed (:258893-258905)
-void LevelBrowserLayer::onGoToPage()
+// LevelBrowserLayer::onGoToPage (0x3e64d0): the popup reports to setIDPopupClosed
+void LevelBrowserLayer::onGoToPage(ax::Object*)
 {
-	SetIDPopup::create(_searchObject->_page + 1, 1, 1000, "Go to Page", "Go", true, 1, 60.f, [this](int value) {
-		int idx = value - 1;
-		if (_lastPage > 0 && _lastPage < idx) idx = _lastPage;   // +0x2e8
-		if (idx != _searchObject->_page)
-		{
-			auto page = _searchObject->clone();
-			page->_page = idx;
-			loadPage(page);
-		}
-	})->show();
+	if (!_searchObject)
+		return;
+	auto popup = SetIDPopup::create(_searchObject->_page + 1, 1, 1000, "Go to Page", "Go", true, 1, 60.f, nullptr);
+	popup->setTag(3);
+	popup->m_delegate = this;
+	popup->show();
 }
 
-// LevelBrowserLayer::onGoToFolder 0x3e65f0 + setIDPopupClosed (tag 4): folder 0..999 in gv 0091 (0092 for saved levels)
+// LevelBrowserLayer::setIDPopupClosed (0x3e66b0): tag 4 = the folder, any other = the page
+void LevelBrowserLayer::setIDPopupClosed(SetIDPopup* popup, int value)
+{
+	if (popup && popup->getTag() == 4)
+		goToFolder(value);
+	else
+		goToPage(value);
+}
+
+// the page branch of setIDPopupClosed: the 1-based page, at most m_lastPage (+0x2e8) when that is known
+void LevelBrowserLayer::goToPage(int value)
+{
+	int idx = value - 1;
+	if (_lastPage > 0 && _lastPage < idx) idx = _lastPage;
+	if (_searchObject && idx != _searchObject->_page)
+	{
+		auto page = _searchObject->clone();
+		page->_page = idx;
+		loadPage(page);
+	}
+}
+
+// the folder branch of setIDPopupClosed (tag 4): folder 0..999 in gv 0091 (0092 for saved levels)
+void LevelBrowserLayer::goToFolder(int value)
+{
+	if (!_searchObject)
+		return;
+	const int folder = std::clamp(value, 0, 999);
+	auto page = _searchObject->clone();
+	page->_folder = folder;
+	page->_page = 0;
+	const bool saved = page->_screenID == kGJSearchTypeSavedLevels;
+	loadPage(page);
+	GameManager::getInstance()->setIntGameVariable(saved ? "0092" : "0091", folder);
+}
+
+// LevelBrowserLayer::onGoToFolder 0x3e65f0
 void LevelBrowserLayer::onGoToFolder()
 {
-	showSetFolderPopup(_searchObject->_folder, _searchObject->_screenID == kGJSearchTypeMyLevels, "Go to Folder", [this](int value) {
-		const int folder = std::clamp(value, 0, 999);
-		auto page = _searchObject->clone();
-		page->_folder = folder;
-		page->_page = 0;
-		const bool saved = page->_screenID == kGJSearchTypeSavedLevels;
-		loadPage(page);
-		GameManager::getInstance()->setIntGameVariable(saved ? "0092" : "0091", folder);
-	});
+	showSetFolderPopup(_searchObject->_folder, _searchObject->_screenID == kGJSearchTypeMyLevels, "Go to Folder",
+	                   [this](int value) { goToFolder(value); });
 }
 
-// LevelListLayer::init, non-owned list (:724096-724174, 724285-724370, 724371-724382)
-void LevelBrowserLayer::setupListHeader()
+// LevelListLayer::init / updateStatsArt: diffIcon_%02d_btn_001 (6, 7 -> 7, 8; 8 -> 6; above 10 or below 0 -> 0),
+// diffIcon_auto_btn_001 for 0
+static std::string listFaceFrame(int difficulty)
 {
-	const Size win = Director::getInstance()->getCanvasSize();
-	const float sR = OnlineUI::screenRight(), sT = OnlineUI::screenTop(), sB = OnlineUI::screenBottom(), sL = OnlineUI::screenLeft();
+	unsigned d = (unsigned)difficulty;
+	if (d == 0)
+		return "diffIcon_auto_btn_001.png";
+	if (d > 10)
+		d = 0;
+	else if (d == 6 || d == 7)
+		d++;
+	else if (d == 8)
+		d = 6;
+	return fmt::format("diffIcon_{:02}_btn_001.png", d);
+}
+
+// LevelListLayer::init (0x42b2b0)
+bool LevelBrowserLayer::initList()
+{
+	if (!ax::Layer::init())
+		return false;
 	auto list = _levelList;
-	auto menu = GDMenu::create();
-	addChild(menu, 10);
-
-	auto name = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), list->name);
-	name->setPosition({win.width * 0.5f, sT - 20.f});
-	GameToolbox::limitLabelWidth(name, 240.f, 0.8f, 0.f);
-	addChild(name, 20);
-	auto creator = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), list->userName);
-	GameToolbox::limitLabelWidth(creator, 90.f, 0.8f, 0.f);
-	const int accountID = list->accountID;
-	auto creatorBtn = OnlineUI::item(creator, [accountID](Node*) {
-		if (accountID > 0) ProfilePage::create(accountID, false)->show();
-	});
-	menu->addChild(creatorBtn);
-	const float nameW = name->getContentSize().width * name->getScale();
-	const float creatorW = creator->getContentSize().width * creator->getScale();
-	auto face = Sprite::createWithSpriteFrameName(OnlineCells::listDifficultyFrame(list->difficulty));
-	face->setScale(0.8f);
-	const float faceW = face->getContentSize().width * face->getScale();
-	const float dx = (faceW - creatorW) * 0.5f;
-	name->setPosition(name->getPosition() + Vec2(dx, 0.f));
-	creatorBtn->setPosition(OnlineUI::toMenu(menu, name->getPosition() + Vec2(nameW * 0.5f + creatorW * 0.5f + 10.f, 0.f)));
-	addChild(face, 2);
-	face->setPosition(name->getPosition() + Vec2(-nameW * 0.5f - faceW * 0.5f - 10.f, -1.f));
-	if (list->featured)
+	const bool editMode = list->listType == 2;
+	GJSearchObject* search = nullptr;
+	if (editMode)
 	{
-		auto coin = Sprite::createWithSpriteFrameName("GJ_featuredCoin_001.png");
-		coin->setScale(0.8f);
-		addChild(coin, 1);
-		coin->setPosition(face->getPosition() + Vec2(0.f, -6.f * face->getScale()));
+		// a created list: type 26 on its levels string, a 200 high table 9 lower
+		_listHeight = 200;
+		_listYOffset = -9.f;
+		std::string ids;
+		for (int id : list->levels)
+			ids += (ids.empty() ? "" : ",") + std::to_string(id);
+		search = GJSearchObject::create((SearchType)26, ids);
 	}
+	else
+		search = GJSearchObject::create((SearchType)25, std::to_string(list->listID));
+	_searchObject = search;
+	_searchObject->retain();
 
-	// side buttons, 41 apart from the top-right corner
-	Vec2 c = OnlineUI::toMenu(menu, {sR - 25.f, sT - 25.f});
-	auto side = [&](const char* frame, std::function<void(Node*)> cb, float scale = 0.8f) {
-		auto spr = Sprite::createWithSpriteFrameName(frame);
-		spr->setScale(scale);
+	const Size win = Director::getInstance()->getCanvasSize();
+	const float W = win.width, H = win.height;
+	const float sL = OnlineUI::screenLeft(), sR = OnlineUI::screenRight(), sT = OnlineUI::screenTop();
+	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
+	const std::string goldFont = GameToolbox::getTextureString("goldFont.fnt");
+
+	_background = OnlineUI::addBackground(this, -2);
+
+	// m_buttonMenu: the back button, then the page's other buttons
+	auto backBtn = OnlineUI::item("GJ_arrow_01_001.png", [this](Node*) { onBack(); });
+	backBtn->setSizeMult(1.6f);
+	auto menu = GDMenu::create();
+	menu->addChild(backBtn);
+	addChild(menu, 1);
+	menu->setPosition({sL + 24.f, sT - 23.f});
+	_listMenu = menu;
+
+	_listDiffSprite = Sprite::createWithSpriteFrameName(listFaceFrame(list->difficulty));
+	_listFeatureSprite = Sprite::createWithSpriteFrameName("GJ_featuredCoin_001.png");
+	if (editMode)
+	{
+		// the name box: square02b_001 (rect 80) 365 x 40, (0, 56, 141), z -1
+		const Vec2 namePos{W * 0.5f, sT - 30.f};
+		auto nameBg = ui::Scale9Sprite::create(GameToolbox::getTextureString("square02b_001.png"), Rect(0, 0, 80, 80));
+		nameBg->setOpacity(255);
+		nameBg->setContentSize({365.f, 40.f});
+		addChild(nameBg, -1);
+		nameBg->setPosition(namePos);
+		nameBg->setColor({0, 56, 141});
+		if (list->version > 1 || list->uploaded)
+		{
+			auto name = Label::createWithBMFont(goldFont, list->name);
+			addChild(name, 20);
+			name->setPosition(namePos);
+		}
+		else
+		{
+			auto input = GDTextInput::create(300.f, 50.f, "List Name", "bigFont.fnt");
+			addChild(input, 18);
+			input->setTag(1002);
+			input->setPosition(namePos);
+			input->setCharLimit(25);
+			if (!list->name.empty())
+				input->setString(list->name);
+			input->setLabelPlaceholderColor({120, 170, 240, 255});
+			input->setLabelPlaceholderScale(0.7f);
+			// textChanged (0x430eb0): the text is the list's name
+			input->onTextChanged = [list](GDTextInput* in) { list->name = in->getString(); };
+		}
+	}
+	else
+	{
+		// the name, the creator 10 right of it and the face 10 left of it, centred together
+		auto name = Label::createWithBMFont(bigFont, list->name);
+		addChild(name, 20);
+		name->setPosition({W * 0.5f, sT - 20.f});
+		GameToolbox::limitLabelWidth(name, 240.f, 0.8f, 0.f);
+		auto creator = Label::createWithBMFont(goldFont, list->userName);
+		GameToolbox::limitLabelWidth(creator, 90.f, 0.8f, 0.f);
+		const float nameW = name->getContentSize().width * name->getScale();
+		const float creatorW = creator->getContentSize().width * creator->getScale();
+		const int accountID = list->accountID;
+		auto creatorBtn = OnlineUI::item(creator, [accountID](Node*) {
+			if (accountID > 0) ProfilePage::create(accountID, false)->show();   // onViewProfile 0x42f540
+		});
+		menu->addChild(creatorBtn);
+		creatorBtn->setPosition(OnlineUI::toMenu(menu, name->getPosition() + Vec2(nameW * 0.5f + creatorW * 0.5f + 10.f, 0.f)));
+		_listDiffSprite->setScale(0.8f);
+		_listFeatureSprite->setScale(0.8f);
+		const float faceW = _listDiffSprite->getContentSize().width * _listDiffSprite->getScale();
+		const float dx = -((nameW + creatorW + 10.f - faceW - 10.f) - nameW) * 0.5f;
+		name->setPosition(name->getPosition() + Vec2(dx, 0.f));
+		creatorBtn->setPosition(creatorBtn->getPosition() + Vec2(dx, 0.f));
+		addChild(_listDiffSprite, 2);
+		addChild(_listFeatureSprite, 1);
+		_listDiffSprite->setPosition(name->getPosition() + Vec2(-nameW * 0.5f - faceW * 0.5f - 10.f, -1.f));
+		_listFeatureSprite->setPosition(_listDiffSprite->getPosition() + Vec2(0.f, _listDiffSprite->getScale() * -6.f));
+	}
+	_listPage = true;
+
+	// the right-hand column, 41 apart from 25 inside the top-right corner
+	Vec2 c = OnlineUI::toMenu(menu, {sR - 25.f - 0.f, sT - 25.f});
+	auto side = [&](Sprite* spr, std::function<void(Node*)> cb, int z = 0) {
 		auto item = OnlineUI::item(spr, cb);
-		menu->addChild(item);
+		menu->addChild(item, z);
 		item->setPosition(c);
 		c += Vec2(0.f, -41.f);
 		return item;
 	};
-	_refreshBtn->removeFromParent();
-	_refreshBtn = side("GJ_updateBtn_001.png", [this](Node*) { onRefresh(); });
-	_refreshBtn->setVisible(false);
-	side("GJ_infoBtn_001.png", [list](Node*) { OnlineCells::showListInfo(*list); });
-	MenuItemSpriteExtra* like = nullptr;
-	like = side("GJ_like2Btn_001.png", [list](Node*) {
-		if (GameLevelManager::getInstance()->hasLikedItem(4, list->listID, 0))
-			return;
-		LikeItemLayer::create(4, list->listID, 0)->show();
-	});
-	side("GJ_duplicateBtn_001.png", [](Node*) {
-		AlertLayer::create("Clone List", "Create a <cl>copy</c> of this <cg>list</c>?", "NO", "YES", 300.f, nullptr, nullptr)->show();
-	});
-	auto heart = side(list->favourite ? "gj_heartOn_001.png" : "gj_heartOff_001.png", nullptr, 1.1f);
-	heart->setCallback([list, heart](Node*) {
-		list->favourite = !list->favourite;
-		heart->setSpriteFrame(list->favourite ? "gj_heartOn_001.png" : "gj_heartOff_001.png");
-	});
+	auto frame = [](const char* name, float scale) {
+		auto spr = Sprite::createWithSpriteFrameName(name);
+		spr->setScale(scale);
+		return spr;
+	};
+	if (editMode)
+	{
+		side(frame("GJ_deleteBtn_001.png", 0.8f), nullptr);   // confirmDelete 0x430340
+		auto updateSpr = frame("GJ_updateBtn_001.png", 0.8f);
+		_refreshBtn = side(updateSpr, [this](Node*) { onRefresh(); });
+		side(frame("GJ_chatBtn_001.png", 0.8f), nullptr);       // onDescription 0x42f6b0
+		side(frame("GJ_editModeBtn_001.png", 0.8f), nullptr);   // 0x42ff70: the cells' edit mode
+		// the face and coin on a plain button (onSelectIcon 0x42fb70)
+		auto plain = Sprite::createWithSpriteFrameName("GJ_plainBtn_001.png");
+		plain->addChild(_listDiffSprite, 3);
+		plain->addChild(_listFeatureSprite, 2);
+		_listDiffSprite->setPosition({plain->getContentSize().width * 0.5f, plain->getContentSize().height * 0.5f});
+		_listFeatureSprite->setPosition(_listDiffSprite->getPosition());
+		plain->setScale(0.8f);
+		side(plain, nullptr);
+		side(frame("GJ_duplicateBtn_001.png", 0.8f), [](Node*) {
+			AlertLayer::create("Clone List", "Create a <cl>copy</c> of this <cl>list</c>?", "NO", "YES", 300.f, nullptr, nullptr)->show();
+		});
+		// share (onShare 0x42fcf0), as wide as the refresh button
+		auto share = Sprite::createWithSpriteFrameName("GJ_shareBtn_001.png");
+		share->setScale(updateSpr->getContentSize().width * updateSpr->getScale() / share->getContentSize().width);
+		side(share, nullptr);
+	}
+	else
+	{
+		// (GD's refresh is onRefreshLevelList 0x42e4e0)
+		_refreshBtn = side(frame("GJ_updateBtn_001.png", 0.8f), [this](Node*) { onRefresh(); });
+		// onInfo 0x42f8d0: the list's comments
+		side(frame("GJ_infoBtn_001.png", 0.8f), [list](Node*) { InfoLayer::create(nullptr, nullptr, list)->show(); });
+		// onLike 0x42f910 -> likedItem 0x42fa00
+		_likeBtn = side(frame("GJ_like2Btn_001.png", 0.8f), [this, list](Node*) {
+			LikeItemLayer::create(4, list->listID, 0, [this, list](bool like) {
+				updateListSideButtons();
+				list->likes += like ? 1 : -1;
+				updateStatsArt();
+			})->show();
+		});
+		side(frame("GJ_duplicateBtn_001.png", 0.8f), [](Node*) {
+			AlertLayer::create("Clone List", "Create a <cl>copy</c> of this <cl>list</c>?", "NO", "YES", 300.f, nullptr, nullptr)->show();
+		});
+		// LevelListLayer::onFavorite (0x42f580): saves the list, or takes it out of the saved lists
+		auto heart = side(Sprite::createWithSpriteFrameName(list->favourite ? "gj_heartOn_001.png" : "gj_heartOff_001.png"), nullptr, 100);
+		heart->setSizeMult(1.1f);
+		heart->setCallback([list, heart](Node*) {
+			const bool was = list->favourite;
+			list->favourite = !was;
+			heart->setSpriteFrame(was ? "gj_heartOff_001.png" : "gj_heartOn_001.png");
+			if (was)
+				GameLevelManager::getInstance()->deleteLevelList(list);
+			else
+				GameLevelManager::getInstance()->saveLevelList(list);
+		});
+		// the player's own list: remove it from the server (0x430470)
+		if (list->accountID == GJAccountManager::sharedState()->getAccountID())
+			side(frame("GJ_deleteServerBtn_001.png", 0.8f), nullptr);
+	}
 
-	auto infoMenu = GDMenu::create();
-	addChild(infoMenu, 2);
+	// GJLevelList::showListInfo (0x42ced0), at (30, 30)
 	auto info = OnlineUI::item("GJ_infoIcon_001.png", [list](Node*) { OnlineCells::showListInfo(*list); });
 	info->setSizeMult(1.2f);
-	infoMenu->addChild(info);
-	info->setPosition(OnlineUI::toMenu(infoMenu, {sL + 30.f, sB + 30.f}));
+	menu->addChild(info);
+	info->setPosition(OnlineUI::toMenu(menu, {30.f, 30.f}));
+
+	_loading = LoadingCircle::create();
+	_loading->m_parentLayer = this;
+	_loading->show();
+	_loading->setVisible(false);
+
+	auto noInternet = TextArea::create("No <cg>Internet</c> connection!", "bigFont.fnt", 1.f, 600.f, {0.5f, 1.f}, 20.f);
+	noInternet->setPosition({W * 0.5f, H * 0.5f + 10.f});
+	noInternet->setScale(0.6f);
+	addChild(noInternet, 2);
+	noInternet->setVisible(false);
+	_noInternet = noInternet;
+
+	auto keys = EventListenerKeyboard::create();
+	keys->onKeyPressed = [this](KeyboardEvent* e) {
+		if (!OnlineUI::isPopupOpen() && e->getKeyCode() == KeyboardEvent::KeyCode::KEY_ESCAPE)
+			onBack();
+	};
+	_eventDispatcher->addEventListenerWithSceneGraphPriority(keys, this);
+
+	updateListSideButtons();
+	updateStatsArt();
+	if (editMode)
+	{
+		_cached = true;
+		setupLevelBrowser(nullptr);
+	}
+	else
+		loadPage(_searchObject);
+	return true;
+}
+
+// LevelListLayer::updateSideButtons (0x42fa60): a voted list's like button is off, GJ_like2Btn2_001
+void LevelBrowserLayer::updateListSideButtons()
+{
+	if (!_likeBtn || !GameLevelManager::getInstance()->hasLikedItem(4, _levelList->listID, 0))
+		return;
+	_likeBtn->setEnabled(false);
+	_likeBtn->setSpriteFrame("GJ_like2Btn2_001.png");
+}
+
+// LevelListLayer::updateStatsArt (0x42cf30): the face, the progress bar and (online lists) the stats column, rebuilt
+void LevelBrowserLayer::updateStatsArt()
+{
+	_listExited = false;
+	for (Node* n : _statsNodes)
+		n->removeFromParent();
+	_statsNodes.clear();
+	auto list = _levelList;
+	_listDiffSprite->setSpriteFrame(listFaceFrame(list->difficulty));
+	_listFeatureSprite->setVisible(list->featured);
+
+	const Size win = Director::getInstance()->getCanvasSize();
+	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
+	const int completed = OnlineCells::completedLevels(*list);
+	const int levels = (int)list->levels.size();
+	int total = levels;
+	const bool hasReward = list->reward > 0 && list->rewardCount > 0;
+	const bool claimed = false;   // GameStatsManager::hasClaimedListReward
+	if (hasReward && !claimed)
+		total = list->rewardCount;
+	auto add = [this](Node* n, int z) {
+		addChild(n, z);
+		_statsNodes.push_back(n);
+	};
+
+	auto track = Sprite::create(GameToolbox::getTextureString("GJ_progressBar_001.png"));
+	track->setColor({0, 0, 0});
+	track->setOpacity(125);
+	track->setScaleY(0.8f);
+	track->setScaleX(0.8f);
+	add(track, 3);
+	track->setPosition({win.width * 0.5f, 16.f});
+	auto fill = Sprite::create(GameToolbox::getTextureString("GJ_progressBar_001.png"));
+	fill->setScaleX(0.98f);
+	fill->setScaleY(0.76f);
+	fill->setColor((!hasReward || claimed) ? Color32(80, 190, 255) : Color32(255, 84, 50));
+	fill->setOpacity(225);
+	const float fw = fill->getTextureRect().size.width, fh = fill->getTextureRect().size.height;
+	track->addChild(fill, 1);
+	fill->setAnchorPoint({0.f, 0.5f});
+	fill->setPosition({(fw - fw * 0.98f) * 0.5f, track->getContentSize().height * 0.5f});
+	const float frac = total > 0 ? (float)completed / (float)total : 0.f;
+	fill->setTextureRect(Rect(0.f, 0.f, std::min(fw, fw * frac), fh));
+	auto count = Label::createWithBMFont(bigFont, fmt::format("{}/{}", completed, total));
+	add(count, 4);
+	count->setPosition(track->getPosition() + Vec2(0.f, 1.f));
+	count->setScale(0.5f);
+	if (list->listType == 2)
+		return;
+
+	// downloads, likes, then the reward, down the left side
+	const float step = (hasReward && !claimed) ? 45.f : 52.f;
+	auto dlIcon = Sprite::createWithSpriteFrameName("GJ_downloadsIcon_001.png");
+	dlIcon->setScale(0.8f);
+	dlIcon->setPosition({26.f, win.height * 0.5f + 88.f});
+	add(dlIcon, 1);
+	auto dl = Label::createWithBMFont(bigFont, LevelCell::intToShortString(list->downloads));
+	dl->setScale(0.4f);
+	dl->setPosition(dlIcon->getPosition() + Vec2(0.f, -21.f));
+	add(dl, 1);
+	auto likeIcon = Sprite::createWithSpriteFrameName(list->likes >= 0 ? "GJ_likesIcon_001.png" : "GJ_dislikesIcon_001.png");
+	likeIcon->setScale(0.8f);
+	likeIcon->setPosition(dlIcon->getPosition() + Vec2(0.f, (list->likes < 0 ? 4.f : 0.f) - step));
+	add(likeIcon, 1);
+	auto likes = Label::createWithBMFont(bigFont, LevelCell::intToShortString(list->likes));
+	likes->setScale(0.4f);
+	likes->setPosition(likeIcon->getPosition() + Vec2(0.f, -21.f));
+	add(likes, 1);
+	if (!hasReward)
+		return;
+	if (claimed)
+	{
+		auto diamonds = Sprite::createWithSpriteFrameName("GJ_diamondsIcon_001.png");
+		add(diamonds, 0);
+		diamonds->setPosition(likeIcon->getPosition() + Vec2(0.f, -step));
+		diamonds->setScale(0.9f);
+		auto amount = Label::createWithBMFont(bigFont, LevelCell::intToShortString(list->reward));
+		amount->setScale(0.4f);
+		amount->setPosition(diamonds->getPosition() + Vec2(0.f, -21.f));
+		add(amount, 1);
+		return;
+	}
+	auto diamond = Sprite::createWithSpriteFrameName("diamond_small01_001.png");
+	add(diamond, 10);
+	diamond->setPosition(track->getPosition() + Vec2(125.f, 0.f));
+	auto completes = Sprite::createWithSpriteFrameName("GJ_completesIcon_001.png");
+	add(completes, 0);
+	completes->setPosition(likeIcon->getPosition() + Vec2(0.f, -step));
+	completes->setScale(0.8f);
+	auto done = Label::createWithBMFont(bigFont, fmt::format("{}/{}", completed, levels));
+	add(done, 0);
+	done->setPosition(completes->getPosition() + Vec2(0.f, -21.f));
+	done->setScale(0.4f);
+	// the reward button (onClaimReward 0x42df10): a 50 x 50 node, the chest (grey until enough levels are beaten)
+	// on a zero-size node at its centre, the diamonds under it
+	auto node = Node::create();
+	node->setContentSize({50.f, 50.f});
+	auto inner = Node::create();
+	inner->setContentSize(Size::zero);
+	node->addChild(inner);
+	inner->setPosition({node->getContentSize().width * 0.5f, node->getContentSize().height * 0.5f});
+	Sprite* chest = nullptr;
+	if (completed < list->rewardCount)
+	{
+		chest = CCSpriteGrayscale::createWithSpriteFrameName("GJ_rewardBtn_001.png");
+		CCSpriteGrayscale::setLuminance(chest, 0.33f, 0.33f, 0.33f);
+		chest->setColor(Color32(175, 175, 175));
+	}
+	else
+		chest = Sprite::createWithSpriteFrameName("GJ_rewardBtn_001.png");
+	chest->setScale(0.6f);
+	inner->addChild(chest);
+	auto rewardBtn = OnlineUI::item(node, nullptr);
+	_listMenu->addChild(rewardBtn);
+	rewardBtn->setPosition(OnlineUI::toMenu(_listMenu, completes->getPosition() + Vec2(0.f, -54.f)));
+	auto rewardDiamond = Sprite::createWithSpriteFrameName("diamond_small01_001.png");
+	inner->addChild(rewardDiamond);
+	rewardDiamond->setPosition(chest->getPosition() + Vec2(8.f, -25.f));
+	auto rewardLabel = Label::createWithBMFont(bigFont, std::to_string(list->reward));
+	inner->addChild(rewardLabel);
+	rewardLabel->setAnchorPoint({1.f, 0.5f});
+	rewardLabel->setPosition(rewardDiamond->getPosition() + Vec2(-8.f, 0.f));
+	rewardLabel->setScale(0.4f);
+	_statsNodes.push_back(rewardBtn);
+}
+
+std::vector<GJGameLevel*> LevelBrowserLayer::listLevels(const GameLevelManager::StoredResult* result)
+{
+	std::vector<GJGameLevel*> out;
+	auto glm = GameLevelManager::getInstance();
+	for (int id : _levelList->levels)
+	{
+		GJGameLevel* level = glm->getSavedLevel(id);
+		if (!level && result)
+		{
+			auto it = std::find_if(result->levels.begin(), result->levels.end(), [id](GJGameLevel* l) { return l->_levelID == id; });
+			if (it != result->levels.end())
+				level = *it;
+		}
+		if (!level)
+		{
+			// 0x272e00: a new GJGameLevel with only the id, named by it
+			auto it = std::find_if(_placeholderLevels.begin(), _placeholderLevels.end(),
+				[id](const std::unique_ptr<GJGameLevel>& l) { return l->_levelID == id; });
+			if (it == _placeholderLevels.end())
+			{
+				auto placeholder = std::unique_ptr<GJGameLevel>(GJGameLevel::create());
+				placeholder->_levelID = id;
+				placeholder->_levelName = std::to_string(id);
+				it = _placeholderLevels.insert(_placeholderLevels.end(), std::move(placeholder));
+			}
+			level = it->get();
+		}
+		out.push_back(level);
+	}
+	return out;
 }
 
 // setupPageInfo (:256735-256817) + updateLevelsLabel (:256701-256719)
@@ -796,6 +1293,8 @@ void LevelBrowserLayer::setupPageInfo(const GameLevelManager::PageInfo& info)
 	_total = info.total;
 	_offset = info.offset;
 	_count = info.count;
+	if (_listPage)
+		return;
 	_prevBtn->setVisible(_offset != 0);
 	_nextBtn->setVisible(_offset + _count < _total);
 	const int to = std::min(_offset + _count, _total);
@@ -808,6 +1307,8 @@ void LevelBrowserLayer::setupPageInfo(const GameLevelManager::PageInfo& info)
 // updatePageLabel (:256632-256685)
 void LevelBrowserLayer::updatePageLabel()
 {
+	if (!_pageLabel)
+		return;
 	_pageLabel->setString(fmt::format("{}", _searchObject->_page + 1));
 	GameToolbox::limitLabelWidth(_pageLabel, 32.f, 0.8f, 0.f);
 	if (_folderLabel)
@@ -827,7 +1328,8 @@ void LevelBrowserLayer::loadLevelsFinished(const GameLevelManager::StoredResult&
 	setupLevelBrowser(&result);
 	_loading->setVisible(false);
 	_noInternet->setVisible(false);
-	_refreshBtn->setVisible(true);
+	if (_refreshBtn)
+		_refreshBtn->setVisible(true);
 }
 
 // loadLevelsFailed (:256083-256101)
@@ -836,8 +1338,10 @@ void LevelBrowserLayer::loadLevelsFailed(const std::string& key)
 	if (key != _searchObject->getKey())
 		return;
 	_loading->setVisible(false);
-	_refreshBtn->setVisible(true);
-	_countLabel->setString(" ");
+	if (_refreshBtn)
+		_refreshBtn->setVisible(true);
+	if (_countLabel)
+		_countLabel->setString(" ");
 }
 
 void LevelBrowserLayer::onNextPage()
@@ -859,7 +1363,8 @@ void LevelBrowserLayer::onRefresh()
 {
 	GameLevelManager::getInstance()->resetTimerForKey(_searchObject->getKey());
 	loadPage(_searchObject);
-	_refreshBtn->setVisible(false);
+	if (_refreshBtn)
+		_refreshBtn->setVisible(false);
 }
 
 void LevelBrowserLayer::onInfo()
@@ -964,6 +1469,99 @@ void LevelBrowserLayer::onLocalMode()
 	Director::getInstance()->replaceScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(search)));
 }
 
+// the saved levels a delete-all / remove-all applies to: getSavedLevels(favorites, folder), narrowed by the search text
+// as getItemsMatchingSearch (0x3e91c0) does
+std::vector<GJGameLevel*> LevelBrowserLayer::savedLevelsMatchingSearch(bool favorites) const
+{
+	auto all = GameLevelManager::getInstance()->getSavedLevelsVector(favorites, _searchObject ? _searchObject->_folder : 0);
+	if (_searchObject && !_searchObject->_searchQuery.empty())
+	{
+		auto lower = [](std::string s) {
+			for (char& c : s) c = (char)std::tolower((unsigned char)c);
+			return s;
+		};
+		const std::string q = lower(_searchObject->_searchQuery);
+		std::erase_if(all, [&](GJGameLevel* l) { return lower(l->_levelName).find(q) == std::string::npos; });
+	}
+	return all;
+}
+
+// LevelBrowserLayer::onDeleteAll -> FLAlert_Clicked tag 1 (0x3ea2a0): every saved level but the favorites, then Saved
+void LevelBrowserLayer::onDeleteAll()
+{
+	auto alert = AlertLayer::create("Delete All",
+		"Delete all saved online levels?\n<cg>Search and folder filters apply.</c>\n<cl>Favorite levels will not be deleted.</c>\n"
+		"<cy>Stats and progress will be saved.</c>",
+		"Cancel", "Delete", 360.f, nullptr, nullptr);
+	alert->setTag(1);
+	alert->setBtn2Callback([this, alert](Node*) {
+		alert->close();
+		auto glm = GameLevelManager::getInstance();
+		for (GJGameLevel* l : savedLevelsMatchingSearch(false))
+			if (!l->_favourite)
+				glm->deleteLevel(l);
+		MusicDownloadManager::getInstance()->clearUnusedSongs();
+		onSaved();
+	});
+	alert->show();
+}
+
+// LevelBrowserLayer::onRemoveAllFavorites -> FLAlert_Clicked tag 2 (0x3ea2a0): the favorites lose the flag, then Saved
+void LevelBrowserLayer::onRemoveAllFavorites()
+{
+	const bool lists = _searchObject && (int)_searchObject->_screenID == 0x67;
+	auto alert = AlertLayer::create("Remove Favorites",
+		lists ? "Remove all lists from favorites?\n<cg>Search and folder filters apply.</c>"
+		      : "Remove all levels from favorites?\n<cg>Search and folder filters apply.</c>\n<cy>Levels will not be deleted.</c>",
+		"Cancel", "Remove", 360.f, nullptr, nullptr);
+	alert->setTag(2);
+	alert->setBtn2Callback([this, alert, lists](Node*) {
+		alert->close();
+		if (lists)
+		{
+			// FLAlert_Clicked tag 2 (0x3ea2a0): every saved list of the folder, then this screen again
+			auto glm = GameLevelManager::getInstance();
+			for (const auto& l : glm->getSavedLevelLists(_searchObject->_folder))
+				glm->deleteLevelList(l);
+			Director::getInstance()->replaceScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(_searchObject)));
+			return;
+		}
+		for (GJGameLevel* l : savedLevelsMatchingSearch(true))
+			l->_favourite = false;
+		GameLevelManager::getInstance()->saveLevelsToDisk();
+		onSaved();
+	});
+	alert->show();
+}
+
+// LevelBrowserLayer::onSavedMode (0x3e8140): Saved <-> Favorite Lists (103, lists mode); GameManager +0x514 remembers
+// it for the Creator screen's Saved button
+void LevelBrowserLayer::onSavedMode()
+{
+	if (!_searchObject)
+		return;
+	const bool fromSaved = _searchObject->_screenID == kGJSearchTypeSavedLevels;
+	const int type = fromSaved ? 0x67 : 99;
+	GameManager::getInstance()->_savedMode = type;
+	auto search = GJSearchObject::create((SearchType)type);
+	if (fromSaved) search->_searchMode = 1;
+	Director::getInstance()->replaceScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(search)));
+}
+
+// LevelBrowserLayer::onFavorites / onSaved: the same folder and search text on Favorites (100) / Saved (99)
+void LevelBrowserLayer::openSavedScreen(int type)
+{
+	auto search = GJSearchObject::create((SearchType)type);
+	if (_searchObject)
+	{
+		search->_folder = _searchObject->_folder;
+		search->_searchQuery = _searchObject->_searchQuery;
+	}
+	Director::getInstance()->replaceScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(search)));
+}
+void LevelBrowserLayer::onFavorites() { openSavedScreen(100); }
+void LevelBrowserLayer::onSaved() { openSavedScreen(99); }
+
 int LevelBrowserLayer::selectedCount() const
 {
 	int n = 0;
@@ -986,8 +1584,8 @@ void LevelBrowserLayer::onSelectAll()
 	// (CustomListView::reloadAll keeps the scroll position: only the boxes change)
 	if (_listView)
 		for (Node* item : _listView->getChildren())
-			if (auto* cell = dynamic_cast<LevelCell*>(item))
-				if (cell->_toggler) cell->_toggler->toggle(cell->_level->_selected);
+			if (auto* cell = levelCellOf(item))
+				if (cell->_toggler) cell->_toggler->toggle(cell->m_level->_selected);
 }
 
 // 0x3e9560, alert width 380, tag 5 -> 0x3e9e30
@@ -1158,7 +1756,7 @@ public:
 	{
 		if (!PopupLayer::init())
 			return false;
-		_shade = 150;
+		setOpacity(150);
 		_clicked = std::move(clicked);
 
 		int cost;
@@ -1260,12 +1858,12 @@ public:
 // LevelBrowserLayer::cellPerformedAction (0x3eab00), the safe's actions
 void LevelBrowserLayer::cellPerformedAction(LevelCell* cell, int action)
 {
-	if (!cell || !cell->_level)
+	if (!cell || !cell->m_level)
 		return;
 	if (action == 9)
 	{
 		// a locked row's key button: the copy (FUN_140148cc0) and its daily id; 1 / 3 / 5 keys (stat "21")
-		const int id = cell->_level->_safeDailyID;
+		const int id = cell->m_level->_safeDailyID;
 		const int cost = id > 200000 ? 5 : id > 100000 ? 3 : 1;
 		const int have = GameStatsManager::getStat("21");
 		if (have < cost)
@@ -1276,7 +1874,7 @@ void LevelBrowserLayer::cellPerformedAction(LevelCell* cell, int action)
 			AlertLayer::create("Locked", text, "OK", 300.f, nullptr)->show();
 			return;
 		}
-		_recallLevel = LevelCell::safeLevelCopy(cell->_level);
+		_recallLevel = LevelCell::safeLevelCopy(cell->m_level);
 		if (auto popup = DailyRecallUnlockPopup::create(_recallLevel->_dailyNumber, [this](bool b) { recallClicked(b); }))
 			popup->show();
 		return;
@@ -1303,11 +1901,11 @@ void LevelBrowserLayer::recallClicked(bool unlock)
 				GameStatsManager::setStat("21", stat - cost);
 				// GameStatsManager +0x358 (GS_33): setObject("%i" cost, "%i" id) - the dictionary isInGS33 reads
 				GameManager::getInstance()->set<std::string>("gsm_gs33_" + std::to_string(id), std::to_string(cost));
-				GameToolbox::playEffect("buyItem03.ogg");
+				GameManager::fmodPlayEffect("buyItem03.ogg");
 				LevelCell* found = nullptr;
 				if (_listView)
 					for (Node* item : _listView->getItems())
-						if (auto* c = dynamic_cast<LevelCell*>(item); c && c->_level && c->_level->_safeDailyID == id)
+						if (auto* c = levelCellOf(item); c && c->m_level && c->m_level->_safeDailyID == id)
 						{
 							found = c;
 							break;
@@ -1324,7 +1922,7 @@ void LevelBrowserLayer::recallClicked(bool unlock)
 // first, an item shows RewardUnlockLayer, then the page reloads
 void LevelBrowserLayer::onSafeChest(LevelCell* cell)
 {
-	GJGameLevel* copy = LevelCell::safeLevelCopy(cell->_level);
+	GJGameLevel* copy = LevelCell::safeLevelCopy(cell->m_level);
 	GJRewardItem* item = GameStatsManager::completedDailyLevel(copy);
 	if (!item)
 	{

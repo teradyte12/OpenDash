@@ -2,10 +2,16 @@
 
 #include <vector>
 #include <axmol/2d/DrawNode.h>
+#include "CCDrawNode.h"
 
-// GD's wave trail node (HardStreak, gd-ida-decomp.cpp updateStroke / quadCornerOffset): committed points plus a live head, restroked
-// every frame (two passes when not solid); segment ends extended by |offset.x| with GD's asinh/tanh-shaped correction at joints.
+// GD's wave trail node (HardStreak): committed points plus a live head, restroked every frame (two passes when not solid) as
+// one mitred quad per segment (updateStroke 0x3bfb60 -> appendQuad 0x3c0560).
+// With the Geode loader it is a CCDrawNode, as in GD (init stays DrawNode's: the trail's own shader setup).
+#ifdef OD_GEODE_HOST
+class HardStreak : public cocos2d::CCDrawNode
+#else
 class HardStreak : public ax::DrawNode
+#endif
 {
 public:
 	static HardStreak* create();
@@ -18,6 +24,8 @@ public:
 	void clearAboveXPos(float x);           // mirror (right edge; reverse gameplay only)
 
 	void updateStroke(float dt);            // rebuild the quads (scheduled per frame)
+	// appendQuad (0x3c0560): the quad as two triangles (0 1 2, 0 2 3) in the colour's bytes (each channel x 255, truncated)
+	OD_HOOKABLE void appendQuad(ax::Vec2 const* vertices, ax::Color const& color);
 	// HardStreak::createDuplicate (:389785): same blend/head/sizes/flags/opacity/colour/points, added to
 	// the same parent at the same z and position, stroking - the caller fades it out (createFadeOutDartStreak)
 	HardStreak* createDuplicate();
@@ -30,17 +38,16 @@ public:
 	bool _isFlipped = false;                // reverse gameplay swaps segment ends
 	bool _drawStreak = false;               // master gate (activateStreak/stopStroke)
 
-	// GD's HardStreak is a CCDrawNode and fills each quad with CCDrawNode::drawPolygon(verts, 4, fill, 0, transparent).
-	// When set, s_odDrawPolygon takes that call; unset, gdDrawPolygon is called directly.
-	static bool (*s_odDrawPolygon)(ax::DrawNode* node, ax::Vec2* verts, unsigned int count, const ax::Color& fillColor,
-								   float borderWidth, const ax::Color& borderColor);
-	// GD's CCDrawNode::drawPolygon with no border: inset fill + a 1-unit opaque rim (see HardStreak.cpp)
+	// GD's CCDrawNode::drawPolygon with no border: inset fill + a 1-unit opaque rim (see HardStreak.cpp); a drawPolygon
+	// call on the streak (Geode's CCDrawNode) lands here
 	void gdDrawPolygon(const ax::Vec2* v, int count, const ax::Color& fill);
 
 private:
 	bool init() override;
-	// Perpendicular half-width offset vector for the segment p0->p1 (zero when width < 1).
-	ax::Vec2 quadCornerOffset(const ax::Vec2& p0, const ax::Vec2& p1, float width) const;
 	std::vector<ax::Vec2> _points;          // committed vertices, world space
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/HardStreak.inc>
+#endif
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "axmol/scene/Node.h"
+#include "axmol/2d/Sprite.h"
 #include "axmol/base/Types.h"
 
 #include "GameToolbox/enums.h"
@@ -35,21 +36,22 @@ namespace GJGarage
 	bool isItemEnabled(int unlockType, int id);
 	void setItemEnabled(int unlockType, int id, bool enabled);
 
-	// Lock visuals as on a fresh GD save unless OPENDASH_GARAGE_ALL_UNLOCKED=1; locked items stay selectable (there is no
-	// unlock progression; GD would open ItemInfoPopup)
+	// Lock visuals as on a fresh GD save unless OPENDASH_GARAGE_ALL_UNLOCKED=1
 	bool showLocks();
-	constexpr bool kLockedSelectable = true;
 
 	// GameManager::loadIcon (:119365): the per-icon sheet ("icons/<prefix>_%02d.plist") on demand
 	void loadIcon(int id, int iconType);
 	const char* framePrefix(int iconType);
 }
 
-// GJItemIcon (gd-ida-decomp.cpp:333782 init): GD's is a texture-less 30x30 CCSprite with its one child at the centre;
+// GJItemIcon (:333782 init): GD's is a texture-less 30x30 CCSprite with its one child at the centre;
 // an empty Node here (an axmol Sprite with a size but no frame would draw a white quad).
-class GJItemIcon : public ax::Node
+// (GD's is a CCSprite: CCSprite::init, a 30x30 content size and no texture of its own; its children are the icon)
+class GJItemIcon : public ax::Sprite
 {
 public:
+	// (an empty sprite: nothing of its own to draw)
+	void axDraw(ax::Renderer* renderer, const ax::Mat4& transform, uint32_t flags) override {}
 	static GJItemIcon* create(int unlockType, int itemID, ax::Color32 color1, ax::Color32 color2, bool dark,
 							  bool unused, bool noLabel);
 	// GJItemIcon::createBrowserItem (PC 0x27a9f0): colours (175,175,175) / (255,255,255), not dark, no label
@@ -72,4 +74,8 @@ public:
 
 private:
 	bool init(int unlockType, int itemID, ax::Color32 color1, ax::Color32 color2, bool dark, bool unused, bool noLabel);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJItemIcon.inc>
+#endif
 };

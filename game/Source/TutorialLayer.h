@@ -8,8 +8,8 @@ class TutorialLayer : public PopupLayer
 {
 public:
 	static TutorialLayer* create();
-	bool init();
-	void loadPage(int page);
+	OD_HOOKABLE bool init();
+	OD_HOOKABLE void loadPage(int page);
 	void onNext();
 	// onClose also drops the shown page's texture (as GD does), then closes the popup
 	void close() override;
@@ -20,4 +20,8 @@ private:
 	MenuItemSpriteExtra* _exitButton = nullptr;
 	int _page = 0;                             // m_page: 0 before the first page
 	void removePageTexture();
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/TutorialLayer.inc>
+#endif
 };

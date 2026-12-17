@@ -11,17 +11,21 @@ namespace ax
 	class Sprite;
 }
 
-// GD LikeItemLayer (init gd-ida-decomp.cpp:380440-380543): "Vote" - like / dislike, sent at once.
+// GD LikeItemLayer (init :380440-380543): "Vote" - like / dislike, sent at once.
 class LikeItemLayer : public PopupLayer
 {
 public:
 	static LikeItemLayer* create(int type, int itemID, int special, std::function<void(bool like)> onLiked = nullptr);
+	OD_HOOKABLE bool initLayer(int type, int itemID, int special);
 
 private:
-	bool initLayer(int type, int itemID, int special);
 	void triggerLike(bool like);
 	int _type = 0, _itemID = 0, _special = 0;
 	std::function<void(bool)> _onLiked;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LikeItemLayer.inc>
+#endif
 };
 
 // GD RateStarsLayer (init :388539-388713): ten "1".."10" buttons, the matching difficulty face, Submit.

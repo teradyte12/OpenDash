@@ -16,7 +16,7 @@ class MenuLayer : public ax::Layer
 {
 public:
 	static ax::Scene* scene();
-	bool init() override;
+	OD_HOOKABLE bool init() override;
 	bool initMenu();
 	static MenuLayer* create();
 
@@ -54,4 +54,8 @@ public:
 	ax::Sprite* _chrSelHint = nullptr;   // +0x1e0: GJ_chrSel_001, hidden while the profile button shows (2.209)
 	ax::Sprite* _newsSprite = nullptr;   // +0x1e8: GJ_newsBtn_001 (the badge's parent)
 	bool _showingTOS = false;            // m_showingTOS: Play / Garage / Creator do nothing until showTOS runs
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/MenuLayer.inc>
+#endif
 };

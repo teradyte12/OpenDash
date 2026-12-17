@@ -15,7 +15,7 @@ class EditLevelLayer : public ax::Layer, public EmotePickerDelegate
 public:
 	static ax::Scene* scene(GJGameLevel* level);
 	static EditLevelLayer* create(GJGameLevel* level);
-	bool init(GJGameLevel* level);
+	OD_HOOKABLE bool init(GJGameLevel* level);
 
 	// EditLevelLayer::setupLevelInfo (0x179dc0): length / song / status row, "Version: %i", "ID: %i"
 	void setupLevelInfo();
@@ -27,16 +27,16 @@ public:
 	// EditLevelLayer::textInputClosed (0x17a690): tag 1 the name, tag 2 the description (base64URLEncode -> k3)
 	void textInputClosed(GDTextInput* input);
 
-	void onEdit();      // 0x17b800
-	void onPlay();      // 0x17b0f0 -> playStep2 0x17b440 -> onUpdateDescription 0x17b520
-	void onShare();                 // 0x17b9b0 (no upload in OpenDash: the empty / unnamed checks, then a notice)
+	OD_HOOKABLE void onEdit(ax::Object* sender = nullptr);      // 0x17b800
+	OD_HOOKABLE void onPlay(ax::Object* sender = nullptr);   // 0x17b0f0 -> playStep2 0x17b440 -> onUpdateDescription 0x17b520
+	OD_HOOKABLE void onShare(ax::Object* sender = nullptr);   // 0x17b9b0 (no upload in OpenDash: the empty / unnamed checks, then a notice)
 	void confirmDelete();           // 0x17c070 (alert 4)
-	void confirmClone();            // 0x17c780 (alert 7)
+	OD_HOOKABLE void confirmClone(ax::Object* sender = nullptr);   // 0x17c780 (alert 7)
 	void confirmMoveToTop();        // 0x17c8a0 (alert 8)
 	void confirmMoveToBottom();     // 0x17c9d0 (alert 12)
 	void onSetFolder();             // 0x17cb00 -> setIDPopupClosed 0x17cb90
 	void onExport();                // 0x17cc10
-	void onBack();      // 0x17cdf0
+	OD_HOOKABLE void onBack(ax::Object* sender = nullptr);   // 0x17cdf0
 	void onEmote();                 // 0x17b6c0: the description's emote picker
 
 	void emotePicked(EmotePickerPopup* picker, const EmoteInfo* info) override {}
@@ -51,4 +51,8 @@ public:
 	EmotePickerPopup* _picker = nullptr;
 	bool _leaving = false;           // +0x1f0 (onPlay / onEdit / clone ran: no second one)
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/EditLevelLayer.inc>
+#endif
 };

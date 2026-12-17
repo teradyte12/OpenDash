@@ -50,9 +50,28 @@ public:
     //
     ActionInstant* clone() const override
     {
+#ifdef OD_GEODE_HOST
+        return static_cast<ActionInstant*>(odCloneWithZone());
+#else
         AX_ASSERT(0);
         return nullptr;
+#endif
     }
+#ifdef OD_GEODE_HOST
+    /// CCActionInstant::copyWithZone (0x2f5b0): CCAction's part, into the zone's object or a new CCActionInstant
+    Object* copyWithZone(CCZone* zone) override
+    {
+        if (zone && zone->m_pCopyObject)
+        {
+            Action::copyWithZone(zone);
+            return zone->m_pCopyObject;
+        }
+        auto copy = new ActionInstant();
+        CCZone newZone(copy);
+        Action::copyWithZone(&newZone);
+        return copy;
+    }
+#endif
 
     ActionInstant* reverse() const override
     {
@@ -356,6 +375,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(CallFunc);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/CallFunc.inc>
+#endif
 };
 
 /** @class CallFuncN

@@ -1,11 +1,11 @@
-// What GDObjectCode.gen.cpp (GD 2.2091 pseudocode, ported by tools/gd_port_objcode.py) calls besides the generated functions: exe constants,
+// What GDObjectCode.gen.cpp (generated, GD 2.2091) calls besides the generated functions: exe constants,
 // cocos2d/CRT helpers and virtual calls, each with the 2.2091 function it stands for. Only included by the generated file and GDObjectCode.cpp.
 #pragma once
 #include "GDObjectCode.h"
 
 namespace gdobj {
 
-// an exe constant (the bytes read from the exe by the generator), typed at its use
+// a GD constant, typed at its use
 #define GDC(T, k) (*(const T *)(k))
 
 // cocos2d::clampf (libcocos2d 2.2091): swaps an inverted range, then clamps
@@ -24,7 +24,7 @@ inline int _isnan(double v) { return std::isnan(v) ? 1 : 0; }
 struct CCPoint { float x, y; };
 struct gdstring;   // MSVC std::string (only declared pointers to it survive the port)
 
-// cocos2d::CCPoint::CCPoint(float, float) on a stack slot Ghidra keeps as raw bytes
+// cocos2d::CCPoint::CCPoint(float, float) on a stack slot kept as raw bytes
 inline longlong CCPoint_ctor(void* p, float x, float y)
 {
     float* f = (float*)p;

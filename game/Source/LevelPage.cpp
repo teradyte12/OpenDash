@@ -221,7 +221,7 @@ LevelPage* LevelPage::create(GJGameLevel* level)
 	return nullptr;
 }
 
-// LevelPage::init (gd-ida-decomp.cpp:338641). The level is ignored: the pages are filled by updateDynamicPage.
+// LevelPage::init (:338641). The level is ignored: the pages are filled by updateDynamicPage.
 bool LevelPage::init(GJGameLevel*)
 {
 	if (!ax::Node::init())
@@ -345,7 +345,7 @@ bool LevelPage::init(GJGameLevel*)
 	return true;
 }
 
-// LevelPage::updateDynamicPage (gd-ida-decomp.cpp:340011)
+// LevelPage::updateDynamicPage (:340011)
 void LevelPage::updateDynamicPage(GJGameLevel* level)
 {
 	if (_isBusy || !level)
@@ -356,6 +356,7 @@ void LevelPage::updateDynamicPage(GJGameLevel* level)
 			return;
 		_level = nullptr;
 	}
+	_gdDynamicObjects.clear();
 	for (auto n : _dynamicObjects)
 		n->removeFromParent();
 	_dynamicObjects.clear();
@@ -528,7 +529,7 @@ void LevelPage::updateDynamicPage(GJGameLevel* level)
 	_isBusy = false;
 }
 
-// LevelPage::onPlay (gd-ida-decomp.cpp:337997)
+// LevelPage::onPlay (:337997)
 void LevelPage::onPlay(Node*)
 {
 	if (!_level || _level->_levelID == -1)
@@ -548,7 +549,7 @@ void LevelPage::onPlay(Node*)
 		s_didClick = true;
 		replacingScene = true;
 		AudioEngine::stopAll();   // FMODAudioEngine::stopAllMusic
-		GameToolbox::playEffect("playSound_01.ogg", 0.3f);
+		GameManager::fmodPlayEffect("playSound_01.ogg", 1.f, 0.f, 0.3f);
 		runAction(Sequence::create(DelayTime::create(0.f), CallFunc::create([this]() { playStep2(); }), nullptr));
 	}
 	else
@@ -574,7 +575,7 @@ void LevelPage::playStep3()
 	Director::getInstance()->replaceScene(TransitionFade::create(0.5f, PlayLayer::scene(_level)));
 }
 
-// LevelPage::onInfo (gd-ida-decomp.cpp:340666-340753)
+// LevelPage::onInfo (:340666-340753)
 void LevelPage::onInfo(Node*)
 {
 	if (!_level)
@@ -649,7 +650,7 @@ void LevelPage::dialogClosed(DialogLayer* dialog)
 		onTheTower(nullptr);
 }
 
-// LevelPage::addSecretDoor (gd-ida-decomp.cpp:339922): only with UGV "6"; open with UGV "8", invisible until UGV "7"
+// LevelPage::addSecretDoor (:339922): only with UGV "6"; open with UGV "8", invisible until UGV "7"
 void LevelPage::addSecretDoor()
 {
 	if (!GameStatsManager::getUGV("6"))
@@ -731,7 +732,7 @@ void LevelPage::onSecretDoor(Node*)
 	flash->runAction(FadeOut::create(0.5f));
 }
 
-// LevelPage::addSecretCoin (gd-ida-decomp.cpp:339594): secretCoin_01, four frames looping at 0.115 s
+// LevelPage::addSecretCoin (:339594): secretCoin_01, four frames looping at 0.115 s
 void LevelPage::addSecretCoin()
 {
 	const Vec2 win = Director::getInstance()->getVisibleSize();
@@ -748,7 +749,7 @@ void LevelPage::addSecretCoin()
 		_coinObject->runAction(RepeatForever::create(Animate::create(Animation::createWithSpriteFrames(frames, 0.115f))));
 }
 
-// LevelPage::playCoinEffect (gd-ida-decomp.cpp:339681): pickup particles, two circle waves and a copy of the coin
+// LevelPage::playCoinEffect (:339681): pickup particles, two circle waves and a copy of the coin
 // flying a 0.75 s bezier to a random side, fading out after 0.5 s
 void LevelPage::playCoinEffect()
 {
@@ -797,7 +798,7 @@ void LevelPage::playCoinEffect()
 	copy->runAction(Sequence::create(DelayTime::create(0.5f), FadeOut::create(0.3f), nullptr));
 }
 
-// LevelPage::ccTouchBegan (gd-ida-decomp.cpp:339848): on Coming Soon a press within 30 of the secret coin collects it
+// LevelPage::ccTouchBegan (:339848): on Coming Soon a press within 30 of the secret coin collects it
 // (secret04) and turns the page's touches off
 bool LevelPage::scrollTouchBegan(Vec2 location)
 {

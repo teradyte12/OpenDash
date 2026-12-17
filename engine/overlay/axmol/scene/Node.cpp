@@ -41,6 +41,9 @@ THE SOFTWARE.
 #include "axmol/base/text_utils.h"
 #include "axmol/scene/Camera.h"
 #include "axmol/2d/ActionManager.h"
+#ifdef OD_GEODE_HOST
+#    include "axmol/2d/Grid.h"
+#endif
 #include "axmol/scene/Scene.h"
 #include "axmol/scene/Component.h"
 #include "axmol/renderer/Material.h"
@@ -57,6 +60,18 @@ THE SOFTWARE.
 namespace ax
 {
 void (*Node::s_odChanged)(Node*, int) = nullptr;
+int Node::s_odColorSetDepth = 0;
+void (*Node::s_odRegisterWithTouchDispatcher)(Node*) = nullptr;
+void (*Node::s_odKeyBack)() = nullptr;
+#ifdef OD_GEODE_HOST
+void (*Node::s_geodeMetaFree)(Node*) = nullptr;
+void (*Node::s_geodeEnter)(Node*) = nullptr;
+void (*Node::s_geodeEnterTouch)(Node*) = nullptr;
+void (*Node::s_geodeExit)(Node*) = nullptr;
+bool (*Node::s_geodeAdoptTouch)(Node*, int, bool, bool) = nullptr;
+void (*Node::s_geodeReleaseTouch)(Node*) = nullptr;
+void (*Node::s_geodeLegacyDraw)(Node*, Renderer*, const Mat4&, uint32_t) = nullptr;
+#endif
 
 AX_DLL uint64_t hashNodeName(std::string_view name)
 {
@@ -150,8 +165,16 @@ Node* Node::create()
 Node::~Node()
 {
     AXLOGV("deallocing Node: {} - tag: {}", fmt::ptr(this), _tag);
+#ifdef OD_GEODE_HOST
+    if (_geodeMeta && s_geodeMetaFree)
+        s_geodeMetaFree(this);
+#endif
 
     AX_SAFE_DELETE(_childrenIndexer);
+
+#ifdef OD_GEODE_HOST
+    AX_SAFE_RELEASE(_odGrid);
+#endif
 
 #if AX_ENABLE_SCRIPT_BINDING
     if (_updateScriptHandler)
@@ -664,12 +687,12 @@ void Node::setAnchorPoint(const Vec2& point)
 }
 
 /// contentSize getter
-const Vec2& Node::getContentSize() const
+const Size& Node::getContentSize() const
 {
     return _contentSize;
 }
 
-void Node::setContentSize(const Vec2& size)
+void Node::setContentSize(const Size& size)
 {
     if (!size.equals(_contentSize))
     {
@@ -1259,13 +1282,90 @@ void Node::sortAllChildren()
 
 // MARK: draw / visit
 
-void Node::draw(Renderer* /*renderer*/, const Mat4& /*transform*/, uint32_t /*flags*/) {}
+// CCNode::visit draws through the no-argument draw(): a node with no draw of its own runs that one in its place
+void Node::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+{
+#ifdef OD_GEODE_HOST
+    // (reached from the default no-argument draw(): this class has no draw of its own)
+    if (s_odDrawCtx.node == this)
+        return;
+    odDrawSelf(renderer, transform, flags);
+#else
+    draw();
+#endif
+}
+
+#ifdef OD_GEODE_HOST
+void Node::setGrid(GridBase* grid)
+{
+    AX_SAFE_RETAIN(grid);
+    AX_SAFE_RELEASE(_odGrid);
+    _odGrid = grid;
+}
+
+Node::OdTraversal Node::s_odVisitCtx;
+Node::OdTraversal Node::s_odDrawCtx;
+
+// the node drawn as axVisit() left it, by the class's axDraw; called from a mod's own visit() (GD's CCNode::visit
+// steps: transform(), then draw()), with the modelview matrix of the GL stack, as GD's draw reads it
+void Node::draw()
+{
+    if (s_odDrawCtx.node == this)
+    {
+        auto ctx = s_odDrawCtx;
+        axDraw(ctx.renderer, *ctx.transform, ctx.flags);
+        return;
+    }
+    const Mat4 transform = _director->getMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
+    auto renderer        = _director->getRenderer();
+    auto saved           = s_odDrawCtx;
+    s_odDrawCtx          = {this, renderer, &transform, FLAGS_TRANSFORM_DIRTY};
+    axDraw(renderer, transform, FLAGS_TRANSFORM_DIRTY);
+    s_odDrawCtx = saved;
+}
+
+// a node's own drawing, through its no-argument draw() (GD's CCNode::visit calls that one); s_geodeLegacyDraw sets up
+// the immediate-mode drawing around it
+void Node::odDrawSelf(Renderer* renderer, const Mat4& transform, uint32_t flags)
+{
+    auto saved   = s_odDrawCtx;
+    s_odDrawCtx  = {this, renderer, &transform, flags};
+    if (s_geodeLegacyDraw)
+        s_geodeLegacyDraw(this, renderer, transform, flags);
+    else
+        draw();
+    s_odDrawCtx = saved;
+}
+
+void Node::odVisitChild(Node* child, Renderer* renderer, uint32_t flags)
+{
+    s_odVisitCtx = {child, renderer, &_modelViewTransform, flags};
+    child->visit();
+    s_odVisitCtx.node = nullptr;
+}
+
+void Node::odVisitRoot(Node* node, Renderer* renderer, const Mat4& transform, uint32_t flags)
+{
+    s_odVisitCtx = {node, renderer, &transform, flags};
+    node->visit();
+    s_odVisitCtx.node = nullptr;
+}
+#endif
 
 void Node::visit()
 {
+#ifdef OD_GEODE_HOST
+    if (s_odVisitCtx.node == this)
+    {
+        auto ctx          = s_odVisitCtx;
+        s_odVisitCtx.node = nullptr;
+        axVisit(ctx.renderer, *ctx.transform, ctx.flags);
+        return;
+    }
+#endif
     auto renderer         = _director->getRenderer();
     auto& parentTransform = _director->getMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
-    visit(renderer, parentTransform, FLAGS_TRANSFORM_DIRTY);
+    axVisit(renderer, parentTransform, FLAGS_TRANSFORM_DIRTY);
 }
 
 uint32_t Node::processParentFlags(const Mat4& parentTransform, uint32_t parentFlags)
@@ -1308,7 +1408,15 @@ bool Node::isVisitableByVisitingCamera() const
     return visibleByCamera;
 }
 
-void Node::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
+#ifdef OD_GEODE_HOST
+#    define VISIT_CHILD(child) odVisitChild((child), renderer, flags)
+#    define DRAW_SELF()        odDrawSelf(renderer, _modelViewTransform, flags)
+#else
+#    define VISIT_CHILD(child) (child)->axVisit(renderer, _modelViewTransform, flags)
+#    define DRAW_SELF()        this->axDraw(renderer, _modelViewTransform, flags)
+#endif
+
+void Node::axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
 {
     // quick return if not visible. children won't be drawn.
     if (!_visible)
@@ -1324,6 +1432,11 @@ void Node::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t paren
     _director->pushMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
     _director->loadMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW, _modelViewTransform);
 
+#ifdef OD_GEODE_HOST
+    if (_odGrid && _odGrid->isActive())
+        _odGrid->beforeDraw();
+#endif
+
     bool visibleByCamera = isVisitableByVisitingCamera();
 
     int i = 0;
@@ -1337,21 +1450,36 @@ void Node::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t paren
             auto node = _children.at(i);
 
             if (node && node->_localZOrder < 0)
-                node->visit(renderer, _modelViewTransform, flags);
+                VISIT_CHILD(node);
             else
                 break;
         }
         // self draw
         if (visibleByCamera)
-            this->draw(renderer, _modelViewTransform, flags);
+        {
+#ifdef OD_GEODE_HOST
+            if (_odPreDraw)
+                _odPreDraw(this);
+#endif
+            DRAW_SELF();
+        }
 
         for (auto it = _children.cbegin() + i, itCend = _children.cend(); it != itCend; ++it)
-            (*it)->visit(renderer, _modelViewTransform, flags);
+            VISIT_CHILD(*it);
     }
     else if (visibleByCamera)
     {
-        this->draw(renderer, _modelViewTransform, flags);
+#ifdef OD_GEODE_HOST
+        if (_odPreDraw)
+            _odPreDraw(this);
+#endif
+        DRAW_SELF();
     }
+
+#ifdef OD_GEODE_HOST
+    if (_odGrid && _odGrid->isActive())
+        _odGrid->afterDraw(this);
+#endif
 
     _director->popMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
 
@@ -1385,12 +1513,23 @@ void Node::onEnter()
 
     _isTransitionFinished = false;
 
+#ifdef OD_GEODE_HOST
+    // CCLayer::onEnter (libcocos2d 0x52390): touch registers before the children enter, keypad / keyboard / mouse after
+    if (_geodeMeta && s_geodeEnterTouch)
+        s_geodeEnterTouch(this);
+#endif
+
     for (const auto& child : _children)
         child->onEnter();
 
     this->resumeSchedulerAndActions();
 
     _running = true;
+
+#ifdef OD_GEODE_HOST
+    if (_geodeMeta && s_geodeEnter)
+        s_geodeEnter(this);
+#endif
 
 #if AX_ENABLE_SCRIPT_BINDING
     ScriptEngineManager::sendNodeEventToLua(this, kNodeOnEnter);
@@ -1430,6 +1569,11 @@ void Node::onExit()
     {
         --__attachedNodeCount;
     }
+
+#ifdef OD_GEODE_HOST
+    if (_geodeMeta && s_geodeExit)
+        s_geodeExit(this);
+#endif
 
     if (_odCallbacks && _odCallbacks->onExit)
         _odCallbacks->onExit();
@@ -1558,7 +1702,11 @@ void Node::scheduleUpdate()
 
 void Node::scheduleUpdateWithPriority(int priority)
 {
+#ifdef OD_GEODE_HOST
+    _scheduler->scheduleUpdateForTarget(this, priority, !_running);
+#else
     _scheduler->scheduleUpdate(this, priority, !_running);
+#endif
 }
 
 void Node::scheduleUpdateWithPriorityLua(int nHandler, int priority)
@@ -2078,7 +2226,9 @@ uint8_t Node::getDisplayedOpacity() const
 void Node::setOpacity(uint8_t opacity)
 {
     _displayedColor.a = _realColor.a = opacity;
+    ++s_odColorSetDepth;
     updateCascadeOpacity();
+    --s_odColorSetDepth;
 }
 
 void Node::updateDisplayedOpacity(uint8_t parentOpacity)
@@ -2174,8 +2324,18 @@ const Color32& Node::getDisplayedColor() const
 
 void Node::setColor(const Color32& color)
 {
-    _displayedColor = _realColor = color;
+    // a colour with alpha 255 (GD's ccColor3B) leaves the opacity as it is, as cocos2d's setColor does; another alpha
+    // sets it
+    if (color.a == 255)
+    {
+        _realColor      = Color32(color.r, color.g, color.b, _realColor.a);
+        _displayedColor = Color32(color.r, color.g, color.b, _displayedColor.a);
+    }
+    else
+        _displayedColor = _realColor = color;
+    ++s_odColorSetDepth;
     updateCascadeColor();
+    --s_odColorSetDepth;
 }
 
 void Node::updateDisplayedColor(const Color32& parentColor)
@@ -2230,6 +2390,11 @@ void Node::updateCascadeColor()
     if (_parent && _parent->isCascadeColorEnabled())
     {
         parentColor = _parent->getDisplayedColor();
+    }
+    else if (_parent && _parent->isCascadeOpacityEnabled())
+    {
+        // an opacity-only parent still passes its opacity down: cocos2d's setColor leaves the displayed opacity alone
+        parentColor.a = _parent->getDisplayedOpacity();
     }
 
     updateDisplayedColor(parentColor);

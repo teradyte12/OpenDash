@@ -111,7 +111,7 @@ public:
      */
     virtual void render(Renderer* renderer, const Mat4& eyeTransform, const Mat4* eyeProjection = nullptr);
 
-    void visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override;
+    void axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override;
     void visit() override;
 
     /** override function */
@@ -272,6 +272,10 @@ public:
     void stepPhysicsAndNavigation(float deltaTime);
 #endif
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Scene.inc>
+#endif
 };
 
 // end of _2d group

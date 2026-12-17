@@ -31,7 +31,7 @@ bool RateLevelLayer::init(int levelID)
 {
 	if (!PopupLayer::init())
 		return false;
-	_shade = 75;   // FLAlertLayer::init(75)
+	setOpacity(75);   // FLAlertLayer::init(75)
 	m_levelID = levelID;
 
 	const Vec2 view = Director::getInstance()->getVisibleSize();

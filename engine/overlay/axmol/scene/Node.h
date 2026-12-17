@@ -43,6 +43,25 @@
 #include "axmol/scene/Component.h"
 #include "axmol/base/GDKeyCodes.h"
 
+#ifdef OD_GEODE_HOST
+namespace ax
+{
+class Node;
+}
+namespace cocos2d
+{
+class CCSet;
+// GD's cocos2d 2.2 colour / opacity interface. Axmol nodes carry colour and opacity themselves, so it is an empty
+// base of every node (no state, no virtuals: the layout is unchanged); Geode mods get its members, which act on the node
+class CCRGBAProtocol
+{
+#    ifdef OD_GEODE
+#        include <Geode/opendash/axmixin/RGBAProtocol.inc>
+#    endif
+};
+}  // namespace cocos2d
+#endif
+
 namespace ax
 {
 
@@ -119,6 +138,9 @@ Node and override `draw`.
  */
 
 class AX_DLL Node : public Object
+#ifdef OD_GEODE_HOST
+    , public cocos2d::CCRGBAProtocol
+#endif
 {
     friend class EventDispatcher;
 
@@ -326,6 +348,10 @@ public:
      * @return The scale factor of the node.
      */
     virtual float getScale() const;
+#ifdef OD_GEODE_HOST
+    // GD's CCNode::getScale is not const (mods override it as such): the const one's answer
+    virtual float getScale() { return static_cast<const Node*>(this)->getScale(); }
+#endif
 
     /**
      * Sets the scale (x,y) of the node.
@@ -564,15 +590,15 @@ public:
      *
      * @param contentSize   The untransformed size of the node.
      */
-    virtual void setContentSize(const Vec2& contentSize);
+    virtual void setContentSize(const Size& contentSize);
     /**
      * Returns the untransformed size of the node.
      *
-     * @see `setContentSize(const Vec2&)`
+     * @see `setContentSize(const Size&)`
      *
      * @return The untransformed size of the node.
      */
-    virtual const Vec2& getContentSize() const;
+    virtual const Size& getContentSize() const;
 
     /**
      * The basic node hit test, since axmol-1.0
@@ -600,6 +626,10 @@ public:
      * @return true if the node is visible, false if the node is hidden.
      */
     virtual bool isVisible() const;
+#ifdef OD_GEODE_HOST
+    // GD's CCNode::isVisible is not const (mods override it as such): the const one's answer
+    virtual bool isVisible() { return static_cast<const Node*>(this)->isVisible(); }
+#endif
 
     /**
      * Sets the rotation (angle) of the node in degrees.
@@ -990,7 +1020,8 @@ public:
      *
      * @since v3.2
      */
-    virtual std::string_view getName() const;
+    // (not virtual: GD's CCNode has no getName, so one a subclass declares is its own function)
+    std::string_view getName() const;
     /** Changes the name that is used to identify the node easily.
      * @param name A string that identifies the node.
      *
@@ -1130,7 +1161,15 @@ public:
      * @param transform A transform matrix.
      * @param flags Renderer flag.
      */
-    virtual void draw(Renderer* renderer, const Mat4& transform, uint32_t flags);
+    virtual void axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags);
+    // GD's cocos2d 2.2 CCNode::draw(), the only draw() (Axmol's renderer draw is axDraw): the one a Geode mod's node
+    // overrides (immediate-mode drawing). Under OD_GEODE_HOST axVisit() draws a node through it, and its default draws
+    // the node as it was before (axDraw of the class)
+#ifdef OD_GEODE_HOST
+    virtual void draw();
+#else
+    virtual void draw() {}
+#endif
 
     /**
      * Visits this node's children and draw them recursively.
@@ -1139,8 +1178,26 @@ public:
      * @param parentTransform A transform matrix.
      * @param parentFlags Renderer flag.
      */
-    virtual void visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags);
+    virtual void axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags);
+    // GD's cocos2d 2.2 CCNode::visit(), the only visit() (Axmol's renderer visit is axVisit)
     virtual void visit();
+#ifdef OD_GEODE_HOST
+    // the traversal state axVisit() hands the no-argument visit() / draw() of the node it is visiting (GD's CCNode::visit
+    // reads the matrix stack there): the default no-argument ones continue with it
+    struct OdTraversal
+    {
+        Node* node = nullptr;
+        Renderer* renderer = nullptr;
+        const Mat4* transform = nullptr;
+        uint32_t flags = 0;
+    };
+    static OdTraversal s_odVisitCtx;
+    static OdTraversal s_odDrawCtx;
+    // CCNode::setGrid / m_pGrid (0x4d70): visit() runs the active grid's beforeDraw / afterDraw around the node (0x58a0)
+    virtual void setGrid(GridBase* grid);
+    GridBase* getGrid() { return _odGrid; }
+    GridBase* _odGrid = nullptr;
+#endif
 
     /** Returns the Scene that contains the Node.
      It returns `nullptr` if the node doesn't belong to any Scene.
@@ -1537,14 +1594,70 @@ public:
     virtual void ccTouchCancelled(PointerEvent* touch, Event* event) {}
     virtual void keyBackClicked() {}
     virtual void keyMenuClicked() {}
-    virtual void keyDown(gd::enumKeyCodes key, double timestamp) {}
+    // CCLayer::keyDown (libcocos2d 0x52310): Escape / CONTROLLER_B is the back button of the keypad dispatcher
+    // (s_odKeyBack, set by the runtime that has one)
+    virtual void keyDown(gd::enumKeyCodes key, double timestamp)
+    {
+        if ((key == gd::KEY_Escape || key == gd::CONTROLLER_B) && s_odKeyBack)
+            s_odKeyBack();
+    }
+    static void (*s_odKeyBack)();
     virtual void keyUp(gd::enumKeyCodes key, double timestamp) {}
-    virtual void scrollWheel(float y, float x) {}
+    // (GD's CCMouseDelegate::scrollWheel: true = the wheel step is taken, the dispatcher stops there)
+    virtual bool scrollWheel(float y, float x) { return false; }
+#ifdef OD_GEODE_HOST
+    // CCStandardTouchDelegate: a standard handler of GD's touch dispatcher gets every touch no swallowing targeted
+    // handler claimed, as a set (CCTouchDispatcher::touches, libcocos2d 0xb6ec0)
+    virtual void ccTouchesBegan(cocos2d::CCSet* touches, Event* event) {}
+    virtual void ccTouchesMoved(cocos2d::CCSet* touches, Event* event) {}
+    virtual void ccTouchesEnded(cocos2d::CCSet* touches, Event* event) {}
+    virtual void ccTouchesCancelled(cocos2d::CCSet* touches, Event* event) {}
+    // CCMouseDelegate's others: nothing calls them on Windows GD (CCEGLViewProtocol::handleRightClick, the one way to
+    // dispatchRightClick 0x62f00, has no caller)
+    virtual void rightKeyDown() {}
+    virtual void rightKeyUp() {}
+    virtual bool rightClick(float, float) { return false; }
+#endif
+    // CCLayer::registerWithTouchDispatcher: adds this node to GD's touch dispatcher (its touch mode / priority);
+    // the default is the dispatcher's (s_odRegisterWithTouchDispatcher, set by the runtime that has one)
+    virtual void registerWithTouchDispatcher()
+    {
+        if (s_odRegisterWithTouchDispatcher)
+            s_odRegisterWithTouchDispatcher(this);
+    }
+    static void (*s_odRegisterWithTouchDispatcher)(Node*);
 
     // change notices to the GDRangeNode caching this node's quad: kind 0 = transform / triangles changed, kind 1 =
     // structure (visibility, blend, texture, program, global z, children)
     void* _odWatch = nullptr;
+
+#ifdef OD_GEODE_HOST
+    // Geode's data on this node (IDs, layouts, fields, user objects, input), freed with the node by s_geodeMetaFree
+    void* _geodeMeta = nullptr;
+    static void (*s_geodeMetaFree)(Node*);
+    // GD's CCLayer::onEnter / onExit input registration of the node (touch, keypad, keyboard, mouse)
+    static void (*s_geodeEnter)(Node*);
+    static void (*s_geodeEnterTouch)(Node*);
+    static void (*s_geodeExit)(Node*);
+    // a menu entering inside a layer on GD's touch dispatcher becomes its delegate there (true: adopted)
+    static bool (*s_geodeAdoptTouch)(Node* node, int priority, bool swallows, bool prioDelegate);
+    static void (*s_geodeReleaseTouch)(Node* node);
+    // a node drawn with a GD shader program: its uniforms, right before its draw
+    void (*_odPreDraw)(Node*) = nullptr;
+    // runs a node's no-argument draw() (the default axDraw(renderer, transform, flags)), around it what GD's GL drawing
+    // in there needs
+    static void (*s_geodeLegacyDraw)(Node*, Renderer*, const Mat4&, uint32_t);
+    // visit()'s child / self steps through the no-argument visit() / draw() (what a mod's node overrides)
+    void odVisitChild(Node* child, Renderer* renderer, uint32_t flags);
+    // a root's visit (the running scene, the notification node) through its no-argument visit(), as CCDirector::drawScene
+    // calls it (0xc1bf0)
+    static void odVisitRoot(Node* node, Renderer* renderer, const Mat4& transform, uint32_t flags);
+    void odDrawSelf(Renderer* renderer, const Mat4& transform, uint32_t flags);
+#endif
     static void (*s_odChanged)(Node*, int kind);
+    // inside a setOpacity / setColor's cascade: the push cocos2d's CCNodeRGBA makes (Axmol also cascades on addChild
+    // and when a cascade is turned on, which cocos2d does not)
+    static int s_odColorSetDepth;
     void odNotify(int kind)
     {
         if (_odWatch && s_odChanged)
@@ -1748,6 +1861,11 @@ public:
      * @return A GLubyte value.
      */
     virtual uint8_t getOpacity() const;
+#ifdef OD_GEODE_HOST
+    // GD's CCRGBAProtocol getters are not const (mods override them as such): same value, the one a caller with a
+    // non-const node reaches
+    virtual uint8_t getOpacity() { return static_cast<const Node*>(this)->getOpacity(); }
+#endif
     /**
      * Return the node's display opacity.
      * The difference between opacity and displayedOpacity is:
@@ -1755,6 +1873,9 @@ public:
      * @return A GLubyte value.
      */
     virtual uint8_t getDisplayedOpacity() const;
+#ifdef OD_GEODE_HOST
+    virtual uint8_t getDisplayedOpacity() { return static_cast<const Node*>(this)->getDisplayedOpacity(); }
+#endif
     /**
      * Change node opacity.
      * @param opacity A GLubyte opacity value.
@@ -1770,6 +1891,9 @@ public:
      * @return A boolean value.
      */
     inline bool isCascadeOpacityEnabled() const { return _cascadeMode != 0; }
+#ifdef OD_GEODE_HOST
+    virtual bool isCascadeOpacityEnabled() { return static_cast<const Node*>(this)->isCascadeOpacityEnabled(); }
+#endif
     /**
      * Change node's cascadeOpacity property.
      * @param cascadeOpacityEnabled True to enable cascadeOpacity, false otherwise.
@@ -1781,11 +1905,17 @@ public:
      * @return A Color32 color value.
      */
     virtual const Color32& getColor() const;
+#ifdef OD_GEODE_HOST
+    virtual const Color32& getColor() { return static_cast<const Node*>(this)->getColor(); }
+#endif
     /**
      * Query node's displayed color.
      * @return A Color32 color value.
      */
     virtual const Color32& getDisplayedColor() const;
+#ifdef OD_GEODE_HOST
+    virtual const Color32& getDisplayedColor() { return static_cast<const Node*>(this)->getDisplayedColor(); }
+#endif
     /**
      * Change the color of node.
      * @param color A Color32 color value.
@@ -1801,6 +1931,9 @@ public:
      * @return Whether cascadeColor is enabled or not.
      */
     inline bool isCascadeColorEnabled() const { return (_cascadeMode & CASCADE_COLOR_MASK) != 0; }
+#ifdef OD_GEODE_HOST
+    virtual bool isCascadeColorEnabled() { return static_cast<const Node*>(this)->isCascadeColorEnabled(); }
+#endif
     /**
      * Sets whether to enable color cascade.
      *
@@ -1827,6 +1960,9 @@ public:
      * @return A boolean value, true indicates that opacity will modify color; false otherwise.
      */
     virtual bool isOpacityModifyRGB() const;
+#ifdef OD_GEODE_HOST
+    virtual bool isOpacityModifyRGB() { return static_cast<const Node*>(this)->isOpacityModifyRGB(); }
+#endif
 
     /**
      * Set the callback of event onEnter.
@@ -2044,7 +2180,7 @@ protected:
     Vec2 _anchorPointInPoints;  ///< anchor point in points
     Vec2 _anchorPoint;          ///< anchor point normalized (NOT in points)
 
-    Vec2 _contentSize;  ///< untransformed size of the node
+    Size _contentSize;  ///< untransformed size of the node
 
     Mat4 _modelViewTransform;  ///< ModelView transform of the Node.
     // "cache" variables are allowed to be mutable
@@ -2166,6 +2302,10 @@ public:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(Node);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Node.inc>
+#endif
 };
 
 template <typename _Ty>

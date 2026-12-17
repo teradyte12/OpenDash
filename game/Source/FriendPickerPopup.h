@@ -88,4 +88,8 @@ private:
 	ax::Label* _emptyLabel = nullptr;                 // GD +0x2f8
 	ax::ui::ListView* _list = nullptr;                // GD +0x2b0
 	std::shared_ptr<bool> _alive;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/FriendPickerPopup.inc>
+#endif
 };

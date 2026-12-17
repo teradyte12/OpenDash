@@ -31,6 +31,14 @@
                  color: #fff; font: 16px/1.4 system-ui, sans-serif; background: #000; z-index: 2; }
       #bar { width: min(420px, 70vw); height: 10px; border-radius: 5px; background: #333; overflow: hidden; margin-top: 12px; }
       #fill { width: 0%; height: 100%; background: #36c; transition: width 0.2s; }
+      #drop { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+              z-index: 4; background: #000; color: #fff; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 24px; }
+      #drop .box { border: 3px dashed #666; border-radius: 16px; padding: 40px 32px; max-width: 560px; }
+      #drop.over .box { border-color: #36c; background: #0a1430; }
+      #drop h1 { font-size: 24px; margin: 0 0 12px; }
+      #drop p { color: #bbb; margin: 8px 0; }
+      #drop label { display: inline-block; margin-top: 16px; padding: 10px 20px; border-radius: 8px; background: #36c; cursor: pointer; }
+      #drop .err { color: #f66; }
       #tap { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; z-index: 3;
              background: rgba(0, 0, 0, 0.85); color: #fff; font: bold 28px/1.4 system-ui, sans-serif; text-align: center; }
     </style>
@@ -38,8 +46,30 @@
   <body>
     <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
     <div id="tap">Tap to play</div>
+    <div id="drop"><div class="box">
+      <h1>Drop your Geometry Dash <i>Resources</i> folder here</h1>
+      <p>This copy of OpenDash comes without Geometry Dash's files: it uses the ones from your own install.</p>
+      <p>Steam: right-click Geometry Dash &rarr; Manage &rarr; Browse local files, then drag the <b>Resources</b> folder onto this page.
+         The files stay in this browser; this is needed once.</p>
+      <p id="droperr" class="err"></p>
+      <label>Choose the folder<input id="droppick" type="file" webkitdirectory multiple hidden></label>
+    </div></div>
     <div id="loading"><div id="status">Downloading...</div><div id="bar"><div id="fill"></div></div></div>
 
+    <script type="text/javascript">
+      // wasm threads need a cross-origin isolated page: where it is not, coi-sw.js, a service worker, adds the COOP / COEP
+      // headers: registered, then the page loads again once under it.
+      // (not in the Discord Activity: that one loads its own build when not isolated)
+      if (!window.crossOriginIsolated && window.isSecureContext && navigator.serviceWorker && location.pathname.indexOf('/discord/') < 0) {
+        navigator.serviceWorker.register('coi-sw.js').then(function() {
+          try {
+            if (sessionStorage.getItem('od_coi')) return;   // (reloaded once already: the browser does not isolate this way)
+            sessionStorage.setItem('od_coi', '1');
+          } catch (e) { return; }
+          location.reload();
+        }, function() {});
+      }
+    </script>
     <script type="text/javascript">
       var statusElement = document.getElementById('status');
       var fillElement = document.getElementById('fill');
@@ -61,6 +91,17 @@
         if (ex && odIsFullscreen()) try { ex.call(document); } catch (e) {}
       }
       var odTouchDevice = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      // the game's WebGL context asks for the faster GPU (GLFW's context attributes have no power preference)
+      (function() {
+        var getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+          if ((type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') && this.id === 'canvas') {
+            attrs = Object.assign({}, attrs || {});
+            if (!attrs.powerPreference || attrs.powerPreference === 'default') attrs.powerPreference = 'high-performance';
+          }
+          return getContext.call(this, type, attrs);
+        };
+      })();
       var Module = {
         odToggleFullscreen: function() { if (odIsFullscreen()) odExitFullscreen(); else odEnterFullscreen(); },
         odIsFullscreen: odIsFullscreen,
@@ -230,10 +271,9 @@
     </script>
     <script type="text/javascript">
       Module.preRun.push(function() {
-        // WebGPU builds (tools/build_web_wgpu.sh): the device is made here, before main - WebGPU hands it out
+        // WebGPU builds: the device is made here, before main - WebGPU hands it out
         // asynchronously, axmol's driver wants it synchronously (rhi/webgpu/DriverWGPU.cpp). WebGL 2 is the default
-        // (faster on every level measured: Chrome's per-frame WebGPU cost - writeBuffer, canvas
-        // present); ?gpu=webgpu asks for WebGPU, and no navigator.gpu / no adapter still falls back to WebGL 2.
+        // (Chrome's per-frame WebGPU cost - writeBuffer, canvas present - is higher); ?gpu=webgpu asks for WebGPU, and no navigator.gpu / no adapter still falls back to WebGL 2.
         try {
           var want = new URLSearchParams(location.search).get('gpu') === 'webgpu';
           Module.odWebGPUWanted = want;   // (MenuLayer's warning)
@@ -269,16 +309,17 @@
           var e = new URLSearchParams(location.search).get('env');
           if (e) e.split(',').forEach(function(kv) { var i = kv.indexOf('='); if (i > 0) ENV[kv.slice(0, i)] = kv.slice(i + 1); });
         } catch (err) {}
-        // extra WebGL context attributes; desynchronized (low-latency canvas): Windows Chrome otherwise missed refreshes. ?glattr= overrides
+        // extra WebGL context attributes: a desynchronized (low-latency) canvas on Windows desktops only. ?glattr= overrides
         try {
-          var extra = { desynchronized: true };
+          var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+          var extra = /Windows/.test(navigator.userAgent) && !coarse ? { desynchronized: true } : {};
           var ga = new URLSearchParams(location.search).get('glattr');
           if (ga) ga.split(',').forEach(function(kv) { var i = kv.indexOf(':'); if (i > 0) { var v = kv.slice(i + 1); extra[kv.slice(0, i)] = v === 'true' ? true : v === 'false' ? false : v; } });
           var gc = HTMLCanvasElement.prototype.getContext;
           HTMLCanvasElement.prototype.getContext = function(t, a) { if (t === 'webgl2' || t === 'webgl') a = Object.assign({}, a || {}, extra); return gc.call(this, t, a); };
         } catch (err) {}
-        // benchmarks (tools/web_bench.py): ?bench=<id>,<id>... fetches bench/<id>-solution.txt and bench/<id>-raw.txt (if the
-        // server has it) into /bench before the game starts - the replay harness reads them (OPENDASH_REPLAY_DIR=/bench)
+        // benchmarks: ?bench=<id>,<id>... fetches bench/<id>-solution.txt and bench/<id>-raw.txt (if present) into
+        // /bench before the game starts, for the replay (OPENDASH_REPLAY_DIR=/bench)
         try {
           var b = new URLSearchParams(location.search).get('bench');
           if (b) {
@@ -322,17 +363,16 @@
         };
       });
     </script>
-    <!-- optional (tools/upload_cdn.py writes it): the *.data bundles on a CDN. Absent -> everything from this server -->
+    <!-- optional: other URLs for the *.data bundles. Absent -> everything from the page's folder -->
     <script src="cdn.js"></script>
     <script type="text/javascript">
-      // asset bundles from the CDN (cdn.js: window.ODCDN = {base, files: {name: hashed name}}). ?cdn=0 turns it off, and a
-      // CDN miss / outage falls back to this server's own copy (fetch is wrapped for the bundle URLs only)
-      // c.local = {name: name?v=<content hash>} for the bundles served by this server (a rebuild never meets a cached
-      // old bundle)
-      // Every content-hashed download (name?v=<hash> here, name.<hash>.ext on the CDN: the asset packs, the wasm, the pack
-      // metadata) is also kept in the browser's Cache Storage: a hashed URL never changes, so the next visit reads it from
-      // disk instead of downloading it (the HTTP cache drops 100+ MB files). A new build = new hashes = a download of only
-      // the changed files; the older copy of each file is deleted then. ?nocache=1 bypasses the store.
+      // other URLs for the asset bundles (cdn.js: window.ODCDN = {base, files: {name: hashed name}}). ?cdn=0 turns it off,
+      // and a failed request falls back to the page's own copy (fetch is wrapped for the bundle URLs only)
+      // c.local = {name: name?v=<content hash>} for the bundles next to the page (a rebuild never meets a cached old bundle)
+      // Every content-hashed download (name?v=<hash>, or name.<hash>.ext: the asset packs, the wasm, the pack metadata) is
+      // also kept in the browser's Cache Storage: a hashed URL never changes, so the next visit reads it from disk instead
+      // of downloading it. A new build = new hashes = a download of only the changed files; the older copy of each file
+      // is deleted then. ?nocache=1 bypasses the store.
       (function() {
         var c = window.ODCDN || {}, local = c.local || {}, files = (c.base && c.files) || {};
         var nocache = false;
@@ -381,7 +421,7 @@
         }
         window.fetch = function(u, o) {
           var url = typeof u === 'string' ? u : u && u.url;
-          var fallback = back[url];   // a CDN miss / outage: this server's own copy
+          var fallback = back[url];   // a failed request: the page's own copy
           return cached(url, function() {
             if (!fallback) return f(u, o);
             return f(u, o).then(function(r) { return r.ok ? r : f(fallback, o); }, function() { return f(fallback, o); });
@@ -398,7 +438,7 @@
       })();
     </script>
     <script type="text/javascript">
-      // The asset store (tools/make_web_packs.py). Only the boot files of the quality picked in Graphics (VideoOptionsLayer.cpp
+      // The asset store. Only the boot files of the quality picked in Graphics (VideoOptionsLayer.cpp
       // stores it and reloads; 1 low, 2 medium, 3 high) are downloaded before the game starts. Every other file is still in
       // the file system, with its real size, and is fetched by byte range when something first reads it: the game's C++
       // code, the audio threads and the mods see plain files. That read is a synchronous request (the C++ caller is waiting),
@@ -407,7 +447,7 @@
       // reads them from disk. Opening / loading a level fetches the small files playing reads mid-attempt (a portal's or a
       // coin's particles and sound, the end screen...) ahead: Module.odPrefetchLevel.
       // ?lazy=0 = everything is downloaded first. ?odtrace=1 lists each file
-      // as it is first read, in Module.odAssets.reads (tools/web_boot_trace.py makes tools/web_boot_files.txt from that).
+      // as it is first read, in Module.odAssets.reads (to build the boot file list).
       (function() {
         // default: Low on phones / tablets (half the download, and far less memory). Elsewhere by the screen, like GD's
         // Auto: the -hd sheets are drawn for a 640 px tall screen, so a taller canvas (window height x devicePixelRatio)
@@ -426,7 +466,7 @@
         var stats = Module.odAssets = { sync: 0, syncBytes: 0, syncMs: 0, prefetched: 0, warmed: 0, kept: 0, restored: 0, restoreMs: -1, level: 0, reads: qs.get('odtrace') ? [] : null };
         var idx = null, nodes = {}, blobData = {};
 
-        // raw deflate (the files make_web_packs.py stored compressed), table driven
+        // raw deflate (the files the packs store compressed), table driven
         function inflate(src, size) {
           var out = new Uint8Array(size), ip = 0, op = 0, bit = 0, cnt = 0;
           function need(n) { while (cnt < n) { bit |= src[ip++] << cnt; cnt += 8; } }
@@ -577,7 +617,7 @@
         }
 
         // a whole blob: Cache Storage, else the network - a dropped connection continues where it stopped (with Range),
-        // and after two failures in a row goes to the next URL (CDN -> this server). onBytes(delta) drives the progress bar.
+        // and after two failures in a row goes to the next URL (cdn.js's, then the page's). onBytes(delta) drives the progress bar.
         function getBlob(name, size, onBytes) {
           if (!size) return Promise.resolve(new Uint8Array(0));
           var urls = net.urls(name), key = new URL(urls[0], location.href).href;
@@ -624,7 +664,7 @@
           }, fromNet);
         }
 
-        // copies left from older builds (the 270 MB all-at-once packs among them)
+        // copies left from older builds
         function dropStale() {
           if (!net.store) return;
           net.store.then(function(cache) {
@@ -634,11 +674,146 @@
           }).catch(function() {});
         }
 
+        // ---- no asset packs next to the page: Geometry Dash's files come from the player's own Resources
+        // folder, dropped on the page once and kept in IndexedDB (?resources=reset forgets it). OpenDash's own files
+        // are listed in content/files.json next to the page. Every file is read whole from its Blob when first needed.
+        var dropMode = false, dropBlobs = {}, ownFiles = {};
+        function idbOpen() {
+          return new Promise(function(ok, fail) {
+            var r = indexedDB.open('opendash-resources', 1);
+            r.onupgradeneeded = function() { r.result.createObjectStore('files'); };
+            r.onsuccess = function() { ok(r.result); };
+            r.onerror = function() { fail(r.error); };
+          });
+        }
+        function idbDone(t) { return new Promise(function(ok, fail) { t.oncomplete = ok; t.onerror = t.onabort = function() { fail(t.error); }; }); }
+        function idbLoad(db) {
+          var out = {}, t = db.transaction('files'), c = t.objectStore('files').openCursor();
+          c.onsuccess = function() { var cur = c.result; if (cur) { out[cur.key] = cur.value; cur.continue(); } };
+          return idbDone(t).then(function() { return out; });
+        }
+        function idbSave(db, files) {
+          var keys = Object.keys(files), done = 0;
+          function batch() {
+            if (done >= keys.length) return Promise.resolve();
+            var t = db.transaction('files', 'readwrite'), st = t.objectStore('files');
+            keys.slice(done, done + 200).forEach(function(k) { st.put(files[k], k); });
+            done += 200;
+            Module.setStatus('Saving your Resources (' + Math.min(done, keys.length) + '/' + keys.length + ')');
+            return idbDone(t).then(batch);
+          }
+          var t = db.transaction('files', 'readwrite');
+          t.objectStore('files').clear();
+          return idbDone(t).then(batch);
+        }
+        // the dropped folder's files as {relative path: File}: the folder holding GJ_GameSheet.png is the root (the
+        // Resources folder itself, or the Geometry Dash folder around it)
+        function rooted(list) {
+          var root = null;
+          list.forEach(function(x) {
+            var m = /^(.*\/)?GJ_GameSheet\.png$/.exec(x[0]);
+            if (m && (root === null || (m[1] || '').length < root.length)) root = m[1] || '';
+          });
+          if (root === null) return null;
+          var out = {};
+          list.forEach(function(x) { if (x[0].indexOf(root) === 0) out[x[0].slice(root.length)] = x[1]; });
+          return out;
+        }
+        function readEntries(entry, path, out) {
+          if (entry.isFile) return new Promise(function(ok) { entry.file(function(f) { out.push([path + entry.name, f]); ok(); }, function() { ok(); }); });
+          if (!entry.isDirectory) return Promise.resolve();
+          var reader = entry.createReader(), dir = path + entry.name + '/';
+          return new Promise(function(ok) {
+            var all = [];
+            (function more() {
+              reader.readEntries(function(batch) {
+                if (!batch.length) { Promise.all(all).then(ok); return; }
+                batch.forEach(function(e) { all.push(readEntries(e, dir, out)); });
+                more();
+              }, function() { Promise.all(all).then(ok); });
+            })();
+          });
+        }
+        function askForResources() {
+          var el = document.getElementById('drop'), err = document.getElementById('droperr'), pick = document.getElementById('droppick');
+          loadingElement.style.display = 'none';
+          el.style.display = 'flex';
+          return new Promise(function(ok) {
+            var taken = false;
+            function take(list) {
+              if (taken) return;
+              var files = rooted(list);
+              if (!files) {
+                err.textContent = 'That folder has no GJ_GameSheet.png: drop the Resources folder of your Geometry Dash install.';
+                return;
+              }
+              taken = true;
+              el.style.display = 'none';
+              loadingElement.style.display = '';
+              ok(files);
+            }
+            window.addEventListener('dragover', function(e) { if (!taken) { e.preventDefault(); el.className = 'over'; } });
+            window.addEventListener('dragleave', function() { el.className = ''; });
+            window.addEventListener('drop', function(e) {
+              if (taken) return;
+              e.preventDefault();
+              el.className = '';
+              var out = [], jobs = [];
+              Array.prototype.forEach.call(e.dataTransfer.items || [], function(it) {
+                var en = it.webkitGetAsEntry && it.webkitGetAsEntry();
+                if (en) jobs.push(readEntries(en, '', out));
+              });
+              Promise.all(jobs).then(function() { take(out); });
+            });
+            pick.addEventListener('change', function() {
+              take(Array.prototype.map.call(pick.files, function(f) { return [f.webkitRelativePath || f.name, f]; }));
+            });
+          });
+        }
+        function gdResources() {
+          var reset = qs.get('resources') === 'reset', db = null;
+          var own = fetch('content/files.json').then(function(r) { return r.ok ? r.json() : []; }).then(function(list) {
+            return Promise.all(list.map(function(p) {
+              return fetch('content/' + p).then(function(r) { return r.arrayBuffer(); }).then(function(b) { ownFiles[p] = new Uint8Array(b); });
+            }));
+          });
+          var gd = idbOpen().then(function(d) { db = d; return reset ? {} : idbLoad(d); }, function() { return {}; }).then(function(kept) {
+            if (Object.keys(kept).length) return kept;
+            return askForResources().then(function(files) {
+              return (db ? idbSave(db, files) : Promise.resolve()).catch(function(e) {
+                console.warn('[assets] the Resources could not be kept (' + e + '): they are asked for again next time');
+              }).then(function() { return files; });
+            });
+          });
+          return Promise.all([own, gd]).then(function(r) {
+            dropBlobs = r[1];
+            var list = [];
+            for (var p in dropBlobs) if (!ownFiles[p]) list.push([p, -1, 0, dropBlobs[p].size, dropBlobs[p].size]);
+            for (var o in ownFiles) list.push([o, -1, 0, ownFiles[o].length, ownFiles[o].length]);
+            idx = { blobs: [], boot: [], files: list };
+          });
+        }
+        // a dropped file's bytes, synchronously (the C++ caller is waiting): a synchronous request of its blob URL
+        function readBlobSync(blob) {
+          var url = URL.createObjectURL(blob);
+          try {
+            var x = new XMLHttpRequest();
+            x.open('GET', url, false);
+            x.overrideMimeType('text/plain; charset=x-user-defined');
+            x.send();
+            var s = x.responseText, out = new Uint8Array(s.length);
+            for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+            return out;
+          } finally { URL.revokeObjectURL(url); }
+        }
+
         var index = 'pack_index_' + q + '.json';
         var ready = fetch(net.urls(index).pop()).then(function(r) {
+          if (r.status === 404) return null;
           if (!r.ok) throw new Error(index + ': HTTP ' + r.status);
           return r.json();
         }).then(function(doc) {
+          if (!doc) { dropMode = true; return gdResources(); }
           idx = doc;
           var want = eager ? doc.blobs.map(function(b, i) { return i; }) : doc.boot, total = 0, done = 0;
           want.forEach(function(i) { total += doc.blobs[i][1]; });
@@ -649,9 +824,15 @@
         });
         ready.catch(function(e) { window.onerror('Download failed: ' + e); });
 
-        // the synchronous read: the bytes of one file, with the same CDN -> own server order as getBlob. A sheet's .png
+        // the synchronous read: the bytes of one file, with the same order of URLs as getBlob. A sheet's .png
         // and .plist sit side by side in a blob and are always read together: the one request brings both.
         function readSync(node) {
+          if (node.odBlob) {
+            try { return readBlobSync(node.odBlob); } catch (err) {
+              console.error('[assets] could not read ' + node.odEnt[0]);
+              throw new FS.ErrnoError(29);   // EIO
+            }
+          }
           var e = node.odEnt, t0 = performance.now(), urls = net.urls(idx.blobs[e[1]][0]);
           var stem = function(x) { return x[0].slice(0, x[0].lastIndexOf('.')); }, first = e, last = e;
           var after = idx.files[node.odI + 1], before = idx.files[node.odI - 1];
@@ -716,9 +897,11 @@
             node.usedBytes = e[4];   // (fstat, seek to end: the size is known without the bytes)
             node.odEnt = e; node.odI = i;
             var b = blobData[e[1]];
-            node.odComp = b ? b.subarray(e[2], e[2] + e[3]) : null;
+            node.odComp = b ? b.subarray(e[2], e[2] + e[3]) : ownFiles[p] || null;
+            node.odBlob = dropBlobs[p] || null;
             nodes[p] = node;
           });
+          if (dropMode) return;
           byBlob = {};
           idx.files.forEach(function(e) { if (!blobData[e[1]]) (byBlob[e[1]] = byBlob[e[1]] || []).push(e); });
           for (var b in byBlob) byBlob[b].sort(function(x, y) { return x[2] - y[2]; });
@@ -749,6 +932,7 @@
         }
         function fetchInto(node) {
           var e = node.odEnt;
+          if (node.odBlob) return node.odBlob.arrayBuffer().then(function(b) { if (node.odEnt) { node.odComp = new Uint8Array(b); stats.prefetched++; } });
           return getRange(e[1], e[2], e[3]).then(function(b) {
             if (node.odEnt) { node.odComp = b; stats.prefetched++; }
           });
@@ -765,6 +949,7 @@
         // of them, a wait each. They follow the boot files in the background, up to 1 MB a request, only while nothing
         // above is going on; a fresh visit gets them from the HTTP cache.
         function warmIcons() {
+          if (dropMode) return;
           var re = q === 3 ? /^icons\/.*-uhd\./ : q === 2 ? /^icons\/.*-hd\./ : /^icons\/[^-]*\./;
           var list = idx.files.filter(function(e) { return re.test(e[0]); });
           list.sort(function(a, b) { return a[1] - b[1] || a[2] - b[2]; });

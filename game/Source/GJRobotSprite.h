@@ -16,6 +16,9 @@ class GJRobotSprite : public ax::Node
 
 	static GJRobotSprite* create(Kind kind, int iconID);
 
+	// 0x3ad4c0: the robot's own override (the node's cascade), not every node's
+	OD_HOOKABLE void setOpacity(uint8_t opacity) override;
+
 	// GJRobotSprite::updateColors: every part = main, every secondary = secondary; the back parts
 	// (customID back01/02/03) are dimmed to 0.7 (robot) / 0.5 (spider), truncated per channel.
 	void setColors(ax::Color32 main, ax::Color32 secondary);
@@ -108,10 +111,14 @@ class GJRobotSprite : public ax::Node
 	float _tweenTime = 0.f, _tweenDuration = 0.f;
 	std::vector<PartPose> _tweenFrom, _tweenTo;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJRobotSprite.inc>
+#endif
 };
 
 
-// GD AnimatedGameObject (gd-ida-decomp.cpp :297856-307682): multi-part monsters 918, 1327, 1328, 1584, 2012 and the 919 BlackSludge hazard.
+// GD AnimatedGameObject (:297856-307682): multi-part monsters 918, 1327, 1328, 1584, 2012 and the 919 BlackSludge hazard.
 // Parts from <prefix>_AnimDesc.plist ("0" = blank part re-skinned every frame), timings from objectDefinitions.plist; secondary-colour sprite +187.
 class GDBeastSprite : public ax::Node
 {

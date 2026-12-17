@@ -10,7 +10,7 @@ namespace ax
 	class Label;
 }
 
-// GD 2.2091 DeathMarkerSettingsPopup (Android named build, references/decomps/gd-android-2091/ghidra/out/full_death.ann.c
+// GD 2.2091 DeathMarkerSettingsPopup (Android build
 // 0xca5788-0xca70f8): 360x300 SetupTriggerPopup; Frequency (gv 0205) and Display Duration (gv 0211) sliders, nine gv toggles, Clear Markers
 class DeathMarkerSettingsPopup : public PopupLayer
 {

@@ -83,7 +83,7 @@ namespace
 			{
 				_interval = std::clamp(v, 0.f, 0.2f);
 				setAll<float>(0x5d8, _interval);
-				_intervalRow.slider->setValue(std::clamp(_duration / 0.1f, 0.f, 1.f));   // (+0x3f8, the duration: as the exe)
+				_intervalRow.slider->setValue(std::clamp(_duration / 0.1f, 0.f, 1.f));   // (+0x3f8, the duration: as GD)
 			}
 			else
 			{

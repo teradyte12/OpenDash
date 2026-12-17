@@ -130,7 +130,7 @@ bool SecretRewardsLayer::init(bool fromShop)
 		return false;
 	_inMainLayer = true;
 	Director::getInstance()->getTextureCache()->addImage(GameToolbox::getTextureString("TreasureRoomSheet.png"));
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("TreasureRoomSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("TreasureRoomSheet.plist");
 	// keyBackClicked (0x56d8e0) = onBack
 	GameToolbox::onKeyDown(true, this, [this](EventKeyboard::KeyCode key, Event*) {
 		if (_keypadEnabled && (key == EventKeyboard::KeyCode::KEY_ESCAPE || key == EventKeyboard::KeyCode::KEY_BACK))
@@ -368,7 +368,8 @@ bool SecretRewardsLayer::init(bool fromShop)
 			item->setSizeMult(1.5f);
 			item->setPosition(menu->convertToNodeSpace(Vec2(W * 0.5f + ((float)(k - 1) * 70.f - 105.f), H - 100.f)));
 			item->setDestination(Vec2(0.f, -15.f));   // m_startPosition, m_animationType 1, m_offset
-			item->m_fAnimDuration = 0.3f;             // m_duration / m_unselectedDuration
+			item->m_fAnimDuration = 0.3f;             // m_duration
+			item->_unselectedDuration = 0.3f;         // m_unselectedDuration
 			Vec2 base(25.f, 76.f);
 			if (k == 2)
 				base.x += -2.25f;
@@ -883,7 +884,7 @@ void SecretRewardsLayer::onBack()
 void SecretRewardsLayer::onExit()
 {
 	Layer::onExit();
-	SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(GameToolbox::getTextureString("TreasureRoomSheet.plist"));
+	SpriteFrameCache::getInstance()->removeSpriteFramesFromFile("TreasureRoomSheet.plist");
 	Director::getInstance()->getTextureCache()->removeTextureForKey(GameToolbox::getTextureString("TreasureRoomSheet.png"));
 }
 

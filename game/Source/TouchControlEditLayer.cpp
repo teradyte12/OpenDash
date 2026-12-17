@@ -32,7 +32,7 @@ ax::Node* popupHost(int* zOut);
 namespace
 {
 	// GameToolbox::touchUnitsForMM (Android 0x69b810): a length in millimetres as touch units. The dpi and the view scale
-	// convert it; with neither known the fallback is 4.9 units per millimetre (the decompile's DAT_0069b880)
+	// convert it; with neither known the fallback is 4.9 units per millimetre (DAT_0069b880)
 	float touchUnitsForMM(float mm)
 	{
 		const int dpi = Device::getDPI();
@@ -158,7 +158,7 @@ void TouchControlEditLayer::restoreSiblings()
 	_hidden.clear();
 }
 
-// the HUD (GD TouchControlEditLayer::buildHud 0xd05438, decompiled in controls.ann.c): positions are screen points
+// the HUD (GD TouchControlEditLayer::buildHud 0xd05438): positions are screen points
 void TouchControlEditLayer::buildHud()
 {
 	const auto visible = Director::getInstance()->getVisibleSize();
@@ -182,7 +182,7 @@ void TouchControlEditLayer::buildHud()
 	resetBtn->setPosition(okBtn->getPosition() + Vec2(80.f, 0.f));
 
 	// the toggles along the top edge (SetupTriggerPopup::createToggleValueControl, scale 1.0): ModeB, Snap, Split, JumpL and,
-	// in the global layout only, Dual. Each label sits above its toggle (the GD label placement is not decompiled here)
+	// in the global layout only, Dual. Each label sits above its toggle (GD's label placement is not ported)
 	auto makeToggle = [this, H](const char* label, float x, int tag) -> MenuItemToggler* {
 		auto offSpr = Sprite::createWithSpriteFrameName("GJ_checkOff_001.png");
 		auto onSpr = Sprite::createWithSpriteFrameName("GJ_checkOn_001.png");
@@ -338,7 +338,7 @@ GJUINode* TouchControlEditLayer::activeNode() const
 	return _active;
 }
 
-// the selection changed: the HUD and the handles follow (the decompile's order in ccTouchBegan)
+// the selection changed: the HUD and the handles follow (ccTouchBegan's order)
 void TouchControlEditLayer::setActive(GJUINode* node)
 {
 	if (_active == node) return;

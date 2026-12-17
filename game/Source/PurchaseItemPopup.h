@@ -19,9 +19,14 @@ public:
 
 	PurchaseItemPopupDelegate* _delegate = nullptr;   // m_delegate
 
+	OD_HOOKABLE bool init(GJStoreItem* item);   // 0x3b5040 (reads the item only)
+
 private:
-	bool init(const GJStoreItem* item);
 	void onPurchase();   // 0x3b5ef0
 
 	GJStoreItem _item;   // m_storeItem
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/PurchaseItemPopup.inc>
+#endif
 };

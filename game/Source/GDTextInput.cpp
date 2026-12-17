@@ -18,7 +18,7 @@
 #include <chrono>
 #include <cmath>
 
-#include "EmoteText.h"
+#include "TextArea.h"
 
 USING_NS_AX;
 
@@ -281,8 +281,10 @@ GDTextInput* GDTextInput::create(float width, float height, std::string_view pla
 
 bool GDTextInput::init(float width, float height, std::string_view placeholder, std::string_view font)
 {
-	if (!Node::init())
+	// CCTextInputNode::init (0x54510): CCLayer::init, then the content size is the box
+	if (!Layer::init())
 		return false;
+	setContentSize(Size(width, height));
 	_width = width;
 	_height = height;
 	_maxLabelWidth = width;
@@ -304,8 +306,11 @@ bool GDTextInput::init(float width, float height, std::string_view placeholder, 
 	addChild(_cursor, 10);
 	_cursor->setOpacity(150);
 	_cursor->setVisible(false);
-	_selection = DrawNode::create();
-	addChild(_selection, -1);
+	if (kWebText)
+	{
+		_selection = DrawNode::create();
+		addChild(_selection, -1);
+	}
 
 	// CCTextInputNode::ccTouchBegan: inside the w x h box around the node attaches; any click elsewhere
 	// detaches (and is not swallowed)
@@ -552,13 +557,6 @@ void GDTextInput::setString(std::string_view str)
 	updateLabel();
 }
 
-void GDTextInput::setDisplayText(std::string_view text)
-{
-	_label->setString(std::string(text));
-	refreshLabel();
-	updateCursor();
-}
-
 // CCTextInputNode FUN_140054f60 (2.209): insert through the filter and limit even while detached (emote picker)
 void GDTextInput::appendText(std::string_view text)
 {
@@ -576,6 +574,13 @@ void GDTextInput::insertText(std::string_view text)
 {
 	if (!_attached)
 		return;
+	const std::string str(text);
+	onTextFieldInsertText(nullptr, str.c_str(), (int)str.size(), 0);
+}
+
+bool GDTextInput::onTextFieldInsertText(ax::Object*, const char* chars, int len, int)
+{
+	const std::string_view text(chars ? chars : "", chars ? (size_t)len : 0);
 	if (_unicodeFilter)
 	{
 		const size_t end = text.find_first_of("\r\n");
@@ -583,20 +588,21 @@ void GDTextInput::insertText(std::string_view text)
 			onTextChanged(this);
 		if (end != std::string_view::npos)
 			detach();
-		return;
+		return true;
 	}
 	for (char c : text)
 	{
 		if (c == '\n' || c == '\r')
 		{
 			detach();
-			return;
+			return true;
 		}
 		const size_t before = _string.size();
 		insertChar(c);
 		if (_string.size() != before && onTextChanged)
 			onTextChanged(this);
 	}
+	return true;
 }
 
 void GDTextInput::deleteBackward(unsigned int numChars)
@@ -644,7 +650,7 @@ void GDTextInput::onExit()
 		detachWithIME();
 #endif
 	}
-	Node::onExit();
+	Layer::onExit();
 }
 
 // CCTextInputNode::onTextFieldAttachWithIME: the cursor shows; an empty field drops its placeholder
@@ -704,26 +710,26 @@ void GDTextInput::detach()
 }
 
 // CCTextInputNode password mode (+0x279, 2.209 0x55d30): one U+2022 bullet per UTF-8 code point
-std::string GDTextInput::passwordMask() const
+std::string GDTextInput::passwordMask(const std::string& text) const
 {
 	std::string out;
-	for (unsigned char c : _string)
+	for (unsigned char c : text)
 		if ((c & 0xc0) != 0x80)
 			out += "\xE2\x80\xA2";
 	return out;
 }
 
-// CCTextInputNode::updateLabel: the placeholder while empty (a space while attached)
-void GDTextInput::updateLabel()
+// CCTextInputNode::updateLabel (0x55d20): the placeholder while empty (a space while attached)
+void GDTextInput::updateLabel(std::string text)
 {
-	if (_string.empty())
+	if (text.empty())
 		_label->setString(_attached ? " " : _placeholder);
 	else
-		_label->setString(_password ? passwordMask() : _string);
+		_label->setString(_password ? passwordMask(text) : text);
 	// 2.2091 updateLabel (0x56380): the text area takes the text (fitted to +0x29c when that is > 0)
 	if (_textArea)
 	{
-		const std::string shown = _string.empty() ? (_attached ? std::string(" ") : _placeholder) : _string;
+		const std::string shown = text.empty() ? (_attached ? std::string(" ") : _placeholder) : text;
 		if (_textAreaMaxHeight <= 0.f)
 			_textArea->setString(shown);
 		else
@@ -737,7 +743,7 @@ void GDTextInput::updateLabel()
 // (at least 0.05 less, never below the minimum) while it overflows, then grow back by 0.05 while it fits
 void GDTextInput::fitTextArea(const std::string& text)
 {
-	EmoteText* ta = _textArea;
+	TextArea* ta = _textArea;
 	const float width = _textAreaWidth, maxH = _textAreaMaxHeight, minScale = 0.5f, extra = 0.f;
 	auto apply = [&](float s) {
 		ta->setScale(s);
@@ -780,7 +786,7 @@ void GDTextInput::fitTextArea(const std::string& text)
 	apply(prev);
 }
 
-void GDTextInput::addTextArea(EmoteText* area)
+void GDTextInput::addTextArea(TextArea* area)
 {
 	if (_textArea || !area)
 		return;

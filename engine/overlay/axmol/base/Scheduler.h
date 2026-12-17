@@ -93,10 +93,13 @@ public:
 
     void trigger(float dt) override;
     void cancel() override;
+    ~TimerTargetSelector() override;
 
 protected:
     Object* _target;
     SEL_SCHEDULE _selector;
+    // OpenDash: this timer holds a reference to its target (Scheduler::s_odRetainSelectorTarget)
+    bool _odRetainsTarget = false;
 };
 
 class AX_DLL TimerTargetCallback : public Timer
@@ -167,6 +170,17 @@ struct SchedHandle
     bool paused;
     // selector will no longer be called and entry will be removed at end of the next tick
     bool markedForDeletion = false;
+#ifdef OD_GEODE_HOST
+    // OpenDash: the reference GD's scheduler holds on an update target while it is scheduled (libcocos2d appendIn
+    // 0xc3e00 / priorityIn 0xc4850 retain it, removeUpdateFromHash 0xc4e50 releases it); set by scheduleUpdateForTarget.
+    // Released at the end of the frame, as TimerTargetSelector does, so freeing it cannot re-enter the scheduler.
+    Object* odRetained = nullptr;
+    ~SchedHandle()
+    {
+        if (odRetained)
+            odRetained->autorelease();
+    }
+#endif
 };
 
 struct TimerHandle
@@ -196,6 +210,9 @@ selector'.
 class AX_DLL Scheduler : public Object
 {
 public:
+    // OpenDash: set around a cocos2d 2.2 CCScheduler::scheduleSelector call (Geode mods), which keeps its target alive
+    // while scheduled (libcocos2d 0xc5460 retains it); Axmol's own schedule does not
+    static bool s_odRetainSelectorTarget;
     /** Priority level reserved for system services.
      * @lua NA
      */
@@ -323,6 +340,11 @@ public:
     {
         this->schedulePerFrame([target](float dt) { target->update(dt); }, target, priority, paused);
     }
+#ifdef OD_GEODE_HOST
+    // GD's CCScheduler::scheduleUpdateForTarget: scheduleUpdate for any object (CCObject::update), out of line so Geode
+    // mods can hook it; Node::scheduleUpdateWithPriority goes through it, as GD's CCNode does
+    AX_OD_HOOKABLE void scheduleUpdateForTarget(Object* target, int priority, bool paused);
+#endif
 
 #if AX_ENABLE_SCRIPT_BINDING
     // Schedule for script bindings.
@@ -510,6 +532,10 @@ protected:
     Vector<SchedulerScriptHandlerEntry*> _scriptHandlerEntries;
 #endif
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Scheduler.inc>
+#endif
 };
 
 // end of base group

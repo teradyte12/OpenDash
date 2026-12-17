@@ -31,6 +31,7 @@ THE SOFTWARE.
 #include "axmol/base/Object.h"
 #include "axmol/math/Math.h"
 #include "axmol/base/ScriptSupport.h"
+#include <utility>
 
 namespace ax
 {
@@ -66,9 +67,36 @@ public:
      */
     virtual Action* clone() const
     {
+#ifdef OD_GEODE_HOST
+        return odCloneWithZone();
+#else
         AX_ASSERT(0);
         return nullptr;
+#endif
     }
+#ifdef OD_GEODE_HOST
+    /// clone() of a class without its own (a Geode mod's action, written for cocos2d 2.2, which has no clone):
+    /// copyWithZone(0), autoreleased
+    Action* odCloneWithZone() const
+    {
+        auto copy = const_cast<Action*>(this)->copyWithZone(nullptr);
+        if (copy)
+            copy->autorelease();
+        return static_cast<Action*>(copy);
+    }
+    /// CCAction::copyWithZone (0x24390): the tag, into the zone's object or a new CCAction
+    Object* copyWithZone(CCZone* zone) override
+    {
+        if (zone && zone->m_pCopyObject)
+        {
+            static_cast<Action*>(zone->m_pCopyObject)->_tag = _tag;
+            return zone->m_pCopyObject;
+        }
+        auto copy = new Action();
+        copy->_tag = _tag;
+        return copy;
+    }
+#endif
 
     /** Returns a new action that performs the exact reverse of the action.
      *
@@ -85,6 +113,10 @@ public:
      * @return Is true if the action has finished.
      */
     virtual bool isDone() const;
+#ifdef OD_GEODE_HOST
+    // GD's CCAction::isDone is not const (mods override it as such): the const one's answer
+    virtual bool isDone() { return static_cast<const Action*>(this)->isDone(); }
+#endif
 
     /** Called before the action start. It will also set the target.
      *
@@ -180,6 +212,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(Action);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Action.inc>
+#endif
 };
 
 /** @class FiniteTimeAction
@@ -212,10 +248,16 @@ public:
         AX_ASSERT(0);
         return nullptr;
     }
+    // cocos2d 2.2's CCFiniteTimeAction::reverse, not const (GD's actions override this one): the const one by default
+    virtual FiniteTimeAction* reverse() { return std::as_const(*this).reverse(); }
     FiniteTimeAction* clone() const override
     {
+#ifdef OD_GEODE_HOST
+        return static_cast<FiniteTimeAction*>(odCloneWithZone());
+#else
         AX_ASSERT(0);
         return nullptr;
+#endif
     }
 
     FiniteTimeAction() : _duration(0) {}
@@ -228,6 +270,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(FiniteTimeAction);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/FiniteTimeAction.inc>
+#endif
 };
 
 class ActionInterval;

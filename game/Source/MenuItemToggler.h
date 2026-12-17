@@ -14,7 +14,7 @@ namespace ax
 }
 class MenuItemSpriteExtra;
 
-// CCMenuItemToggler (gd-ida-decomp.cpp): "off" / "on" CCMenuItemSpriteExtra children, only the active one visible. A
+// CCMenuItemToggler: "off" / "on" CCMenuItemSpriteExtra children, only the active one visible. A
 // click runs the toggler's callback first (it still sees the OLD state), then the child's, which flips unless locked.
 class MenuItemToggler : public ax::MenuItem
 {
@@ -29,6 +29,7 @@ public:
 	void activate() override;
 	void selected() override;
 	void unselected() override;
+	OD_HOOKABLE void setEnabled(bool enabled) override;   // 0x49290
 
 	MenuItemSpriteExtra* _offButton = nullptr;   // +300
 	MenuItemSpriteExtra* _onButton = nullptr;    // +304
@@ -39,9 +40,13 @@ private:
 	bool init(ax::Node* offSprite, ax::Node* onSprite, std::function<void(MenuItemToggler*)> callback);
 	std::function<void(MenuItemToggler*)> _togglerCallback;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CCMenuItemToggler.inc>
+#endif
 };
 
-// GameToolbox::createToggleButton (gd-ida-decomp.cpp :237-316): a GJ_checkOff/On toggler in `menu` at `pos` (menu's
+// GameToolbox::createToggleButton (:237-316): a GJ_checkOff/On toggler in `menu` at `pos` (menu's
 // parent space), touch area x1.5, plus a label in `labelParent` at pos + offset + half the check's width.
 MenuItemToggler* createToggleButton(std::string_view text, std::function<void(MenuItemToggler*)> callback, bool toggled,
 									ax::Menu* menu, ax::Vec2 pos, ax::Node* labelParent, float checkScale,

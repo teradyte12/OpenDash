@@ -22,4 +22,8 @@ private:
 	GDTextInput* _input = nullptr;
 	std::function<void(ThreadSearchPopup*, const std::string&)> _onSearch;
 	bool _closed = false;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ThreadSearchPopup.inc>
+#endif
 };

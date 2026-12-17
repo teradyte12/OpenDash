@@ -156,7 +156,7 @@ bool SecretLayer2::init()
 		return false;
 
 	Director::getInstance()->getTextureCache()->addImage(GameToolbox::getTextureString("SecretSheet.png"));
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("SecretSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("SecretSheet.plist");
 
 	GameManager::getInstance()->fadeInMusic("secretLoop02.mp3");
 
@@ -187,7 +187,7 @@ bool SecretLayer2::init()
 	if (!GameStatsManager::getUGV(kChallengeUGV))
 		_messageThreads.push_back(20);
 
-	Sprite* gradient = Sprite::create("GJ_gradientBG.png");
+	Sprite* gradient = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	gradient->setAnchorPoint(Vec2(0.f, 0.f));
 	addChild(gradient, -3);
 	gradient->setScaleX((win.width + 10.f) / gradient->getTextureRect().size.width);
@@ -376,7 +376,7 @@ void SecretLayer2::onSecretLevel()
 }
 
 // 0x57a3e0: open, it leads down to SecretLayer3; shut, the Keymaster keeps you out
-void SecretLayer2::onDoor()
+void SecretLayer2::onDoor(ax::Object*)
 {
 	if (GameStatsManager::getUGV(kDoorUGV))
 	{
@@ -463,7 +463,7 @@ void SecretLayer2::onSubmit()
 	{
 		if (GameStatsManager::isAchievementEarned("geometry.ach.v2.secret03"))
 			return nextMessage();
-		GameToolbox::playEffect("highscoreGet02.ogg", 1.f, 1.f);
+		GameManager::fmodPlayEffect("highscoreGet02.ogg");
 		SecretLayer::reportAchievement("geometry.ach.v2.secret03");
 		GameStatsManager::storeSecretCoin("secretB03");
 		GameStatsManager::incrementStat("8", 1);
@@ -897,7 +897,7 @@ void SecretLayer2::playCoinEffect()
 }
 
 // 0x57f430
-void SecretLayer2::onBack()
+void SecretLayer2::onBack(ax::Object*)
 {
 	_searchInput->detach();
 	_keypadEnabled = false;

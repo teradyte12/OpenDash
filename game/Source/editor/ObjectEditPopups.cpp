@@ -1,4 +1,4 @@
-// GD 2.2091's object editors, each from its Setup*::init in the exe
+// GD 2.2091's object editors, each from its Setup*::init
 #include "ObjectEditPopups.h"
 
 #include <string>

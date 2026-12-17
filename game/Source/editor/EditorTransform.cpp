@@ -22,7 +22,7 @@ namespace
 
 	bool objectHasOffset(int id);      // FUN_1401a1a50
 
-	// GameObject::isTrigger (0x29f1e0), its ids from running the real function: tools/gd_idset.py 0x29f1e0
+	// GameObject::isTrigger (0x29f1e0): the ids it returns true for
 	bool isGDTrigger(int id)
 	{
 		static const std::set<int> ids = {22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 55, 56, 57, 58, 59, 105, 744, 899, 900, 901, 915, 1006,
@@ -664,48 +664,12 @@ void EditorUI::moveControls(Vec2 delta)
 	}
 }
 
-void EditorUI::visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags)
+void EditorUI::axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags)
 {
 	placeControls();
-	Layer::visit(renderer, parentTransform, parentFlags);
+	Layer::axVisit(renderer, parentTransform, parentFlags);
 }
 
 // (GJTransformControl: next)
 
-// --- the music button ---------------------------------------------------------------------------------------------------
-
-// EditorUI::updatePlaybackBtn (0x1b4630)
-void EditorUI::updatePlaybackBtn()
-{
-	const bool idle = _editorLayer->playbackMode() == 0;
-	if (auto* s = dynamic_cast<Sprite*>(_playbackBtn->getSprite()))
-		s->setSpriteFrame(SpriteFrameCache::getInstance()->getSpriteFrameByName(_musicOn && idle ? "GJ_stopMusicBtn_001.png" : "GJ_playMusicBtn_001.png"));
-	_playbackBtn->setEnabled(idle);
-	if (Node* s = _playbackBtn->getSprite())
-	{
-		s->setColor(idle ? Color32(255, 255, 255, 255) : Color32(166, 166, 166, 255));
-		s->setOpacity(idle ? 255 : 0xaf);
-	}
-	_musicPlaying = _musicOn && idle;
-}
-
-// EditorUI::onPlayback (0x1b4170): from the view's left edge (0 when that is under 20), the song at that time; again stops it.
-void EditorUI::onPlayback()
-{
-	if (_paused || _editorLayer->playbackMode() != 0) return;
-	LevelEditorLayer& L = *_editorLayer;
-	if (!_musicOn)
-	{
-		float x = L.toGameLayer(Vec2(0.f, 0.f)).x;
-		if (x - -30.f < 50.f) x = 0.f;
-		_musicStart = L.timeAtX(x);
-		L._updateTimeMarkers = true;
-		L.startEditorMusic(_musicStart);
-	}
-	else
-		L.stopEditorMusic();
-	_musicOn = !_musicOn;
-	updatePlaybackBtn();
-}
-
-float EditorUI::musicTime() const { return _musicStart + _editorLayer->editorMusicElapsed(); }
+// (the music button: editor/EditorPlayback.cpp)

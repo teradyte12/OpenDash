@@ -20,6 +20,7 @@
 #include "GJSearchObject.h"
 #include "GameLevelManager.h"
 #include "InfoAlertButton.h"
+#include "LevelCell.h"
 #include "LoadingCircle.h"
 #include "MenuItemSpriteExtra.h"
 #include "MenuItemToggler.h"
@@ -48,7 +49,7 @@ namespace
 	constexpr float kListH = 200.f;
 	constexpr float kListTopOffset = 176.f;   // +0x2c8 = (cx, top - 76 - 100)
 	constexpr int kRowsPerPage = 10;          // FUN_1400ea760: (page + 1) * 10
-	constexpr float kRowH = 40.f;             // TODO(decomp): the real cell height (cell source +0x310) is not ported
+	constexpr float kRowH = 50.f;             // list type 37 (CustomListView::getCellHeight 0x145920)
 	constexpr int kMaxId = 0x7fffffff;        // FUN_1400e8d40 / FUN_1400e8ac0: 1 .. 0x7fffffff
 
 	const char* kInfoText =
@@ -226,27 +227,30 @@ namespace
 			view->setClippingEnabled(true);
 			view->setClippingType(ui::Layout::ClippingType::SCISSOR);
 			view->setContentSize({kListW, kListH});
+			// FUN_1400eab50: list type 37, compact level cells without the index and with a "Use" button (cell action 1)
+			int row = 0;
 			for (GJGameLevel* level : rows)
 			{
-				auto cell = ui::Widget::create();
-				cell->setContentSize({kListW, kRowH});
-				auto cellMenu = GDMenu::create();
-				cellMenu->setPosition(Vec2::zero);
-				cell->addChild(cellMenu);
-				auto name = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), level->_levelName);
-				GameToolbox::limitLabelWidth(name, 250.f, 0.6f, 0.f);
+				auto cell = LevelCell::createCompact(level, kListW, 0, true);
+				cell->updateBGColor(row++);
 				const int levelID = level->_levelID;
-				auto item = OnlineUI::item(name, withState(s.self, [levelID](S& st) {
-					// TODO(decomp): the row button's callback is not verified; picking a row hands the id to the
+				auto pick = withState(s.self, [levelID](S& st) {
+					// TODO(decomp): the delegate's action 1 is not verified; picking a row hands the id to the
 					// delegate like "Use ID" does
 					if (!*st.alive || !st.onPick)
 						return;
 					st.onPick(st.pop, st.list ? LevelPickerPopup::Mode::List : LevelPickerPopup::Mode::Level, levelID);
 					st.pop->close();
-				}));
-				cellMenu->addChild(item);
-				item->setPosition({14.f + name->getContentSize().width * name->getScale() * 0.5f, kRowH * 0.5f});
-				view->pushBackCustomItem(cell);
+				});
+				cell->_cellAction = [pick](LevelCell* c, int action) {
+					if (action == 1)
+						pick(c);
+				};
+				// (a TableViewCell is no ui::Widget: the list item holds it)
+				auto item = ui::Widget::create();
+				item->setContentSize(cell->getContentSize());
+				item->addChild(cell);
+				view->pushBackCustomItem(item);
 			}
 		}
 		const Size win = Director::getInstance()->getCanvasSize();
@@ -272,7 +276,7 @@ namespace
 	{
 		std::vector<GJGameLevel*> all;
 		if (!s.list)
-			all = GameLevelManager::getInstance()->getSavedLevels(false, 0);
+			all = GameLevelManager::getInstance()->getSavedLevelsVector(false, 0);
 
 		// FUN_1400ea330: favourites only in level mode, then the search text
 		std::vector<GJGameLevel*> filtered;

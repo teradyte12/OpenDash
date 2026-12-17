@@ -19,7 +19,7 @@ class GroundLayer : public ax::Layer
 {
 public:
 	static GroundLayer* create(int groundID, int lineType = 1);   // 0x386d00
-	bool init(int groundID, int lineType = 1);                    // 0x386d80
+	OD_HOOKABLE bool init(int groundID, int lineType = 1);                    // 0x386d80
 
 	// the colours of the level's ground channels (1001 / 1009, flash included) on the tiles; never scheduled, called by
 	// the play layer when it resets the colours
@@ -49,6 +49,11 @@ private:
 	void createLine(int lineType);                   // 0x3875e0
 	void loadGroundSprites(int count, bool ground1);  // 0x387320
 	void updateShadows();                            // 0x387a00
+	void updateSkirts();
 
 	float _textureWidth = 0.f;   // m_textureWidth: one ground tile's width
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJGroundLayer.inc>
+#endif
 };

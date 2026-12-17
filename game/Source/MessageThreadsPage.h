@@ -33,7 +33,7 @@ public:
 	bool ignoreNetwork = false;
 	// GD FUN_1400d3440 (RVA 0xd3440): allocate, init (FUN_1400d3660), return autoreleased (nullptr on failure).
 	static MessageThreadsPage* create();
-	bool init();
+	OD_HOOKABLE bool init();
 	~MessageThreadsPage() override;
 
 	// GD FUN_1400d8170: FLAlertLayer::show, then the once-only "Messaging Rules" alert (FUN_1400f2fe0)
@@ -98,4 +98,8 @@ private:
 	std::shared_ptr<bool> _alive;
 	ThreadsPageDelegate* _delegate = nullptr;
 	std::vector<int> _observerHandles;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/MessageThreadsPage.inc>
+#endif
 };

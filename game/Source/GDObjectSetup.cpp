@@ -75,14 +75,14 @@ namespace gdf {
     }
 
 #ifndef _MSC_VER
-    // (the decompile's inlined MSVC std::string frees check the heap block and call the MSVC CRT's abort: web / Android)
+    // (the generated code's inlined MSVC std::string frees check the heap block and call the MSVC CRT's abort: web / Android)
     [[noreturn]] inline void _invalid_parameter_noinfo_noreturn() { std::abort(); }
 #endif
 
 #define GDF_SETUP_BODIES
 #ifdef _MSC_VER
 #pragma warning(push)
-#pragma warning(disable : 4101 4102 4189 4244 4245 4305 4700 4701 4703 4800)   // the decompile's locals / labels
+#pragma warning(disable : 4101 4102 4189 4244 4245 4305 4700 4701 4703 4800)   // the generated code's locals / labels
 #endif
 #include "GDObjectSetup.gen.inc"
 #ifdef _MSC_VER

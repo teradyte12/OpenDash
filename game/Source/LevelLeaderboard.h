@@ -1,10 +1,12 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "PopupLayer.h"
+#include "axmol/math/Vec2.h"
 
 class GJGameLevel;
 class LoadingCircle;
@@ -24,7 +26,15 @@ struct LevelScore
 	std::string age;
 };
 
-// GD LevelLeaderboard (init gd-ida-decomp.cpp:558382): friends / top / weekly (+ local for platformer) tabs over a
+// GD GJLocalScore: one entry of a level's local best times / points (LevelLeaderboard::getLocalScores 0x429b30)
+struct LocalLevelScore
+{
+	int value = 0;          // +0x38: ms (type 0) or points (type 1)
+	int type = 0;           // +0x3c: the leaderboard mode
+	bool current = false;   // +0x40: the last completed run's value
+};
+
+// GD LevelLeaderboard (init :558382): friends / top / weekly (+ local for platformer) tabs over a
 // 340 x 220 score list; logged out = the "Create an account" text and no request.
 class LevelLeaderboard : public PopupLayer
 {
@@ -33,14 +43,18 @@ public:
 	void show(Transitions = kScaleUp) override;
 	void close() override;
 	~LevelLeaderboard() override;
+	OD_HOOKABLE bool init(GJGameLevel* level, int type, int mode);
 
 private:
-	bool initLayer(GJGameLevel* level, int type, int mode);
 	void loadScores(bool force);
-	void setupLeaderboard(const std::vector<LevelScore>* scores);
+	void setupLeaderboard(const std::vector<LevelScore>* scores, const std::vector<LocalLevelScore>* local = nullptr);
 	void loadFinished(const std::string& key, const std::vector<LevelScore>& scores);
 	void loadFailed(const std::string& key);
 	void reloadLeaderboard(int type, int mode);
+	MenuItemSpriteExtra* getSpriteButton(const char* frame, std::function<void(ax::Node*)> callback, ax::Node* menu, float scale,
+		ax::Vec2 offset, int bg);
+	void onDeleteLocalScores();
+	void deleteLocalScores();
 	std::string key() const;
 
 	GJGameLevel* _level = nullptr;
@@ -51,4 +65,8 @@ private:
 	TextArea* _error = nullptr;
 	MenuItemSpriteExtra* _updateBtn = nullptr;
 	std::shared_ptr<bool> _alive;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelLeaderboard.inc>
+#endif
 };

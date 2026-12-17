@@ -1,12 +1,35 @@
 #pragma once
+#include <cmath>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include "axmol/base/Object.h"
 
 class GJGameLevel;
 namespace GameToolbox { struct GDNode; class DSWriter; }
 
-class GJGameLevel { 
+// GD's GJGameLevel is a CCNode: reference counted, kept in CCArrays / CCDictionaries. A copy is a new object (count 1)
+// and an assignment keeps the target's count (ax::Object's own copy takes the source's).
+class GJGameLevelObject : public ax::Object {
+public:
+	GJGameLevelObject() = default;
+	GJGameLevelObject(const GJGameLevelObject&) : ax::Object() {}
+	GJGameLevelObject& operator=(const GJGameLevelObject&) { return *this; }
+	~GJGameLevelObject() override
+	{
+		if (_userObject) _userObject->release();
+		for (auto& kv : _userObjects) kv.second->release();
+	}
+
+	// CCNode::m_pUserObject and Geode's keyed user objects: retained while held (CCNode::setUserObject)
+	ax::Object* _userObject = nullptr;
+	std::map<std::string, ax::Object*, std::less<>> _userObjects;
+};
+
+class GJGameLevel : public GJGameLevelObject {
 public:
 
 	// Every member starts at zero / empty. Online keys are GJGameLevel::create's response keys, kNN the save keys of
@@ -32,13 +55,13 @@ public:
 	int _levelOrder = 0;        // k83 (move to top / bottom; saved levels sort descending)
 	int _folder = 0;            // k84 (SetFolderPopup)
 
-	// best progress: the shown percentages, then +504 m_orbCompletion (IDA setter "setNewNormalPercent"): best
+	// best progress: the shown percentages, then +504 m_orbCompletion (setter "setNewNormalPercent"): best
 	// normal-mode % orbs are paid on (GameStatsManager::awardCurrencyForLevel); +516 m_newNormalPercent2 the
 	// personal-best companion. Both only grow (savePercentage).
 	float _normalPercent = 0.f, _practicePercent = 0.f;
 	int _orbCompletion = 0, _newNormalPercent2 = 0;
 
-	// Main-level fields (LevelTools::getLevel, gd-ida-decomp.cpp:120696): +348 m_difficulty (GJDifficulty 1 easy .. 6 demon), +728 m_requiredCoins,
+	// Main-level fields (LevelTools::getLevel, :120696): +348 m_difficulty (GJDifficulty 1 easy .. 6 demon), +728 m_requiredCoins,
 	// +760 m_levelType (1 = local / main level), stats LevelPage::onInfo shows (+436 m_attempts, +448 m_jumps).
 	int _difficulty = 0, _requiredCoins = 0, _levelType = 0, _attempts = 0, _jumps = 0;
 
@@ -111,11 +134,12 @@ public:
 
 	// GJGameLevel::getNormalPercent (:270993)
 	int getNormalPercent() const { return (int)_normalPercent; }
-	// GJGameLevel::savePercentage (:284620-284704)
-	void savePercentage(int percent, bool practice);
+	// GJGameLevel::savePercentage (0x2641b0): `attempts` = the attempt's time in seconds
+	OD_HOOKABLE void savePercentage(int percent, bool practice, int clicks, int attempts, bool isChkValid);
 	// GD 2.2 platformer records (2.2081 +0x514 m_bestTime, +0x548 m_bestPoints, +0x578 m_platformerSeed; save keys k107 /
 	// k108 / k111, GJGameLevel::dataLoaded 0x16dec0) and the stats checksum (+0x320 m_chk, +0x324 m_isChkValid)
 	int _bestTime = 0;          // ms
+	int _bestTimeCoins = 0;     // +0x594 k121: the user coins picked up on the best-time run
 	int _bestPoints = 0;
 	int _platformerSeed = 0;
 	int _chk = 0;
@@ -130,9 +154,22 @@ public:
 	bool _coinVerified[3] = {};
 	// GJGameLevel::areCoinsVerified (2.2081 0x16d7c0): every user coin of the level verified (none = verified)
 	bool areCoinsVerified() const { return _coins <= 0 || (int)_coinVerified[0] + (int)_coinVerified[1] + (int)_coinVerified[2] >= _coins; }
-	// GJGameLevel::saveNewScore (2.2081 0x16d230): a finished platformer run's time (ms, points = false) or points becomes
-	// the record when it beats the old one (a lower time / more points; 0 = none yet) or `force`; true when it did
-	bool saveNewScore(int score, bool points, bool force = false);
+	// GJGameLevel::saveNewScore (2.2091 0x264b10): a finished platformer run's time (ms, points = false) or points becomes
+	// the record when it beats the old one (a lower time / more points; 0 = none yet) or `force`; true when it did. A
+	// new best time keeps the run's user coin count.
+	bool saveNewScore(int score, bool points, bool force = false, int coins = 0);
+	// +0x5f0 m_localBestTimes (k109) / +0x610 m_localBestPoints (k110): the runs finished on this device, comma separated,
+	// times (ms) fastest first / points most first, at most 10
+	std::string _localBestTimes;
+	std::string _localBestPoints;
+	// GJGameLevel::storeNewLocalScore (0x264ce0): a value not in the list yet joins it, the list is sorted and its 11th
+	// entry dropped (saveNewScore ends with it)
+	void storeNewLocalScore(int value, bool points);
+	// GJGameLevel::scoreStringToVector (0x264f80): each comma separated piece through atoi
+	static std::vector<int> scoreStringToVector(const std::string& str);
+	// +0x4c8 m_M_ID: GJGameLevel::init (0x263ed0) gives every level object the next value of a global counter (from 0)
+	int _mID = nextMID();
+	static int nextMID();
 	// GJGameLevel::getCoinKey (:269911): "%i_%i" (levelID, coin 1..3) for main / local levels
 	std::string getCoinKey(int coin) const;
 
@@ -155,5 +192,27 @@ public:
 	std::string getUnpackedLevelString() const;
 	// GJGameLevel::copyLevelInfo (2.2091 0x267010): a clone's copy of `from` (EditLevelLayer.cpp, next to its users)
 	void copyLevelInfo(GJGameLevel* from);
+	// GJGameLevel::getAverageDifficulty (inlined in 2.2091, LevelCell::loadCustomLevelCell 0x149120): the rating
+	// (keys 9 / 8, rounded) once 5 ratings are in, else 0
+	int getAverageDifficulty() const
+	{
+		return _difficultyDenominator >= 5 ? (int)std::roundf((float)_difficultyNumerator / (float)_difficultyDenominator) : 0;
+	}
+	// GJGameLevel::demonIconForDifficulty (inlined, 0x149120): demon difficulty 3..6 -> icon 7..10, else 6
+	static int demonIconForDifficulty(int demonDifficulty)
+	{
+		switch (demonDifficulty)
+		{
+		case 3: return 7;
+		case 4: return 8;
+		case 5: return 9;
+		case 6: return 10;
+		default: return 6;
+		}
+	}
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJGameLevel.inc>
+#endif
 };

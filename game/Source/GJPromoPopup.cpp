@@ -30,7 +30,7 @@ bool GJPromoPopup::init(std::string_view filename)
 	Director::getInstance()->getTextureCache()->addImage(_promoFrame);
 	if (!PopupLayer::init())
 		return false;
-	_shade = 175;
+	setOpacity(175);
 	setOpacity(175);
 	_noElasticity = false;
 

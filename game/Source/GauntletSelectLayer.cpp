@@ -115,7 +115,7 @@ ax::Scene* GauntletSelectLayer::scene()
 GauntletSelectLayer* GauntletSelectLayer::create()
 {
 	auto ret = new (std::nothrow) GauntletSelectLayer();
-	if (ret && ret->init())
+	if (ret && ret->init(0))
 	{
 		ret->autorelease();
 		return ret;
@@ -141,7 +141,7 @@ GauntletSelectLayer::~GauntletSelectLayer()
 	// GauntletSelectLayer::onExit (0x2fff60) removes the sheet only when backing out (m_exiting): a gauntlet opened from
 	// here still builds its islands from it. Kept until destruction so the tiles still draw when a pushed layer pops.
 	if (_exiting)
-		SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(GameToolbox::getTextureString("GauntletSheet.plist"));
+		SpriteFrameCache::getInstance()->removeSpriteFramesFromFile("GauntletSheet.plist");
 }
 
 void GauntletSelectLayer::onExit()
@@ -150,10 +150,16 @@ void GauntletSelectLayer::onExit()
 	Layer::onExit();
 }
 
+bool GauntletSelectLayer::init(int unused)
+{
+	(void)unused;
+	return init();
+}
+
 // GauntletSelectLayer::init (2.209 0x2fb0f0)
 bool GauntletSelectLayer::init()
 {
-	if (!ax::Node::init())
+	if (!ax::Layer::init())
 		return false;
 	const Size win = Director::getInstance()->getCanvasSize();
 	const float W = win.width, H = win.height;
@@ -161,10 +167,10 @@ bool GauntletSelectLayer::init()
 	const float sT = OnlineUI::screenTop(), sB = OnlineUI::screenBottom();
 
 	// GauntletSheet.png + GauntletSheet.plist (addImage + addSpriteFramesWithFile): the title and the island art
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("GauntletSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("GauntletSheet.plist");
 
 	// GJ_gradientBG in dark grey (0x333333) at (-5,-5) scaled to (W+10, H+10), z -2 (plain file name, as in the decomp)
-	if (auto bg = Sprite::create("GJ_gradientBG.png"))
+	if (auto bg = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png")))
 	{
 		bg->setAnchorPoint({0.f, 0.f});
 		const Size rect = bg->getTextureRect().size;
@@ -223,14 +229,6 @@ bool GauntletSelectLayer::init()
 	_nextBtn->setPosition(OnlineUI::toMenu(navMenu, {sR - 25.f, H * 0.5f}));
 	_nextBtn->setVisible(false);
 
-	// refresh (GJ_updateBtn 0.75) bottom-right, hidden until a load finishes
-	auto refreshSpr = Sprite::createWithSpriteFrameName("GJ_updateBtn_001.png");
-	refreshSpr->setScale(0.75f);
-	_refreshBtn = OnlineUI::item(refreshSpr, [this](Node*) { onRefresh(); });
-	navMenu->addChild(_refreshBtn);
-	_refreshBtn->setPosition(OnlineUI::toMenu(navMenu, {sR - 25.f, 25.f}));
-	_refreshBtn->setVisible(false);
-
 	// back (GJ_arrow_01 1.6) at (sL+25, sT-22) with the info button (2.0) at (sL+30, sB+30)
 	auto backBtn = OnlineUI::item("GJ_arrow_01_001.png", [this](Node*) { onBack(); });
 	backBtn->setSizeMult(1.6f);
@@ -253,6 +251,15 @@ bool GauntletSelectLayer::init()
 	_error->setScale(0.6f);
 	addChild(_error, 10);
 	_error->setVisible(false);
+
+	// refresh (GJ_updateBtn 0.75) bottom-right, hidden until a load finishes: in the back menu, after the
+	// try-again text (0x2fda30)
+	auto refreshSpr = Sprite::createWithSpriteFrameName("GJ_updateBtn_001.png");
+	refreshSpr->setScale(0.75f);
+	_refreshBtn = OnlineUI::item(refreshSpr, [this](Node*) { onRefresh(); });
+	backMenu->addChild(_refreshBtn);
+	_refreshBtn->setPosition(OnlineUI::toMenu(backMenu, {sR - 25.f, 25.f}));
+	_refreshBtn->setVisible(false);
 
 	auto keys = EventListenerKeyboard::create();
 	keys->onKeyPressed = [this](KeyboardEvent* e) {

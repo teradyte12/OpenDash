@@ -20,26 +20,63 @@
 #include "axmol/ui/Scale9Sprite.h"
 #include "GameToolbox/getTextureString.h"
 #include "GameToolbox/nodes.h"
-#include "widgets/Widgets.h"
-#include "jukebox/JBSettings.h"
-#include "jukebox/NongManager.h"
-#include "jukebox/ui/NongDropdownLayer.h"
 
 USING_NS_AX;
-using namespace jukebox;
 
 static constexpr float kBoxW = 300.f, kBoxH = 90.f;
 
-CustomSongWidget* CustomSongWidget::create(int songID, int officialID)
+CustomSongWidget* CustomSongWidget::create(int songID, int officialID, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic,
+										   bool showDownload, bool hideBackground, bool unk209b)
 {
 	auto ret = new (std::nothrow) CustomSongWidget();
-	if (ret && ret->init(songID, officialID))
+	if (!ret)
+		return nullptr;
+	// LevelInfoLayer::init (0x41e157): SongInfoObject::create(songID), or LevelTools::getSongObject(audio track) as a RobTop song
+	const bool robtop = songID <= 0;
+	SongInfo song = robtop ? officialSongObject(officialID) : songObjectFor(songID);
+	ret->_levelPage = true;
+	ret->_songID = songID;
+	ret->_officialID = officialID;
+	if (ret->init(&song, delegate, showSongSelect, showPlayMusic, showDownload, robtop, hideBackground, false, 0, false, unk209b))
 	{
 		ret->autorelease();
 		return ret;
 	}
 	AX_SAFE_DELETE(ret);
 	return nullptr;
+}
+
+// 0x4941e0
+SongInfo CustomSongWidget::songObjectFor(int songID)
+{
+	if (const SongInfo* info = MusicDownloadManager::getInstance()->getSongInfoObject(songID))
+		return *info;
+	SongInfo song;
+	song.songID = songID;
+	song.songName = "Unknown";
+	song.unloaded = true;
+	return song;
+}
+
+// 0x467d40: id, getAudioTitle, nameForArtist(artistForAudio), artistForAudio
+SongInfo CustomSongWidget::officialSongObject(int id)
+{
+	SongInfo song;
+	song.songID = id;
+	song.songName = LevelTools::getAudioTitle(id);
+	song.artistID = LevelTools::getArtistForAudio(id);
+	song.artistName = LevelTools::getNameForArtist(song.artistID);
+	return song;
+}
+
+const SongInfo* CustomSongWidget::adoptSongObject(const SongInfo* info)
+{
+	if (!info)
+		return nullptr;
+	if (info != &_songObject)
+		_songObject = *info;
+	_hasSongObject = true;
+	return &_songObject;
 }
 
 CustomSongWidget::~CustomSongWidget()
@@ -60,8 +97,7 @@ bool CustomSongWidget::init(int songID, int officialID)
 	bg->setContentSize({kBoxW, kBoxH});
 	addChild(bg, -1);
 
-	_menu = GDMenu::create();
-	_menu->setPosition(Vec2::zero);
+	_menu = GDMenu::create();   // CustomSongWidget::init 0x1692e0: m_buttonMenu stays at the centre
 	addChild(_menu);
 
 	_title = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "Song Title");
@@ -83,7 +119,7 @@ bool CustomSongWidget::init(int songID, int officialID)
 	_cancelBtn->setSizeMult(1.1f);
 	auto trash = Sprite::createWithSpriteFrameName("GJ_trashBtn_001.png");
 	trash->setScale(0.8f);
-	_deleteBtn = OnlineUI::item(trash, [this](Node*) { onDelete(); });
+	_deleteBtn = OnlineUI::item(trash, [this](Node* sender) { onDelete(sender); });
 	_menu->addChild(_deleteBtn);
 	_deleteBtn->setSizeMult(1.1f);
 	_getInfoBtn = OnlineUI::item("GJ_getSongInfoBtn_001.png", [this](Node*) { onGetSongInfo(); });
@@ -95,6 +131,25 @@ bool CustomSongWidget::init(int songID, int officialID)
 										   [this](Node*) { onMore(); });
 	_menu->addChild(_moreBtn);
 	_moreBtn->setVisible(false);
+	// GD's init (0x1692e0) always creates the select, play, info and usage buttons and the NCS logo; this layout
+	// never shows them
+	auto hiddenBtn = [&](const char* frame, float scale, float sizeMult, std::function<void(Node*)> cb) {
+		auto spr = Sprite::createWithSpriteFrameName(frame);
+		spr->setScale(scale);
+		auto item = MenuItemSpriteExtra::create(spr, std::move(cb));
+		_menu->addChild(item);
+		item->setSizeMult(sizeMult);
+		item->setVisible(false);
+		return item;
+	};
+	_selectBtn = hiddenBtn("GJ_selectSongBtn_001.png", 1.f, 1.1f, [](Node*) {});
+	_playBtn = hiddenBtn("GJ_playMusicBtn_001.png", 1.f, 0.f, [](Node*) {});
+	_infoBtn = hiddenBtn("GJ_infoIcon_001.png", 0.65f, 1.2f, [](Node*) {});
+	_usageBtn = hiddenBtn("statInfoIcon_001.png", 0.65f, 1.2f, [](Node*) {});
+	_ncsLogo = Sprite::createWithSpriteFrameName("ncs_med_001.png");
+	addChild(_ncsLogo);
+	_ncsLogo->setAnchorPoint({0.f, 0.5f});
+	_ncsLogo->setVisible(false);
 
 	_groove = Sprite::create(GameToolbox::getTextureString("slidergroove.png"));
 	addChild(_groove, 3);
@@ -119,7 +174,7 @@ bool CustomSongWidget::init(int songID, int officialID)
 	_error->setAnchorPoint({0.f, 0.5f});
 	_songIDLabel->setAnchorPoint({0.f, 0.5f});
 	_songIDLabel->setScale(0.5f);
-	_downloadBtn->setPosition({kBoxW * 0.5f - 23.f, -kBoxH * 0.5f + 23.f + 2.f});
+	_downloadBtn->setPosition(Vec2(kBoxW * 0.5f - 23.f, -kBoxH * 0.5f + 23.f + 2.f) - _menu->getPosition());
 	_getInfoBtn->setPosition(_downloadBtn->getPosition());
 	positionInfoObjects();
 	_cancelBtn->setPosition(_downloadBtn->getPosition());
@@ -140,6 +195,7 @@ bool CustomSongWidget::init(int songID, int officialID)
 		if (info.songID != _songID)
 			return;
 		_unknown = false;
+		adoptSongObject(&info);
 		if (_waitingForInfo)
 			startDownload();
 		updateSongInfo();
@@ -199,25 +255,7 @@ bool CustomSongWidget::init(int songID, int officialID)
 		if (mdm->isDownloadingSong(_songID))
 			startMonitorDownload();
 	}
-	updateSongInfoGD();
-
-	// JBSongWidget::init: set up the disc, then follow the indexes and the active song
-	setupJBSW();
-	m_firstRun = false;
-
-	m_indexesLoadedListener = event::IndexesLoaded::listen([this]() {
-		auto nongs = NongManager::get().getNongs(songInfoID());
-		if (!nongs)
-			return;
-		addPopupOpener(nongs.value());
-	});
-	m_songStateListener = event::SongStateChanged::listen([this](Nongs* nongs) {
-		maybeChangeDownloadedMark(nongs);
-		if (nongs->songID() != NongManager::get().adjustSongID(songInfoID(), _isRobtopSong))
-			return;
-		updateSongInfo();
-		fixMultiAssetSize();
-	});
+	updateSongInfo();
 	return true;
 }
 
@@ -236,17 +274,12 @@ void CustomSongWidget::positionInfoObjects()
 	_groove->setPosition({-34.f, _error->getPositionY()});
 }
 
-// JBSongWidget::updateSongInfo: the original, then (after init) the Jukebox labels again
 void CustomSongWidget::updateSongInfo()
 {
 	if (_gd)
-	{
 		updateSongInfoGD2091();
-		return;
-	}
-	updateSongInfoGD();
-	if (!m_firstRun)
-		setupJBSW();
+	else
+		updateSongInfoGD();
 }
 
 // updateSongInfo (:294217-294655)
@@ -254,31 +287,22 @@ void CustomSongWidget::updateSongInfoGD()
 {
 	positionInfoObjects();
 	auto mdm = MusicDownloadManager::getInstance();
-	const SongInfo* info = _isRobtopSong ? nullptr : mdm->getSongInfoObject(_songID);
+	// a custom song's stored info becomes the song object; the labels show the object
+	const SongInfo* info = _isRobtopSong ? nullptr : adoptSongObject(mdm->getSongInfoObject(_songID));
 
 	if (_isRobtopSong)
 	{
-		// (LevelTools::getAudioTitle carries Jukebox's NONG title; the artist follows the active NONG too - JBSongWidget
-		// sets the song object's names from it)
-		_title->setString(LevelTools::getAudioTitle(_officialID));
-		std::string artist = LevelTools::getNameForArtist(LevelTools::getArtistForAudio(_officialID));
-		if (auto nongs = NongManager::get().getNongs(NongManager::get().adjustSongID(_officialID, true)))
-			artist = nongs.value()->active()->metadata()->artist;
+		// the official track's object (officialSongObject)
+		_title->setString(_songObject.songName);
+		const std::string& artist = _songObject.artistName;
 		_artist->setString(artist.empty() ? "" : fmt::format("By: {}", artist));
 		if (!_hasMultiAssets)
 			_songIDLabel->setString("");
 	}
 	else
 	{
-		std::string title = info ? info->songName : (_waitingForInfo || _unknown ? "Loading" : "Unknown");
-		std::string artist = info ? info->artistName : "";
-		// JBSongWidget::adjustSongInfoObject: an unloaded song object takes the active NONG's names
-		if (!info)
-			if (auto nongs = NongManager::get().getNongs(_songID))
-			{
-				title = nongs.value()->active()->metadata()->name;
-				artist = nongs.value()->active()->metadata()->artist;
-			}
+		const std::string title = info ? info->songName : (_waitingForInfo || _unknown ? "Loading" : "Unknown");
+		const std::string artist = info ? info->artistName : "";
 		_title->setString(title);
 		_artist->setString(!artist.empty() ? fmt::format("By: {}", artist) : "");
 		if (!_hasMultiAssets)
@@ -583,23 +607,14 @@ void CustomSongWidget::onCancelDownload()
 	MusicDownloadManager::getInstance()->stopDownload(_songID);
 }
 
-// JBSongWidget::onDelete: the song cannot be deleted while a NONG is set
-void CustomSongWidget::onDelete()
+// onDelete 0x16b140 (:293386-293409)
+void CustomSongWidget::onDelete(ax::Object*)
 {
-	if (!m_nongs)
+	if (_gd)
 	{
-		onDeleteGD();
+		onDeleteGD2091();
 		return;
 	}
-	if (!m_nongs->isDefaultActive())
-		AlertLayer::create("Cannot delete", "Cannot delete song while a NONG is set. Change to default song first.", "Ok", nullptr)->show();
-	else
-		onDeleteGD();
-}
-
-// onDelete (:293386-293409)
-void CustomSongWidget::onDeleteGD()
-{
 	auto alert = AlertLayer::create("Delete Song", "Do you want to delete this song?", "Cancel", "Delete", 300.f, nullptr, nullptr);
 	alert->setBtn2Callback([this, alert](Node*) {
 		alert->close();
@@ -619,7 +634,7 @@ void CustomSongWidget::onGetSongInfo()
 }
 
 // updateWithMultiAssets (:296847): the comma-separated song / SFX ids with their downloaded state
-void CustomSongWidget::updateWithMultiAssetsGD(const std::string& songs, const std::string& sfx, int totalBytes)
+void CustomSongWidget::updateWithMultiAssets(std::string songs, std::string sfx, int totalBytes)
 {
 	if (!_hasMultiAssets && songs.empty() && sfx.empty())
 		return;
@@ -670,7 +685,7 @@ static std::string formatBytes(int bytes)
 }
 
 // updateMultiAssetInfo (:295828)
-void CustomSongWidget::updateMultiAssetInfoGD(bool updateSong)
+void CustomSongWidget::updateMultiAssetInfo(bool updateSong)
 {
 	int downloaded = 0;
 	for (auto& [id, d] : m_songs)
@@ -690,380 +705,4 @@ void CustomSongWidget::updateMultiAssetInfoGD(bool updateSong)
 	}
 	if (updateSong)
 		updateSongInfo();
-}
-
-// JBSongWidget::updateWithMultiAssets
-void CustomSongWidget::updateWithMultiAssets(std::string songs, std::string sfx, int totalBytes)
-{
-	updateWithMultiAssetsGD(songs, sfx, totalBytes);
-	m_songIds = songs;
-	m_sfxIds = sfx;
-	fixMultiAssetSize();
-	if (_isRobtopSong)
-		return;
-	if (!m_nongs)
-	{
-		if (auto res = NongManager::get().getNongs(songInfoID()))
-		{
-			m_nongs = res.value();
-			createSongLabels(m_nongs);
-		}
-	}
-	else
-		createSongLabels(m_nongs);
-}
-
-// JBSongWidget::updateMultiAssetInfo
-void CustomSongWidget::updateMultiAssetInfo(bool updateSong)
-{
-	updateMultiAssetInfoGD(updateSong);
-	fixMultiAssetSize();
-}
-
-void CustomSongWidget::setLevelID(int levelID)
-{
-	m_levelID = levelID;
-	setVerifiedUI();
-}
-
-// Set the disc to show the song is verified. The function only works if there is a verified song.
-void CustomSongWidget::setVerifiedUI()
-{
-	if (!m_levelID.has_value())
-		return;
-	std::vector<int> songIDs;
-	songIDs.reserve(m_songs.size() + 1);
-	for (auto& kv : m_songs)
-		songIDs.push_back(kv.first);
-	int id = songInfoID();
-	if (_isRobtopSong)
-	{
-		id++;
-		id = -id;
-	}
-	songIDs.push_back(id);
-	const bool isVerified = !NongManager::get().getVerifiedNongsForLevel(m_levelID.value(), songIDs).empty();
-	if (!isVerified)
-		return;
-	if (m_sprRays)
-		m_sprRays->setVisible(true);
-	if (m_btnDisc)
-	{
-		// CCMenuItemSpriteExtra::setSprite: the new normal image, the item resized to it
-		Sprite* sprDiscGold = widgets::spriteFrame("fleym.nongd/JB_PinDiscGold.png");
-		sprDiscGold->setScale(0.7f);
-		auto old = m_btnDisc->getSprite();
-		m_btnDisc->setNormalImage(sprDiscGold);
-		m_btnDisc->m_pSprite = sprDiscGold;
-		m_btnDisc->m_fUnselectedScale = 0.7f;
-		m_btnDisc->m_fSelectedScale = 0.7f * m_btnDisc->m_fScaleMult;
-		const Size size(sprDiscGold->getContentSize().width * 0.7f, sprDiscGold->getContentSize().height * 0.7f);
-		sprDiscGold->setAnchorPoint({.5f, .5f});
-		sprDiscGold->setPosition(Vec2(size.width, size.height) / 2);
-		m_btnDisc->setContentSize(size);
-		(void)old;
-	}
-}
-
-void CustomSongWidget::maybeChangeDownloadedMark(Nongs* nongs)
-{
-	if (m_songs.empty())
-		return;
-	const auto optPath = nongs->active()->path();
-	if (auto found = m_songs.find(nongs->songID()); found != m_songs.end())
-		found->second = optPath ? pathExists(optPath.value()) : false;
-}
-
-void CustomSongWidget::onFixMultiAssetSizeFinished(const std::string& value, bool alterEnqueued)
-{
-	m_lastMultiAssetValue = value;
-	if (alterEnqueued)
-	{
-		m_isCalculatingMultiAssetSize = false;
-		if (m_enqueuedMultiAssetTask)
-		{
-			m_enqueuedMultiAssetTask = false;
-			fixMultiAssetSize();
-		}
-	}
-	if (!_songIDLabel)
-		return;
-	int downloaded = 0, total = 0;
-	for (auto& kv : m_songs)
-	{
-		total++;
-		if (kv.second) downloaded++;
-	}
-	for (auto& kv : m_sfx)
-	{
-		total++;
-		if (kv.second) downloaded++;
-	}
-	std::string label;
-	if (downloaded != total)
-		label = fmt::format("Songs: {}  SFX: {}  Size: {} ({}/{})", m_songs.size(), m_sfx.size(), value, downloaded, total);
-	else
-		label = fmt::format("Songs: {}  SFX: {}  Size: {}", m_songs.size(), m_sfx.size(), value);
-	_songIDLabel->setString(label);
-}
-
-void CustomSongWidget::fixMultiAssetSize()
-{
-	if ((m_songIds.empty() && m_sfxIds.empty()) || !Settings::get().fixEmptySize())
-		return;
-	if (m_isCalculatingMultiAssetSize)
-	{
-		if (!m_lastMultiAssetValue.empty())
-			onFixMultiAssetSizeFinished(m_lastMultiAssetValue, false);
-		m_enqueuedMultiAssetTask = true;
-		return;
-	}
-	if (_songIDLabel && !m_lastMultiAssetValue.empty())
-		onFixMultiAssetSizeFinished(m_lastMultiAssetValue, false);
-	m_isCalculatingMultiAssetSize = true;
-	RefPtr<CustomSongWidget> node(this);
-	NongManager::get().getMultiAssetSizes(m_songIds, m_sfxIds, [node](std::string result) { node->onFixMultiAssetSizeFinished(result); });
-}
-
-void CustomSongWidget::restoreUI()
-{
-	if (m_pinMenu)
-	{
-		m_pinMenu->removeFromParent();
-		m_pinMenu = nullptr;
-	}
-	if (m_labelMenu)
-	{
-		_title->setVisible(true);
-		m_labelMenu->removeFromParent();
-		m_labelMenu = nullptr;
-	}
-	resetIdAndSizeLabel();
-}
-
-void CustomSongWidget::setupJBSW()
-{
-	if (!m_songs.empty())
-		getMultiAssetSongInfo();
-	const int id = songInfoID();
-	const int adjustedId = NongManager::get().adjustSongID(id, _isRobtopSong);
-	if (adjustedId == 0)
-	{
-		restoreUI();
-		return;
-	}
-	Nongs* nongs = nullptr;
-	if (!NongManager::get().hasSongID(adjustedId))
-	{
-		// the song object: the stored info of a custom song (nullptr = unknown), the track's for a RobTop song
-		SongInfo robtop;
-		const SongInfo* obj = nullptr;
-		if (_isRobtopSong)
-		{
-			robtop.songID = _officialID;
-			robtop.songName = LevelTools::getAudioTitle(_officialID);
-			robtop.artistName = LevelTools::getNameForArtist(LevelTools::getArtistForAudio(_officialID));
-			obj = &robtop;
-		}
-		else
-			obj = MusicDownloadManager::getInstance()->getSongInfoObject(id);
-		auto res = NongManager::get().initSongID(obj, id, _isRobtopSong);
-		if (res.isErr())
-		{
-			AlertLayer::create("Error",
-							   fmt::format("Failed to initialize Jukebox data for this song ID. Please open a help thread on the Discord server "
-										   "if this keeps happening. Error: {}",
-										   res.unwrapErr()),
-							   "Ok", nullptr)
-				->show();
-			restoreUI();
-			return;
-		}
-		nongs = res.unwrap();
-	}
-	else
-		nongs = NongManager::get().getNongs(adjustedId).value();
-	m_nongs = nongs;
-	createSongLabels(nongs);
-}
-
-void CustomSongWidget::getMultiAssetSongInfo()
-{
-	for (auto& kv : m_songs)
-	{
-		Nongs* nongs = nullptr;
-		if (!NongManager::get().hasSongID(kv.first))
-		{
-			auto result = NongManager::get().initSongID(nullptr, kv.first, false);
-			if (result.isErr())
-				continue;
-			nongs = result.unwrap();
-		}
-		else
-			nongs = NongManager::get().getNongs(kv.first).value();
-		m_assetNongData[kv.first] = nongs;
-	}
-}
-
-void CustomSongWidget::resetIdAndSizeLabel()
-{
-	if (!_songIDLabel)
-		return;
-	if (m_songs.empty() && m_sfx.empty())
-	{
-		const SongInfo* info = _isRobtopSong ? nullptr : MusicDownloadManager::getInstance()->getSongInfoObject(_songID);
-		_songIDLabel->setString(fmt::format("SongID: {}  Size: {}MB", songInfoID(), info ? info->fileSize : 0.f));
-	}
-	else
-	{
-		int downloaded = 0, total = 0;
-		for (auto& [k, v] : m_songs)
-		{
-			total++;
-			if (v) downloaded++;
-		}
-		for (auto& [k, v] : m_sfx)
-		{
-			total++;
-			if (v) downloaded++;
-		}
-		if (downloaded != total)
-			_songIDLabel->setString(fmt::format("Songs: {}  SFX: {}  Size: 0.00MB ({}/{})", m_songs.size(), m_sfx.size(), downloaded, total));
-		else
-			_songIDLabel->setString(fmt::format("Songs: {}  SFX: {}  Size: 0.0MB", m_songs.size(), m_sfx.size()));
-	}
-}
-
-void CustomSongWidget::updateIdAndSizeLabel(Nongs* nongs)
-{
-	if (!m_songs.empty() || !m_sfx.empty())
-		return;
-	Song* active = nongs->active();
-	auto activePathOpt = active->path();
-	const int songID = NongManager::get().adjustSongID(nongs->songID(), _isRobtopSong);
-	if (!activePathOpt)
-		return;
-	const auto activePath = activePathOpt.value();
-	std::string sizeText;
-	const SongInfo* info = _isRobtopSong ? nullptr : MusicDownloadManager::getInstance()->getSongInfoObject(_songID);
-	if (pathExists(activePath))
-		sizeText = NongManager::get().getFormattedSize(activePath);
-	else if (info || !_isRobtopSong)
-		sizeText = fmt::format("{:.2f}MB", info ? info->fileSize : 0.f);
-	else
-		sizeText = "N/A";
-	std::string idDisplay;
-	if (nongs->isDefaultActive())
-	{
-		const int displayId = songID < 0 ? -songID - 1 : songID;
-		idDisplay = fmt::format("{}{}", songID < 0 ? "(R) " : "", displayId);
-	}
-	else
-		idDisplay = songID < 0 ? "(R) NONG" : "NONG";
-	_songIDLabel->setString(fmt::format("SongID: {}  Size: {}", idDisplay, sizeText));
-}
-
-void CustomSongWidget::addPopupOpener(Nongs* nongs)
-{
-	Song* active = nongs->active();
-	if (m_pinMenu)
-	{
-		m_pinMenu->removeFromParent();
-		m_pinMenu = nullptr;
-	}
-	if (m_labelMenu)
-	{
-		m_labelMenu->removeFromParent();
-		m_labelMenu = nullptr;
-	}
-	using namespace widgets;
-	if (Settings::get().oldLabelDisplay())
-	{
-		m_labelMenu = GDMenu::create();
-		m_labelMenu->setName("fleym.nongd/nong-menu");
-		m_labelMenu->setIgnoreAnchorPointForPosition(false);
-		auto label = GLabel::create(active->metadata()->name, "bigFont.fnt");
-		label->setName("fleym.nongd/song-name-label");
-		auto btn = MenuItemSpriteExtra::create(label, [this](Node*) { addNongLayer(); });
-		btn->setName("fleym.nongd/nong-button");
-		m_labelMenu->addChild(btn);
-		m_labelMenu->setAnchorPoint(_title->getAnchorPoint());
-		m_labelMenu->setContentSize(_title->getContentSize());
-		m_labelMenu->setScale(_title->getScale());
-		m_labelMenu->setPosition(_title->getPosition());
-		setLayout(m_labelMenu, SimpleRowLayout::create()->setMainAxisScaling(AxisScaling::Scale)->setCrossAxisScaling(AxisScaling::Scale));
-		_title->setVisible(false);
-		addChild(m_labelMenu);
-	}
-	else
-	{
-		const Vec2 pos = _title->getPosition() + Vec2(-9.0f, 13.0f);
-		m_pinMenu = GDMenu::create();
-		m_pinMenu->setName("fleym.nongd/nong-menu");
-
-		Sprite* sprRays = spriteFrame("fleym.nongd/JB_PinDiscRays.png");
-		Sprite* sprDisc = spriteFrame("fleym.nongd/JB_PinDisc.png");
-		sprDisc->setScale(0.7f);
-		sprRays->setScale(0.7f * 1.15f);
-		sprDisc->setName("fleym.nongd/nong-pin");
-
-		auto btnDisc = OnlineUI::item(sprDisc, [this](Node*) { addNongLayer(); });
-		btnDisc->setName("fleym.nongd/nong-button");
-
-		sprRays->setName("fleym.nongd/nong-pin-rays");
-		sprRays->setLocalZOrder(-1);
-		sprRays->setAnchorPoint({0.5f, 0.5f});
-		sprRays->setVisible(false);
-
-		m_sprRays = sprRays;
-		m_btnDisc = btnDisc;
-
-		addChildAtPosition(m_pinMenu, sprRays, Anchor::Center);
-		static constexpr float rotationDuration = 80.0f;
-		sprRays->runAction(RepeatForever::create(RotateBy::create(rotationDuration, 360)));
-
-		m_pinMenu->setAnchorPoint({0.5f, 0.5f});
-		m_pinMenu->setIgnoreAnchorPointForPosition(false);
-		addChildAtPosition(m_pinMenu, btnDisc, Anchor::Center);
-		m_pinMenu->setContentSize({btnDisc->getContentSize().width * btnDisc->getScaleX(), btnDisc->getContentSize().height * btnDisc->getScaleY()});
-		setLayout(m_pinMenu, AnchorLayout::create());
-
-		m_pinMenu->setPosition(pos);
-		addChild(m_pinMenu);
-		setVerifiedUI();
-	}
-}
-
-void CustomSongWidget::createSongLabels(Nongs* nongs)
-{
-	addPopupOpener(nongs);
-	updateIdAndSizeLabel(nongs);
-}
-
-void CustomSongWidget::addNongLayer()
-{
-	if (!m_songs.empty())
-		getMultiAssetSongInfo();
-	std::vector<int> ids;
-	int id = songInfoID();
-	if (_isRobtopSong)
-	{
-		id++;
-		id = -id;
-	}
-	if (m_songs.size() > 1)
-	{
-		for (auto& kv : m_songs)
-		{
-			if (!NongManager::get().getNongs(kv.first).has_value())
-				return;
-			ids.push_back(kv.first);
-		}
-	}
-	else
-		ids.push_back(id);
-	auto layer = NongDropdownLayer::create(ids, this, id, m_levelID);
-	if (!layer)
-		return;
-	layer->show();
 }

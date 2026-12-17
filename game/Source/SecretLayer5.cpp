@@ -134,9 +134,9 @@ bool SecretLayer5::init()
 		return false;
 
 	Director::getInstance()->getTextureCache()->addImage(GameToolbox::getTextureString("SecretSheet.png"));
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("SecretSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("SecretSheet.plist");
 	Director::getInstance()->getTextureCache()->addImage(GameToolbox::getTextureString("TowerSheet.png"));
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("TowerSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("TowerSheet.plist");
 
 	GameManager::getInstance()->fadeInMusic("secretLoop04.ogg");
 
@@ -151,7 +151,7 @@ bool SecretLayer5::init()
 	GameToolbox::csrand((unsigned)std::time(nullptr));
 	shuffleSFX(_soundEffects);
 
-	_background = Sprite::create("GJ_gradientBG.png");
+	_background = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	_background->setAnchorPoint(Vec2(0.f, 0.f));
 	addChild(_background, -3);
 	_background->setScaleX((win.width + 10.f) / _background->getTextureRect().size.width);

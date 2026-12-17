@@ -18,4 +18,8 @@ public:
 	// create(dict): the server "key:value:..." string (same format as GJUserScore)
 	static GJFriendRequest* createWithResponse(std::string_view backendResponse);
 	static GJFriendRequest* create();
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJFriendRequest.inc>
+#endif
 };

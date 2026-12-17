@@ -71,7 +71,7 @@ class KeybindingsSettingsPopup : public PopupLayer
 public:
 	static KeybindingsSettingsPopup* create(KeybindingsLayer* owner);
 
-	void setup() override;
+	void setupPopupContent() override;
 
 private:
 	void exportBinds();   // GD FUN_1403d69c0
@@ -92,7 +92,7 @@ public:
 	// opens the popup for one row key (key) or for a new bind ("+", key 0)
 	static void open(KeybindingsLayer* delegate, int action, int key);
 
-	void setup() override;
+	void setupPopupContent() override;
 
 private:
 	void refresh();

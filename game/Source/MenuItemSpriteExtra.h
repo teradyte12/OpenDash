@@ -17,6 +17,8 @@ namespace ax
 class MenuItemSpriteExtra : public ax::MenuItemSprite {
 public:
 	MenuItemSpriteExtra(std::string_view sprite, ax::Node* sprNode, std::function<void(ax::Node*)> callback);
+	// GD's default constructor (0x48740): no image until init(sprite, selected, target, callback) sets one
+	MenuItemSpriteExtra();
 
 	bool init() override;
 	void selected() override;
@@ -34,10 +36,13 @@ public:
 	float m_fScaleMult;
 	std::function<void(ax::Node*)> m_fCallback;
 
-	// the move animation of GD's second animation type (setDestination): the image slides to start + offset
+	// the move animation of GD's second animation type (setDestination): the image slides to m_startPosition +
+	// m_offset (selected 0x48bb0)
 	ax::Vec2 _startPos;
-	ax::Vec2 _offsetPos;
+	ax::Vec2 _offset;
 	bool _altAnim = false;
+	// GD m_iconType: GJGarageLayer's icon buttons carry their icon type (onSelect reads it)
+	int _iconType = 0;
 	// CCMenuItem m_fSizeMult (+296, CCMenuItemSpriteExtra::setSizeMult): GDMenu's second hit-test
 	// pass grows the touch rect by it (0 = the default, which GDMenu treats as 1.2).
 	float _sizeMult = 0.f;
@@ -52,6 +57,11 @@ public:
 	// m_animationEnabled (+0x198)
 	bool _animationEnabled = true;
 	float _colorDip = 0.78431374f;
+	// m_unselectedDuration (ctor 0x48740: 0.4): unselected()'s scale / move back
+	float _unselectedDuration = 0.4f;
+	// +0x204 / +0x205 (ctor: off): selected() tints the normal image this colour instead of the dip grey
+	bool _useClickColor = false;
+	ax::Color32 _clickColor = ax::Color32::white;
 	// GD's semantics (2.2091 0x48940-0x48e00): the ITEM scales (m_baseScale 1, x1.26 held) and setScale is CCNode's
 	bool _gdItemScale = false;
 	void useGDItemScale()
@@ -75,4 +85,8 @@ public:
 	void setCallback(std::function<void(ax::Node*)> callback);
 	void setSpriteFrame(std::string_view spriteFrame);
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CCMenuItemSpriteExtra.inc>
+#endif
 };

@@ -13,6 +13,7 @@
 #include "axmol/ui/Scale9Sprite.h"
 
 #include "ButtonSprite.h"
+#include "DialogLayer.h"
 #include "GDMenu.h"
 #include "GJItemIcon.h"
 #include "GameManager.h"
@@ -297,12 +298,22 @@ void CharacterColorPage::updateColorMode(int mode)
 	toggleGlowItems(_colorMode == 2);
 }
 
-// CharacterColorPage::onMode (:679922): Glow needs trail 2 unlocked (the Shopkeeper dialog is not ported;
-// locked things stay selectable, see GJGarage::kLockedSelectable)
+// CharacterColorPage::onMode (0xa1e30): Glow needs trail 2 unlocked, else the Shopkeeper's line in a DialogLayer
+// (background 2) on m_mainLayer at z 100, centred, animateInRandomSide
 void CharacterColorPage::onMode(int mode)
 {
-	if (mode == 2 && !GJGarage::isIconUnlocked(2, GJGarage::kSpecial) && !GJGarage::kLockedSelectable)
+	if (mode == 2 && !GJGarage::isIconUnlocked(2, GJGarage::kSpecial))
+	{
+		auto dialog = DialogLayer::create(DialogObject::create("The Shopkeeper",
+			"Complete <cy>10</c> <cg>Map Packs</c> to unlock <co>Glow</c>.", 5, 1.f, false, Color32(255, 255, 255, 255)), 2);
+		if (!dialog)
+			return;
+		_mainLayer->addChild(dialog, 100);
+		const Size win = Director::getInstance()->getCanvasSize();
+		dialog->getMainLayer()->setPosition(Vec2(win.width * 0.5f, win.height * 0.5f));
+		dialog->animateInRandomSide();
 		return;
+	}
 	updateColorMode(mode);
 }
 
@@ -456,21 +467,21 @@ void CharacterColorPage::updateIconColors()
 }
 
 // CharacterColorPage::toggleGlow (PC 0x88df0)
-void CharacterColorPage::toggleGlow()
+void CharacterColorPage::toggleGlow(ax::Object*)
 {
 	auto gm = GameManager::getInstance();
 	gm->_playerGlow = !gm->_playerGlow;
 	updateIconColors();
 }
 
-// CharacterColorPage::onPlayerColor (:680358; PC 0x89db0): a locked colour -> checkColor's popup (here: still selectable); the
+// CharacterColorPage::onPlayerColor (:680358; PC 0x89db0): a locked colour -> checkColor's popup; the
 // active one again -> the delegate's unlock popup (ItemInfoPopup); else store it, move the cursor, recolour the previews
 void CharacterColorPage::onPlayerColor(MenuItemSpriteExtra* item)
 {
 	const int unlockType = _colorMode ? 3 : 2;
 	const int id = item->getTag();
 	// (0xa2680) locked or already active: the delegate's showUnlockPopup (ItemInfoPopup for colours)
-	if ((!checkColor(id, unlockType) && !GJGarage::kLockedSelectable) || activeColorForMode(_colorMode) == id)
+	if (!checkColor(id, unlockType) || activeColorForMode(_colorMode) == id)
 	{
 		if (auto popup = ItemInfoPopup::create(id, unlockType))
 			popup->show();

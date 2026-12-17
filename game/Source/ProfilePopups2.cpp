@@ -119,7 +119,7 @@ bool StarInfoPopup::init(int c1, int c2, int c3, int c4, int c5, int c6, int c7,
 	addPanel(_mainLayer, hw, hh);
 
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
+	_buttonMenu = menu;   // m_buttonMenu stays at the centre (StarInfoPopup::init 0x55c090, DemonInfoPopup::init 0x55aff0)
 	_mainLayer->addChild(menu, 10);
 
 	// title: "Classic: <c2+c3+c4+c5+c6>" (the auto icon c1 is not in the total)
@@ -163,10 +163,10 @@ bool StarInfoPopup::init(int c1, int c2, int c3, int c4, int c5, int c6, int c7,
 	row("Daily", c7);
 	row("Map", c9);
 
-	// "OK" button, at (hw, hh - 105 + 25) in menu space (the menu sits at the origin)
+	// "OK" button, at (hw, hh - 105 + 25) in the layer
 	auto ok = OnlineUI::item(ButtonSprite::create("OK"), [this](Node*) { close(); });
 	menu->addChild(ok);
-	ok->setPosition({hw, (hh - 105.f) + 25.f});
+	ok->setPosition(menu->convertToNodeSpace({hw, (hh - 105.f) + 25.f}));
 	return true;
 }
 
@@ -208,7 +208,7 @@ bool DemonInfoPopup::init(int c1, int c2, int c3, int c4, int c5, int c6, int c7
 	addPanel(_mainLayer, hw, hh);
 
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
+	_buttonMenu = menu;   // m_buttonMenu stays at the centre (StarInfoPopup::init 0x55c090, DemonInfoPopup::init 0x55aff0)
 	_mainLayer->addChild(menu, 10);
 
 	// Classic / Platformer totals, side by side at (hw, hh + 85), 30 px apart
@@ -268,7 +268,7 @@ bool DemonInfoPopup::init(int c1, int c2, int c3, int c4, int c5, int c6, int c7
 
 	auto ok = OnlineUI::item(ButtonSprite::create("OK"), [this](Node*) { close(); });
 	menu->addChild(ok);
-	ok->setPosition({hw, (hh - 105.f) + 25.f});
+	ok->setPosition(menu->convertToNodeSpace({hw, (hh - 105.f) + 25.f}));
 	return true;
 }
 

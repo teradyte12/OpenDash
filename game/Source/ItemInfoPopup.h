@@ -26,13 +26,22 @@ public:
 	static int accountIDForIcon(int itemID, int unlockType);
 	static std::string usernameForAccountID(int accountID);
 
-	int _itemID = 0;      // m_itemID
-	int _unlockType = 0;  // m_unlockType
+	// GD's names and types (mods read them as members)
+	int m_itemID = 0;
+#ifdef OD_GEODE
+	UnlockType m_unlockType = {};
+#else
+	int m_unlockType = 0;
+#endif
 	int _accountID = 0;   // m_accountID (the credited creator)
 
-	bool init(int itemID, int unlockType);
+	OD_HOOKABLE bool init(int itemID, int unlockType);
 
 private:
 	void onClose(ax::Node* sender);
 	void onCredit(ax::Node* sender);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ItemInfoPopup.inc>
+#endif
 };

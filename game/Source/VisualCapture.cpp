@@ -264,8 +264,8 @@ std::string VisualCapture::circleWaveJson(void* node)
 	auto* w = static_cast<CircleWave*>(node);
 	if (!w) return "null";
 	w->syncFollow();   // GD dumps after its circles follow; ours update after PlayLayer::update (the dump point)
-	// drawn around the node's own origin; opacity in GD's 0..1 like m_opacity
-	const Vec2 c = w->convertToWorldSpace(Vec2(0.f, 0.f));
+	// drawn at m_position in the node's space; opacity in GD's 0..1 like m_opacity
+	const Vec2 c = w->convertToWorldSpace(w->_circlePos);
 	const Color32 col{w->_color.r, w->_color.g, w->_color.b, 255};
 	return fmt::format("{{\"sx\":{:.2f},\"sy\":{:.2f},\"r\":{:.3f},\"op\":{:.4f},\"col\":{},\"lw\":{},\"mode\":{},\"add\":{}}}", c.x, c.y,
 					   w->_radius, w->_opacity / 255.f, col3(col), w->_lineWidth, w->_filled ? 0 : 1,
@@ -304,7 +304,7 @@ void VisualCapture::dumpState(PlayLayer* pl, int tick, const std::string& file)
 	const auto win = Director::getInstance()->getVisibleSize();
 	const float cx = pl->m_obCamPos.x, cy = pl->m_obCamPos.y;
 	const float margin = 90.f;
-	const float zv = pl->cameraZoom() > 0.f ? pl->cameraZoom() : 1.f;   // (as tools/gdcapture: the zoomed view)
+	const float zv = pl->cameraZoom() > 0.f ? pl->cameraZoom() : 1.f;   // (as the GD side: the zoomed view)
 	const float x0 = cx - margin, x1 = cx + win.width / zv + margin, y0 = cy - margin, y1 = cy + win.height / zv + margin;
 
 	std::string objs;
@@ -339,7 +339,7 @@ void VisualCapture::dumpState(PlayLayer* pl, int tick, const std::string& file)
 							(int)o->getDisplayedOpacity(), o->_mainColorChannel, o->_secColorChannel, o->_zLayer, o->_zOrder,
 							o->getContentSize().width, o->getContentSize().height, o->getBlendFunc().dst == rhi::BlendFactor::ONE ? 1 : 0,
 							// a frame animation whose phase or speed is random (EnhancedGameObject customSetup rand(), key 106):
-							// which frame shows / when a one-shot ends is RNG on both sides - visual_compare demotes it
+							// which frame shows / when a one-shot ends is RNG on both sides - the comparison demotes it
 							(o->_animFrames > 1 && (o->_animRandomStart || o->_animSpeed != 1.f || o->_animTimeOffset != 0.f)) ? 1 : 0,
 							// scaled by the music every frame (PlayLayer::updateVisibility :96000 setRScale(audioScale)): GD's
 							// live FMOD meter vs the capture's frozen one - not comparable per tick
@@ -348,7 +348,7 @@ void VisualCapture::dumpState(PlayLayer* pl, int tick, const std::string& file)
 							nodeJson(detail), nodeJson(o->_glowSprite),
 							std::string("null"));
 	}
-	// every channel the level has (visual_compare checks all of them, exactly - tools/gdcapture dumps every colour action)
+	// every channel the level has (all are compared, exactly - the GD side dumps every colour action)
 	for (const auto& [id, sc] : pl->_colorChannels)
 		if (id > 0) channels.insert(id);
 	for (int i = 1000; i <= 1014; i++) channels.insert(i);
@@ -432,7 +432,7 @@ bool VisualCapture::busy(PlayLayer* pl)
 		{
 			c.grabbed = false;
 			// the ShaderLayer's uniforms as the frozen frame drew them (updateEffectOffsets runs in visit), like
-			// tools/gdcapture's read-back after the swap
+			// the GD side's read-back after the swap
 			pl->dumpShaderState((c.dir / fmt::format("{}.shader.json", c.pendingTick)).string());
 			fs::path out = c.dir / fmt::format("{}.bmp", c.pendingTick);
 			c.worker = std::thread([out] {
@@ -469,7 +469,7 @@ bool VisualCapture::busy(PlayLayer* pl)
 		freezeActions(pl, false);
 		if (c.next >= c.ticks.size())
 		{
-			activityEnd(pl->_replay.tick, "DONE");   // before "result": visual_compare ends the process on it
+			activityEnd(pl->_replay.tick, "DONE");   // before "result": the driver ends the process on it
 			c.manifest << "result DONE\n";
 			c.manifest.flush();
 			c.active = false;
@@ -530,13 +530,13 @@ void VisualCapture::endLevel(PlayLayer* pl, const char* verdict)
 	c.state = State::Idle;
 	Director::getInstance()->getScheduler()->setTimeScale(1.f);
 	freezeActions(pl, false);
-	// the activity log is closed BEFORE the result line: visual_compare ends the process as soon as it reads "result"
+	// the activity log is closed BEFORE the result line: the driver ends the process as soon as it reads "result"
 	activityEnd(pl->_replay.tick, verdict);
 	c.manifest << "result " << verdict << " " << pl->_replay.tick << "\n";
 	c.manifest.flush();
 }
 
-// ---- activity log (tools/activity_compare.py; same format in tools/gdcapture): lines A <level> every <n> | T <tick> <uid> <id> <x> <y> | O <uid> <id> <stx> <sty> <groups>
+// ---- activity log (same format on the GD side): lines A <level> every <n> | T <tick> <uid> <id> <x> <y> | O <uid> <id> <stx> <sty> <groups>
 // | I <uid> <field> <value> | S <uid> <field> <t0> <t1> <v0> <v1> | GI / G (layer, channels) | E <tick> <verdict>. uid = m_uniqueID = _uniqueID + 1; fields x y rx ry sx sy op en.
 namespace
 {
@@ -677,7 +677,7 @@ void VisualCapture::activitySample(PlayLayer* pl)
 	a.next = (tick / a.every + 1) * a.every;
 	a.lastTick = tick;
 	pl->materializeAllLazy();   // (lazy group combinations: every pose exact before the whole-level scan)
-	// every object's header once (uids differ between the games: activity_compare pairs by id + start position)
+	// every object's header once (uids differ between the games: the comparison pairs by id + start position)
 	if (!a.headers)
 	{
 		a.headers = true;

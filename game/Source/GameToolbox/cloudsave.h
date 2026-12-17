@@ -1,5 +1,5 @@
 #pragma once
-// Account "Load" (GD's sync), as GJAccountManager::onSyncAccountCompleted (gd-ida-decomp.cpp:406945). Download-only; nothing changes
+// Account "Load" (GD's sync), as GJAccountManager::onSyncAccountCompleted (:406945). Download-only; nothing changes
 // unless the data decodes and parses completely; the save files are copied to *.before-load first.
 #include <algorithm>
 #include <cstdlib>

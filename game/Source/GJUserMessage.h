@@ -18,4 +18,8 @@ struct GJUserMessage
 
 	// dict: the record's key -> raw value map (GD's responseToDict result, values not yet decoded)
 	static bool create(const std::map<std::string, std::string>& dict, GJUserMessage& out);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJUserMessage.inc>
+#endif
 };

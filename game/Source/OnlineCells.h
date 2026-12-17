@@ -13,7 +13,7 @@ struct GJLevelList;
 
 namespace OnlineCells
 {
-	// GJScoreCell::loadFromScore (gd-ida-decomp.cpp:135599-136033) as a user-search row (cell type 13, 60 high)
+	// GJScoreCell::loadFromScore (:135599-136033) as a user-search row (cell type 13, 60 high)
 	ax::ui::Widget* createUserCell(const GJUserScore& s, float w, float h, int row);
 
 	// LevelListCell::loadFromList (:138590-139140), cell type 27 (90 high)

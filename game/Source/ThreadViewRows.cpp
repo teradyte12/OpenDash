@@ -14,7 +14,8 @@ static inline int localtime_s(std::tm* out, const std::time_t* t) { return local
 #include <vector>
 
 #include "ButtonSprite.h"
-#include "EmoteText.h"
+#include "EmoteSprite.h"
+#include "TextArea.h"
 #include "GDMenu.h"
 #include "MenuItemSpriteExtra.h"
 #include "OnlineUI.h"
@@ -241,7 +242,9 @@ void ThreadViewPopup::rebuildRows()
 		float textH = 20.f * 0.75f;
 		{
 			const float scale = 0.75f;
-			auto probe = EmoteText::create(m.text, "chatFont.fnt", 1.f, (_width - 58.f) / scale, {0.f, 1.f}, 20.f);
+			// FUN_1400e08d0: the same TextArea as the row's
+			auto probe = TextArea::create(m.text, "chatFont.fnt", 1.f, (_width - 58.f) / scale, {0.f, 1.f}, 20.f, true,
+										  EmoteConfig::limits().maxMessage);
 			if (probe) textH = std::max(1, probe->getLineCount()) * 20.f * scale;
 		}
 		items.push_back({4, (int)i, (spacer ? 8.f : 0.f) + (header ? 16.f : 0.f) + textH + 4.f, header, spacer, {}});
@@ -438,14 +441,11 @@ void ThreadViewPopup::rebuildRows()
 					shown += src[pos++];
 				}
 			}
-			// TextArea +0x259 = 1: chat text shows <c> tags as typed
-			auto text = EmoteText::create(shown, "chatFont.fnt", 1.f, (_width - 58.f) / 0.75f, {0.f, 1.f}, 20.f);
-			if (text)
-			{
-				text->setDisableColor(true);
-				if (!linkRuns.empty())
-					text->setRawColorRuns(linkRuns);
-			}
+			// FUN_1400e1750: colour tags shown as typed, maxmessage emotes
+			auto text = TextArea::create(shown, "chatFont.fnt", 1.f, (_width - 58.f) / 0.75f, {0.f, 1.f}, 20.f, true,
+										 EmoteConfig::limits().maxMessage);
+			if (text && !linkRuns.empty())
+				text->setRawColorRuns(linkRuns);
 			if (text && linkID)
 			{
 				auto area = Sprite::createWithSpriteFrameName("whiteSquare60_001.png");

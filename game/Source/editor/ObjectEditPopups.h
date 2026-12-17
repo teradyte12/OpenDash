@@ -30,6 +30,9 @@ bool showTriggerPopup5(EditorObjectEntry* obj, const std::vector<EditorObjectEnt
 bool showTriggerPopup6(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, int id);   // TriggerPopups6.cpp
 bool showTriggerPopup7(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, int id);   // TriggerPopups7.cpp
 bool showTriggerPopup8(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, int id);   // TriggerPopups8.cpp
+bool showSongTriggerPopup(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs);   // SetupSongTriggerPopup (AudioTriggerPopups.cpp)
+// SetupSFXPopup::create(obj, objs, mode): mode 0 from editObject (id 3602), 1 from 0x184b30 (one SFX object, no array)
+bool showSFXPopup(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, int mode);
 bool showTriggerPopup9(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, int id);   // TriggerPopups9.cpp
 bool showTriggerPopup12(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, int id);   // TriggerPopups12.cpp
 bool showTriggerPopup13(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, int id);   // TriggerPopups13.cpp

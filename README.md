@@ -58,5 +58,5 @@ projects and its licences are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_N
 
 - [axmol](https://github.com/axmolengine/axmol), the engine
 - [OpenGD](https://github.com/Open-GD/OpenGD), where OpenDash first started
-- [Jukebox](https://github.com/Fleeym/jukebox) and [Geode](https://github.com/geode-sdk/geode) for the parts listed in the notices
+- [Geode](https://github.com/geode-sdk/geode), the mod loader
 - [IDA](https://hex-rays.com/ida-pro) and [Ghidra](https://github.com/NationalSecurityAgency/ghidra) for decompilation

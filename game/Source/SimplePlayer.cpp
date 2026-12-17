@@ -20,7 +20,7 @@ void setRGB(Node* n, const Color32& c)
 
 bool isBlack(const Color32& c) { return c.r == 0 && c.g == 0 && c.b == 0; }
 
-// GameToolbox::strongColor (gd-ida-decomp.cpp:43436): a colour with no 255 channel is scaled up so its
+// GameToolbox::strongColor (:43436): a colour with no 255 channel is scaled up so its
 // largest channel reaches 255, by at most x1.5 (truncated per channel).
 Color32 strongColor(const Color32& c)
 {

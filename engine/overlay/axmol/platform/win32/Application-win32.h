@@ -77,6 +77,10 @@ protected:
     LARGE_INTEGER _animationInterval;
     std::string _resourceRootPath;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Application.inc>
+#endif
 };
 
 }  // namespace ax

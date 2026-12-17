@@ -1,10 +1,10 @@
 #include "HardStreak.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 USING_NS_AX;
-
-bool (*HardStreak::s_odDrawPolygon)(DrawNode*, Vec2*, unsigned int, const Color&, float, const Color&) = nullptr;
 
 HardStreak* HardStreak::create()
 {
@@ -24,7 +24,7 @@ bool HardStreak::init()
 		return false;
 
 	// firstSetup seeds a point at the origin and a head at (10,10), then ENDS with reset()
-	// (gd-ida-decomp.cpp:389753-389769): the streak starts with no points at all.
+	// (:389753-389769): the streak starts with no points at all.
 	_currentPoint = {10.f, 10.f};
 	reset();
 	return true;
@@ -71,139 +71,117 @@ void HardStreak::clearAboveXPos(float x)
 		_points.erase(_points.begin());
 }
 
-// Half-width offset vector perpendicular to p0->p1 (decomp quadCornerOffset: segment angle
-// +90 deg, normalized to [0,360), scaled by width/2; zero when the stroke is under 1px).
-Vec2 HardStreak::quadCornerOffset(const Vec2& p0, const Vec2& p1, float width) const
+// cocos2d::CCPoint::normalize (libcocos2d): a zero vector becomes (1, 0); otherwise each component divided by the length
+static Vec2 gdNormalize(const Vec2& v)
 {
-	if (width < 1.f)
-		return {0.f, 0.f};
-
-	float angle = std::atan2(p1.y - p0.y, p1.x - p0.x) * 180.f / (float)M_PI + 90.f;
-	if (angle <= 360.f)
-	{
-		if (angle < 0.f)
-			angle += 360.f;
-	}
-	else
-		angle -= 360.f;
-
-	float rad = angle * (float)M_PI / 180.f;
-	return {std::cos(rad) * width * 0.5f, std::sin(rad) * width * 0.5f};
+	const float len = std::sqrt(v.y * v.y + v.x * v.x);
+	if (len == 0.f) return Vec2(1.f, 0.f);
+	return Vec2(v.x / len, v.y / len);
 }
 
+// CCPoint::getLength / ccpDistance
+static float gdLength(const Vec2& v) { return std::sqrt(v.y * v.y + v.x * v.x); }
+
+// HardStreak::updateStroke (0x3bfb60): the points in node space (a point closer than 0.1 to the previous one is dropped), the
+// live head last; an open tip more than 10 from the point before is pulled back 4 along the segment. Each point gets a
+// mitre vector from the normals of its two segments, scaled by 1 / cos of the half angle (4 past cos 0.25); every segment
+// is a quad between its ends' mitres x half the width (width at least 1). The last segment is left out when it is
+// shorter than 3 x the mitre's reach along it. Two passes unless solid: the node colour at 6 x size, then white at
+// 2 x size and 0.65 x the opacity; both widths x the music pulse.
 void HardStreak::updateStroke(float)
 {
 	if (!_drawStreak)
 		return;
-
 	clear();
-	if (_points.empty() || getOpacity() == 0)
+	if (_points.empty())
+		return;
+	if (getOpacity() == 0)
 		return;
 
-	// Two passes unless solid: outer band in the node colour, then an inner WHITE core at a third of the width and 0.65x opacity.
-	// Both scale with _pulseSize and _waveSize (mini = 0.6).
-	const int passes = _isSolid ? 1 : 2;
-
-	// The decomp strokes in node-local space (node position subtracted from every stored world point, restored after); same net
-	// transform here without mutating the stored points.
+	const int passes = 2 - (_isSolid ? 1 : 0);
 	const Vec2 nodePos = getPosition();
+	std::vector<Vec2> pts;
+	pts.reserve(_points.size() + 1);
+	auto push = [&pts](const Vec2& p) {
+		if (!pts.empty())
+		{
+			const Vec2 d = pts.back() - p;
+			if (!(d.y * d.y + d.x * d.x > 0.01f))
+				return;
+		}
+		pts.push_back(p);
+	};
+	for (const Vec2& p : _points)
+		push(p - nodePos);
+	push(_currentPoint - nodePos);
 
-	// GD's vertex colour per pass (updateStroke 0x2b8ef0): rgb = node colour (white core) / 255.f, alpha = opacity / 255.f (x0.65 core),
-	// bytes via ccc4BFromccc4F (x255.f, truncated). axmol's DrawNode shader multiplies opacity in again (u_alpha), so alpha is divided by it.
-	const uint8_t opByte = getOpacity();
-	const uint8_t shaderOp = getDisplayedOpacity();   // (u_alpha)
-	if (shaderOp == 0) return;
-	const Color32 nodeCol = getColor();
-	auto gdByte = [](float f) { return (float)(uint8_t)(int)(f * 255.f); };
+	const int n = static_cast<int>(pts.size());
+	if (n < 2)
+		return;
+	if (!_isFlipped && gdLength(pts[n - 2] - pts[n - 1]) > 10.f)
+		pts[n - 1] = pts[n - 1] - gdNormalize(pts[n - 1] - pts[n - 2]) * 4.f;
+
+	std::vector<Vec2> normals(n - 1);
+	for (int i = 0; i < n - 1; ++i)
+	{
+		const Vec2 d = gdNormalize(pts[i + 1] - pts[i]);
+		normals[i] = Vec2(-d.y, d.x);
+	}
+	std::vector<Vec2> mitres(n);
+	for (int i = 0; i < n; ++i)
+	{
+		const Vec2 a = normals[i ? i - 1 : 0];
+		const Vec2 b = normals[i == n - 1 ? n - 2 : i];
+		const Vec2 sum = a + b;
+		const float len = gdLength(sum);
+		if (0.001f > len)
+		{
+			mitres[i] = a;
+			continue;
+		}
+		const Vec2 dir = sum * (1.f / len);
+		const float cosHalf = a.y * dir.y + a.x * dir.x;
+		mitres[i] = dir * (cosHalf > 0.25f ? 1.f / cosHalf : 4.f);
+	}
+
+	const Vec2 tipDir = gdNormalize(pts[n - 1] - pts[n - 2]);
+	const float tipReach = std::fabs(tipDir.y * mitres[n - 2].y + tipDir.x * mitres[n - 2].x) * 3.f * _waveSize * _pulseSize;
+	const bool skipLast = tipReach > gdLength(pts[n - 2] - pts[n - 1]);
 
 	for (int pass = 0; pass < passes; ++pass)
 	{
-		const float width = (pass ? _waveSize * 2.f : _waveSize * 6.f) * _pulseSize;
-
-		for (size_t i = 0; i < _points.size(); ++i)
+		const Color32 c = pass ? Color32(255, 255, 255, 255) : getColor();
+		const float width = (pass ? _waveSize + _waveSize : _waveSize * 6.f) * _pulseSize;
+		const float half = std::max(1.f, width) * 0.5f;
+		float alpha = static_cast<float>(getOpacity()) / 255.f;
+		if (pass)
+			alpha = alpha * 0.65f;
+		const Color color(static_cast<float>(c.r) / 255.f, static_cast<float>(c.g) / 255.f, static_cast<float>(c.b) / 255.f, alpha);
+		for (int i = 0; i < n - 1; ++i)
 		{
-			Vec2 p0 = _points[i] - nodePos;
-			Vec2 p1 = (i + 1 < _points.size() ? _points[i + 1] : _currentPoint) - nodePos;
-
-			if (p0.x == p1.x && p0.y == p1.y)   // degenerate segment
+			if (skipLast && i == n - 2)
 				continue;
-			if (_isFlipped)
-				std::swap(p0, p1);
-
-			const Vec2 off = quadCornerOffset(p0, p1, width);
-			const float extX = std::fabs(off.x);
-			// Joint-shaping factor: how much of the horizontal end-extension leaks into the
-			// vertical, smoothed so shallow and steep segments both join cleanly.
-			const float t = std::tanh(std::asinh(extX / (width * 0.5f)));
-			const float extY = std::fabs(t * extX);
-
-			// Cap flag: only the LAST segment of the OUTER pass gets the rounded end taper.
-			bool cap = (i + 1 >= _points.size()) && pass == 0;
-			if (_isFlipped)
-				cap = false;
-			else if (cap && p0.distance(p1) > 10.f)
-			{
-				// Pull the live tip back 4px horizontally and toward p0 vertically so the open
-				// end narrows instead of ending in a blunt full-width edge.
-				const float pull = std::fabs(t * 4.f);
-				p1.y += (p0.y < p1.y) ? -pull : pull;
-				p1.x -= 4.f;
-			}
-
-			// e0/e1: segment ends extended HORIZONTALLY by |off.x| (two 45-degree segments overlap seamlessly at a corner); the
-			// inner pass shrinks p0/p1 inward so the white core stays inside the outer band.
-			Vec2 e0 = p0, e1 = p1;
-			e0.x -= extX;
-			e1.x += extX;
-			if (pass)
-			{
-				p0.x += extX;
-				p1.x -= extX;
-			}
-
-			const bool up = e0.y < e1.y;
-			const Vec2* first;   // which end the c0 corner anchors to (decomp v41)
-			if (!up)
-			{
-				e0.y += extY;
-				e1.y -= extY;
-				if (pass)
-				{
-					p0.y -= extY;
-					p1.y += extY;
-				}
-				first = &p0;
-			}
-			else
-			{
-				e0.y -= extY;
-				e1.y += extY;
-				if (pass)
-				{
-					p0.y += extY;
-					p1.y -= extY;
-				}
-				first = &e0;
-			}
-
-			Vec2 quad[4];
-			quad[0] = *first - off;
-			quad[1] = (up ? p0 : e0) + off;
-			quad[2] = ((!up || cap) ? p1 : e1) + off;
-			quad[3] = ((up || cap) ? p1 : e1) - off;
-
-			float a = (float)opByte / 255.f;
-			if (pass) a = (float)((double)a * 0.65);
-			const Color32 c = pass ? Color32(255, 255, 255, 255) : nodeCol;
-			const Color fill{gdByte((float)c.r / 255.f) / 255.f, gdByte((float)c.g / 255.f) / 255.f, gdByte((float)c.b / 255.f) / 255.f,
-							 gdByte(a) / (float)shaderOp};
-			// drawPolygon(verts, 4, fill, 0.f, transparent border)
-			if (s_odDrawPolygon)
-				s_odDrawPolygon(this, quad, 4, fill, 0.f, Color(0.f, 0.f, 0.f, 0.f));
-			else
-				gdDrawPolygon(quad, 4, fill);
+			const Vec2 o0 = mitres[i] * half;
+			const Vec2 o1 = mitres[i + 1] * half;
+			const Vec2 quad[4] = {pts[i] - o0, pts[i] + o0, pts[i + 1] + o1, pts[i + 1] - o1};
+			appendQuad(quad, color);
 		}
 	}
+}
+
+// HardStreak::appendQuad (0x3c0560): six vertices (0 1 2, 0 2 3), zero texcoords, the colour as bytes (ccc4BFromccc4F: x 255,
+// truncated). The trail keeps Axmol's DrawNode shader, which multiplies the node's displayed opacity in again: alpha is
+// divided by it
+void HardStreak::appendQuad(const Vec2* vertices, const Color& color)
+{
+	auto toByte = [](float f) { return static_cast<float>(static_cast<uint8_t>(static_cast<int>(f * 255.f))); };
+	const float shaderOp = static_cast<float>(getDisplayedOpacity());
+	const Color col(toByte(color.r) / 255.f, toByte(color.g) / 255.f, toByte(color.b) / 255.f,
+					shaderOp > 0.f ? toByte(color.a) / shaderOp : 0.f);
+	const Tex2F t0(0.f, 0.f);
+	for (int k : {0, 1, 2, 0, 2, 3})
+		_triangles.push_back(V2F_T2F_C4F{vertices[k], t0, col});
+	_trianglesDirty = true;
 }
 
 // cocos2d-x 2.2 CCDrawNode::drawPolygon without a border (GD libcocos2d 0x13270): GD's antialias strip is fully opaque,

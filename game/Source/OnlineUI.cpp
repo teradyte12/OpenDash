@@ -26,7 +26,7 @@ float OnlineUI::screenTop() { return screenBottom() + Director::getInstance()->g
 Sprite* OnlineUI::addBackground(Node* parent, int gradientZ)
 {
 	const auto win = Director::getInstance()->getCanvasSize();
-	auto bg = Sprite::create("GJ_gradientBG.png");
+	auto bg = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	bg->setStretchEnabled(false);
 	bg->setAnchorPoint({0.f, 0.f});
 	parent->addChild(bg, gradientZ);

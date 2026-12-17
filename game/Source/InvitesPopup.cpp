@@ -23,11 +23,18 @@ namespace
 constexpr float kRowH = 54.f;
 }
 
+bool InvitesPopup::init()
+{
+	return PopupLayer::init() && initLayer(_entries);
+}
+
 InvitesPopup* InvitesPopup::create(const std::vector<InviteEntry>& entries, std::function<void(const InviteEntry&)> onIgnore,
 								   std::function<void(const InviteEntry&)> onAccept)
 {
 	auto ret = new (std::nothrow) InvitesPopup();
-	if (ret && ret->init() && ret->initLayer(entries))
+	if (ret)
+		ret->_entries = entries;
+	if (ret && ret->init())
 	{
 		ret->_onIgnore = std::move(onIgnore);
 		ret->_onAccept = std::move(onAccept);

@@ -3,7 +3,8 @@
 #include <ctime>
 
 #include "ButtonSprite.h"
-#include "EmoteText.h"
+#include "EmoteSprite.h"
+#include "TextArea.h"
 #include "GDMenu.h"
 #include "GameToolbox/getTextureString.h"
 #include "MenuItemSpriteExtra.h"
@@ -125,9 +126,9 @@ bool CommentOptionsPopup::init(const GJComment& c, bool showReport)
 	_buttonMenu->addChild(copyBtn);
 	copyBtn->setPosition(_buttonMenu->convertToNodeSpace({(cx + 150.f) - 18.f, top - 19.f}));
 
-	// the text: TextArea(text, chatFont, 1, 343.75, (0.5, 0.5), 20, colours off) at 0.8, at (cx, cy + 6)
-	auto text = EmoteText::create(cleanText(comment.text), "chatFont.fnt", 1.f, 343.75f, {0.5f, 0.5f}, 20.f);
-	text->setDisableColor(true);
+	// the text: TextArea(text, chatFont, 1, 343.75, (0.5, 0.5), 20, colours off, maxcomment emotes) at 0.8, at (cx, cy + 6)
+	auto text = TextArea::create(cleanText(comment.text), "chatFont.fnt", 1.f, 343.75f, {0.5f, 0.5f}, 20.f, true,
+								 EmoteConfig::limits().maxComment);
 	text->setScale(0.8f);
 	text->setPosition({cx, cy + 6.f});
 	_mainLayer->addChild(text, 1);

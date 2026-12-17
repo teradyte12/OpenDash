@@ -163,11 +163,18 @@ void Object::release()
     }
 }
 
+#ifdef OD_GEODE_HOST
+void odForgetAutoreleased(Object* object);  // AutoreleasePool.cpp
+#endif
+
 void Object::odDestroy()
 {
     {
         if (_internalIndex != -1)
             WeakObjectRegistry::getInstance().freeIndex(this);
+#ifdef OD_GEODE_HOST
+        odForgetAutoreleased(this);
+#endif
 
         dispose();
 #if defined(_AX_DEBUG) && (_AX_DEBUG > 0)

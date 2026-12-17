@@ -9,7 +9,8 @@ class GDTextInput;
 
 // SetTextPopup::create 0x3a6f70. resetCorner = GJ_resetBtn at the corner, resetLong = GJ_longBtn07 beside the field, lines > 1 =
 // chat font text box, emotes > 0 = emote button. closed hears the text unless cancelled.
-void showSetTextPopup(const std::string& value, const std::string& placeholder, int limit, const std::string& title,
+class PopupLayer;
+PopupLayer* showSetTextPopup(const std::string& value, const std::string& placeholder, int limit, const std::string& title,
 	const std::string& button, bool resetCorner, float yOffset, bool resetLong, int lines, int emotes,
 	std::function<void(GDTextInput*)> configure, std::function<void(const std::string&)> closed);
 

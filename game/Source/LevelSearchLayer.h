@@ -17,19 +17,38 @@ namespace ax
 	class Label;
 }
 
-// GD LevelSearchLayer (init gd-ida-decomp.cpp:242837-243652): the "Search" screen of Online Levels.
+// GD SearchButton (2.2091 init 0x43b710): a quick-search tile, the GJ_longBtn04 sprite with a bigFont caption and an
+// icon centred together as one group
+class SearchButton : public ax::Sprite {
+public:
+	static SearchButton* create(const char* background, const char* label, float labelScale, const char* icon,
+		float iconScale);
+	bool init(const char* background, const char* label, float labelScale, const char* icon, float iconScale);
+
+	ax::Label* m_label = nullptr;
+	ax::Sprite* m_icon = nullptr;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SearchButton.inc>
+#endif
+};
+
+// GD LevelSearchLayer (init :242837-243652): the "Search" screen of Online Levels.
 class LevelSearchLayer : public ax::Layer {
 public:
 	static LevelSearchLayer* create(int mode);
 	static ax::Scene* scene(int mode = 0);
 
-	bool init(int mode);
+	OD_HOOKABLE bool init(int mode);
 
 	// getSearchObject (:241854): a search of `type` with every persisted filter applied
 	GJSearchObject* getSearchObject(SearchType type, std::string_view query);
 
 	// demonFilterSelectClosed (:240060): the demon tier picked in DemonFilterSelectLayer
 	void demonFilterSelectClosed(int index);
+
+	// clearFilters (0x436d90), public as in GD: the search text stays
+	OD_HOOKABLE void clearFilters();
 
 private:
 	void onSearch();
@@ -42,7 +61,6 @@ private:
 	void onMoreOptions();
 	void onSpecialDemon();
 	void confirmClearFilters();
-	void clearFilters();
 
 	void toggleDifficulty(int tag);
 	void toggleDifficultyNum(int index, bool value);
@@ -63,4 +81,8 @@ private:
 	MenuItemSpriteExtra* _specialDemonBtn = nullptr;
 	std::map<std::string, bool> _state;   // "D%i" / "T%i"
 	std::string _placeholder;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelSearchLayer.inc>
+#endif
 };

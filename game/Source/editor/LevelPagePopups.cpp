@@ -111,9 +111,8 @@ namespace
 				_input = GDTextInput::create(w, h, placeholder, "chatFont.fnt");
 				if (_emotes > 0) _input->setEmoteLimit(_emotes);
 				// (FUN_140054880 puts the text area in a scrolling box: not ported, a long text runs past the box)
-				if (auto* area = EmoteText::create("", "chatFont.fnt", 1.f, (width - 20.f) / 0.75f, {0.f, 1.f}, 20.f))
+				if (auto* area = TextArea::create("", "chatFont.fnt", 1.f, (width - 20.f) / 0.75f, {0.f, 1.f}, 20.f, true, 0))
 				{
-					area->setDisableColor(true);
 					area->setScale(0.75f);
 					_input->addTextArea(area);
 					area->setAnchorPoint(Vec2(0.f, 1.f));
@@ -515,12 +514,14 @@ std::string msToTimeString(int ms, bool alwaysMinutes)
 	return fmt::sprintf("%i:%02d.%03d", min, sec, ms % 1000);
 }
 
-void showSetTextPopup(const std::string& value, const std::string& placeholder, int limit, const std::string& title,
+PopupLayer* showSetTextPopup(const std::string& value, const std::string& placeholder, int limit, const std::string& title,
 	const std::string& button, bool resetCorner, float yOffset, bool resetLong, int lines, int emotes,
 	std::function<void(GDTextInput*)> configure, std::function<void(const std::string&)> closed)
 {
-	SetTextPopup::create(value, placeholder, limit, title, button, resetCorner, yOffset, resetLong, lines, emotes,
-		std::move(configure), std::move(closed))->show();
+	auto* popup = SetTextPopup::create(value, placeholder, limit, title, button, resetCorner, yOffset, resetLong, lines, emotes,
+		std::move(configure), std::move(closed));
+	popup->show();
+	return popup;
 }
 
 void showSetFolderPopup(int folder, bool created, const std::string& title, std::function<void(int)> closed)

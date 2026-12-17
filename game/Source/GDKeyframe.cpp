@@ -11,7 +11,7 @@ static inline float easeValue(int easing, float rate, float t) { return PlayLaye
 // ---------------------------------------------------------------- tk::spline
 namespace {
 
-// internal::band_matrix (IDA :727607 lu_decompose, :727770 l_solve, :727822 r_solve).
+// internal::band_matrix (:727607 lu_decompose, :727770 l_solve, :727822 r_solve).
 struct BandMatrix {
     std::vector<std::vector<double>> upper, lower;   // upper[k][i] = A(i, i+k), lower[k][i] = A(i, i-k)
     int n = 0;
@@ -128,7 +128,7 @@ double TkSpline::operator()(double t) const {
 // ---------------------------------------------------------------- createKeyframeCommand
 namespace {
 
-// normalizeKeyframeValues (IDA :474067): a keyframe stored as a flip (rotations X and Y 180
+// normalizeKeyframeValues (:474067): a keyframe stored as a flip (rotations X and Y 180
 // apart, or both scales negative) becomes one rotation with the sign on a scale.
 void normalizeKeyframeValues(double& sx, double& sy, double& rx, double& ry) {
     double const v4 = rx, v5 = ry;
@@ -149,7 +149,7 @@ void normalizeKeyframeValues(double& sx, double& sy, double& rx, double& ry) {
     }
 }
 
-// KeyframeObject::setupSpline (IDA :712205) over a run of keyframes (pointers into the list).
+// KeyframeObject::setupSpline (:712205) over a run of keyframes (pointers into the list).
 void setupSpline(std::vector<KfObj*> const& run) {
     size_t const n = run.size();
     if (n <= 2) return;
@@ -179,7 +179,7 @@ KfCommand buildKfCommand(KfAnim const& anim, float posXMod, float posYMod, float
     float const tm = timeMod < 0.0001f ? 0.0001f : timeMod;
     std::vector<KfObj>& ks = cmd.keys;
     ks.reserve(src.size() + 1);
-    // the running values of the loop (IDA names in brackets)
+    // the running values of the loop (GD's locals in brackets)
     float firstX = 0.f, firstY = 0.f;        // v107/v108: the first keyframe's position
     float prevX = 0.f, prevY = 0.f;          // v109: the previous keyframe's (modded) position
     double firstSX = 1.0, firstSY = 1.0;     // v17/v18: the first keyframe's scale (float in the game)
@@ -199,7 +199,7 @@ KfCommand buildKfCommand(KfAnim const& anim, float posXMod, float posYMod, float
         normalizeKeyframeValues(sx, sy, rx, ry);
         double rot = rx;
         // the first-keyframe branch is taken for SOURCE index 0 - which includes the copy of
-        // key 0 a closed loop appends at the end (IDA: `if (v37)`)
+        // key 0 a closed loop appends at the end (GD: `if (v37)`)
         bool const firstEntry = i == 0;
         if (!firstEntry) {
             if (posXMod != 1.f) px = firstX + (px - firstX) * posXMod;
@@ -353,7 +353,7 @@ double kfTimelinePos(KfCommand const& cmd, double elapsed) {
     return t;
 }
 
-// The `case 5` of GJEffectManager::updateEffects (IDA :486386) at a given elapsed time.
+// The `case 5` of GJEffectManager::updateEffects (:486386) at a given elapsed time.
 KfPose evalKfCommand(KfCommand const& cmd, double elapsed) {
     KfPose out;
     auto const& ks = cmd.keys;

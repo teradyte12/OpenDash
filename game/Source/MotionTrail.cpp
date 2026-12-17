@@ -85,6 +85,9 @@ void MotionTrail::placeNode(const Vec2& p)
 void MotionTrail::update(float dt)
 {
 	if (!_startingPositionInitialized) return;
+#ifdef OD_GEODE_HOST
+	odGdFlush();
+#endif
 	const float fadeStep = dt * _fadeDelta;
 
 	// the points are kept relative to _origin (the node's position); an empty streak, or a head more than 8192 away

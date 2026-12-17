@@ -20,7 +20,7 @@ namespace ax
 	class Node;
 }
 
-// GD 2.2 GJGarageLayer, the icon kit (gd-ida-decomp.cpp:330036-336651; PC 2.2081 init 0x273050, setupIconSelect 0x275210, setupPage 0x276090,
+// GD 2.2 GJGarageLayer, the icon kit (:330036-336651; PC 2.2081 init 0x273050, setupIconSelect 0x275210, setupPage 0x276090,
 // getItems 0x2767f0, onSelect 0x277170). Icon types are GD's IconType ints (GJItemIcon.h GJGarage::k*).
 class GarageLayer : public ax::Layer
 {
@@ -29,9 +29,11 @@ public:
 	// the garage away instead of fading to the menu)
 	static ax::Scene* scene(bool popSceneWithTransition = false);
 	static GarageLayer* create();
-	bool init() override;
+	OD_HOOKABLE bool init() override;
 	// GJGarageLayer::setupPage (2.2081 0x276090)
-	void setupPage(int page, int type);
+	OD_HOOKABLE void setupPage(int page, int type);
+	// GJGarageLayer::onSelect (0x37fb60): an icon button (its tag = the id, its m_iconType = the type)
+	OD_HOOKABLE void onSelect(ax::Object* sender);
 
 private:
 	void setupIconSelect();
@@ -42,7 +44,6 @@ private:
 	ax::Node* createListButtonBar(const std::vector<MenuItemSpriteExtra*>& items, ax::Vec2 pos);
 	void placeCursor(ax::Sprite* cursor, MenuItemSpriteExtra* item);
 
-	void onSelect(MenuItemSpriteExtra* item, int type);
 	void onToggleItem(MenuItemSpriteExtra* item);
 	void showUnlockPopup(int itemID, int unlockType);
 	void onArrow(bool right);
@@ -77,4 +78,8 @@ private:
 	int _iconID = 0;                           // m_iconID (last clicked)
 	int _selectedIconType = -1;                // m_selectedIconType (last clicked)
 	bool _inputWasAttached = false;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJGarageLayer.inc>
+#endif
 };

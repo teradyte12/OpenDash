@@ -9,9 +9,8 @@ USING_NS_AX;
 
 namespace
 {
-	// GD init 0x48940 sets m_scaleMultiplier 1.26; the constructor 0x48740 sets m_unselectedDuration 0.4
+	// GD init 0x48940 sets m_scaleMultiplier 1.26
 	constexpr float kDefaultScaleMultiplier = 1.26f;
-	constexpr float kReleaseDuration = 0.4f;
 
 	// selected / unselected (0x48bb0 / 0x48e00) stop tag 0 and start the new action with tag 0, so a quick
 	// re-press retargets from the current state without touching other actions
@@ -43,6 +42,15 @@ MenuItemSpriteExtra::MenuItemSpriteExtra(std::string_view spriteStr, Node* sprNo
 	m_fCallback = std::move(callback);
 }
 
+MenuItemSpriteExtra::MenuItemSpriteExtra()
+{
+	m_pSprite = nullptr;
+	m_fScaleMult = kDefaultScaleMultiplier;
+	m_fUnselectedScale = 1.f;
+	m_fSelectedScale = m_fScaleMult;
+	m_fAnimDuration = 0.3f;
+}
+
 // CCMenuItemSpriteExtra::init @ 0x48940
 bool MenuItemSpriteExtra::init()
 {
@@ -65,12 +73,12 @@ void MenuItemSpriteExtra::selected()
 	MenuItemSprite::selected();
 
 	if (!_selectSound.empty())
-		GameToolbox::playEffect(_selectSound, _soundVolume);
+		GameManager::fmodPlayEffect(_selectSound, 1.f, 0.f, _soundVolume);
 
 	if (_colorEnabled && getNormalImage())
 	{
 		const auto grey = static_cast<uint8_t>(static_cast<int>(_colorDip * 255.f));
-		getNormalImage()->setColor(Color32(grey, grey, grey));
+		getNormalImage()->setColor(_useClickColor ? Color32(_clickColor.r, _clickColor.g, _clickColor.b) : Color32(grey, grey, grey));
 	}
 
 	if (!_animationEnabled)
@@ -78,7 +86,7 @@ void MenuItemSpriteExtra::selected()
 	}
 	else if (_altAnim)
 	{
-		restartTagged(m_pSprite, EaseInOut::create(MoveTo::create(m_fAnimDuration, _offsetPos), 1.5f));
+		restartTagged(m_pSprite, EaseInOut::create(MoveTo::create(m_fAnimDuration, _startPos + _offset), 1.5f));
 	}
 	else if (_gdItemScale)
 	{
@@ -103,15 +111,15 @@ void MenuItemSpriteExtra::unselected()
 	}
 	else if (_altAnim)
 	{
-		restartTagged(m_pSprite, EaseInOut::create(MoveTo::create(m_fAnimDuration, _startPos), 2.0f));
+		restartTagged(m_pSprite, EaseInOut::create(MoveTo::create(_unselectedDuration, _startPos), 2.0f));
 	}
 	else if (_gdItemScale)
 	{
-		restartTagged(this, bounceScale(kReleaseDuration, m_fUnselectedScale));
+		restartTagged(this, bounceScale(_unselectedDuration, m_fUnselectedScale));
 	}
 	else
 	{
-		restartTagged(m_pSprite, bounceScale(kReleaseDuration, m_fUnselectedScale));
+		restartTagged(m_pSprite, bounceScale(_unselectedDuration, m_fUnselectedScale));
 	}
 }
 
@@ -134,7 +142,7 @@ void MenuItemSpriteExtra::activate()
 	}
 
 	if (!_activateSound.empty())
-		GameToolbox::playEffect(_activateSound, _soundVolume);
+		GameManager::fmodPlayEffect(_activateSound, 1.f, 0.f, _soundVolume);
 
 	// the callback may remove the button, so hold it across both calls
 	RefPtr<MenuItemSpriteExtra> keepAlive(this);
@@ -166,7 +174,7 @@ void MenuItemSpriteExtra::setDestination(Vec2 dest)
 {
 	_altAnim = true;
 	_startPos = m_pSprite->getPosition();
-	_offsetPos = _startPos + dest;
+	_offset = dest;
 }
 
 void MenuItemSpriteExtra::setNormalImage(Node* image)

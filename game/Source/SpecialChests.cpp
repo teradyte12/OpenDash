@@ -285,9 +285,43 @@ namespace GameStatsManager
 		return true;
 	}
 
+	Manager* Manager::sharedState()
+	{
+		static Manager instance;
+		return &instance;
+	}
+
+	// 0x2db160: the stats dictionary's value
+	int Manager::getStat(const char* key)
+	{
+		return GameManager::getInstance()->get<int>(std::string("gsm_stat_") + key);
+	}
+
+	// GameStatsManager::incrementStat (0x2da460). "14" (orbs) goes on into "22" while m_skipIncrementChallenge is false
+	// (true only in registerRewardsFromItem), "13" (diamonds) into "29" always. (Challenges and paths: not ported)
+	void Manager::incrementStat(const char* key, int amount)
+	{
+		while (true)
+		{
+			if (amount)
+				setStat(key, getStat(key) + amount);
+			else
+				AchievementManager::checkStatAchievement(key);
+			const int n = std::atoi(key);
+			if (!skipIncrementChallenge && n == 14)
+			{
+				incrementStat("22", amount);
+				return;
+			}
+			if (n != 13)
+				return;
+			key = "29";
+		}
+	}
+
 	// 0x2e9470: bought in a shop (m_allStoreItems -> isStoreItemUnlocked), in an unlocked treasure room chest, or in an
 	// unlocked special chest
-	bool isItemUnlocked(int type, int key)
+	bool Manager::isItemUnlocked(int type, int key)
 	{
 		if (const GJStoreItem* item = storeItemForKey(key, type); item && isStoreItemUnlocked(item->index))
 			return true;

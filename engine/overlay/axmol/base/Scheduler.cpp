@@ -123,6 +123,8 @@ bool Timer::isExhausted() const
 
 // TimerTargetSelector
 
+bool Scheduler::s_odRetainSelectorTarget = false;
+
 TimerTargetSelector::TimerTargetSelector() : _target(nullptr), _selector(nullptr) {}
 
 bool TimerTargetSelector::initWithSelector(Scheduler* scheduler,
@@ -135,8 +137,20 @@ bool TimerTargetSelector::initWithSelector(Scheduler* scheduler,
     _scheduler = scheduler;
     _target    = target;
     _selector  = selector;
+    if (Scheduler::s_odRetainSelectorTarget && target && !_odRetainsTarget)
+    {
+        target->retain();
+        _odRetainsTarget = true;
+    }
     setupTimerWithInterval(seconds, repeat, delay);
     return true;
+}
+
+// (the target goes at the end of the frame: freeing it here could re-enter the scheduler while it edits its timers)
+TimerTargetSelector::~TimerTargetSelector()
+{
+    if (_odRetainsTarget)
+        _target->autorelease();
 }
 
 void TimerTargetSelector::trigger(float dt)
@@ -931,6 +945,20 @@ void Scheduler::schedule(SEL_SCHEDULE selector,
     timers.pushBack(timer);
     timer->release();
 }
+
+#ifdef OD_GEODE_HOST
+// CCScheduler::scheduleUpdateForTarget (libcocos2d 0xc5ac0): the update entry keeps its target alive until unscheduled
+void Scheduler::scheduleUpdateForTarget(Object* target, int priority, bool paused)
+{
+    scheduleUpdate(target, priority, paused);
+    auto it = _schedIndexMap.find(target);
+    if (target && it != _schedIndexMap.end() && !it->second->odRetained)
+    {
+        target->retain();
+        it->second->odRetained = target;
+    }
+}
+#endif
 
 void Scheduler::schedule(SEL_SCHEDULE selector, Object* target, float interval, bool paused)
 {

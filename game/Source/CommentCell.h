@@ -8,12 +8,13 @@ class GJGameLevel;
 namespace ax
 {
 	class Label;
+	class Layer;
 	class LayerColor;
 	class Sprite;
 }
 
 // CommentCell (2.209 0x150890-0x1539e0): one comment row of a comments list. Cell types: 7 = 80 px, 8 / 9 = 36 px
-// (small); the owner passes `small`. Account posts (profile wall) hide the user name and delete with cType 1.
+// (small); the owner passes `small`. Account posts (profile wall) delete with cType 1.
 class CommentCell : public ax::ui::Widget
 {
 public:
@@ -23,9 +24,10 @@ public:
 	{
 		GJGameLevel* level = nullptr;   // the level the comments belong to (null on profiles)
 		bool small = false;             // 36 px cell (GD +0x25a)
-		bool isAccountPost = false;     // profile wall post (GD +0x20 / name hidden)
+		bool isAccountPost = false;     // profile wall post (GD m_accountComment; loadFromComment sets it from the comment)
 		int ownerAccountID = 0;         // the profile's accountID for account posts
-		int row = 0;                    // zebra row (GD background colour)
+		bool listOwner = false;         // GD comment +0x1ca: a list comment and the viewer owns the list (InfoLayer sets it)
+		int row = 0;                   // zebra row (GD background colour)
 	};
 
 	static float cellHeight(bool small) { return small ? 36.f : 80.f; }
@@ -35,9 +37,9 @@ public:
 	static CommentCell* create(const GJComment& comment, const Options& options, float width = 352.f);
 	bool init(const GJComment& comment, const Options& options, float width);
 
-	// GD CommentCell::loadFromComment (2.2081 0xb5c00): the row is built from the comment (init calls it once; a
+	// GD CommentCell::loadFromComment (2.2091 0x151ea0): the row is built from the comment (init calls it once; a
 	// mod hooks it); the comment is copied into the cell and the row's children are rebuilt
-	void loadFromComment(GJComment* comment);
+	OD_HOOKABLE void loadFromComment(GJComment* comment);
 
 	// GD CommentCell::updateLabelValues (0x1535a0): the likes text and the likes / dislikes icon by the sign
 	void updateLabelValues();
@@ -62,11 +64,15 @@ private:
 	GJComment _comment;
 	Options _options;
 	bool _deleted = false;
-	ax::Node* _layer = nullptr;
+	ax::Layer* _layer = nullptr;   // the row's container (GD TableViewCell m_mainLayer)
 	ax::Label* _likeLabel = nullptr;
 	ax::Sprite* _likeIcon = nullptr;
 	ax::Label* _ageLabel = nullptr;
 	float _width = 352.f;
 	float _height = 80.f;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CommentCell.inc>
+#endif
 };

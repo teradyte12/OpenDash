@@ -114,7 +114,7 @@ bool MenuGameLayer::init()
 
 	auto listener = PointerEventListener::create();
 	listener->onPointerHitTest = [](ax::PointerEvent*, const ax::Camera*, ax::Vec3*) -> bool { return true; };
-	listener->onPointerDown = [this](ax::PointerEvent* e) -> bool { return this->onPointerDown(e); };
+	listener->onPointerDown = [this](ax::PointerEvent* e) -> bool { return this->ccTouchBegan(e, nullptr); };
 	dir->getEventDispatcher()->addEventListenerWithSceneGraphPriority(listener, this);
 
 	return true;
@@ -338,7 +338,7 @@ void MenuGameLayer::resetPlayer()
 void MenuGameLayer::destroyPlayer()
 {
 	_destroyed = true;
-	GameToolbox::playEffect("explode_11.ogg", 0.5f);
+	GameManager::fmodPlayEffect("explode_11.ogg", 1.f, 0.f, 0.5f);
 	const Color32 c1 = player->fireColor1();
 	if (auto ps = ParticleSystemQuad::create("explodeEffect.plist"))
 	{
@@ -359,7 +359,7 @@ void MenuGameLayer::destroyPlayer()
 
 // MenuGameLayer::ccTouchBegan (:237610): a touch right of x = 50 within 30 of the bot destroys it
 // (the icon-specific achievements are not ported). The touch is always claimed.
-bool MenuGameLayer::onPointerDown(ax::PointerEvent* event)
+bool MenuGameLayer::ccTouchBegan(ax::PointerEvent* event, ax::Event*)
 {
 	const Vec2 p = convertToNodeSpace(event->getLocation());
 	if (p.x > 50.f && p.distance(player->getPosition()) <= 30.f)

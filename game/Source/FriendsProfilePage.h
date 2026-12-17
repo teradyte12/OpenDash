@@ -23,7 +23,7 @@ class FriendsProfilePage : public PopupLayer
 {
 public:
 	static FriendsProfilePage* create(int type);
-	bool init(int type);
+	OD_HOOKABLE bool init(int type);
 
 	int type() const { return _type; }
 
@@ -59,9 +59,13 @@ private:
 	ax::Label* _totals = nullptr;
 	ax::Label* _errorMsg = nullptr;
 	ax::Node* _list = nullptr;
-	ax::Menu* _buttonMenu = nullptr;
+	// the back / refresh / tab menu is PopupLayer::_buttonMenu (m_buttonMenu)
 	LoadingCircle* _loading = nullptr;
 	GDTextInput* _search = nullptr;
 	std::vector<MenuItemSpriteExtra*> _tabButtons;
 	std::vector<ax::Node*> _tabNodes;   // the 0x6c4d0 nodes, in kTabTypes order
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/FriendsProfilePage.inc>
+#endif
 };

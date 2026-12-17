@@ -37,14 +37,10 @@ namespace
 		return level && GameStatsManager::hasCompletedLevel(level);
 	}
 
-	// GameStatsManager::hasCompletedMapPack (2.2081 0x1def90): the reward is claimed (kept in OpenDash's GameManager save)
-	std::string claimedKey(int packID)
-	{
-		return "gsm_mpack_" + std::to_string(packID);
-	}
+	// GameStatsManager::hasCompletedMapPack (0x2e2890): the reward is claimed
 	bool hasClaimedMapPack(int packID)
 	{
-		return GameManager::getInstance()->get<bool>(claimedKey(packID));
+		return GameStatsManager::hasCompletedMapPack(packID);
 	}
 
 	// GJMapPack::completedMaps (2.2081 0x170f90): levels of the pack the player has completed
@@ -99,7 +95,6 @@ ui::Widget* MapPackCell::create(const std::shared_ptr<GJMapPack>& packPtr, float
 
 	// "View" button (sizeMult 1.5), replaced by the claim button once every level is completed (onClaimReward 0xb28a0)
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
 	cell->addChild(menu, 3);
 	// ButtonSprite::create("View", 50, 0, 0.6, false, "bigFont.fnt", "GJ_button_01.png", 50) (2.209 0x14c230)
 	auto viewSpr = ButtonSprite::create("View", 50, 0, 0.6f, false, GameToolbox::getTextureString("bigFont.fnt"),
@@ -113,7 +108,8 @@ ui::Widget* MapPackCell::create(const std::shared_ptr<GJMapPack>& packPtr, float
 	});
 	view->setSizeMult(1.5f);
 	menu->addChild(view);
-	view->setPosition({viewX, rowY});
+	menu->setPosition({viewX, rowY});   // MapPackCell::loadFromMapPack 0x14d760: the menu sits on the button
+	view->setPosition(Vec2::zero);
 
 	// progress track (black at opacity 125, scale 0.6 x 0.8) at (W/2 - 14, H/2 - 2), z 3
 	const float trackX = w * 0.5f - 14.f, trackY = h * 0.5f - 2.f;
@@ -156,9 +152,11 @@ ui::Widget* MapPackCell::create(const std::shared_ptr<GJMapPack>& packPtr, float
 		view->setEnabled(false);
 		if (auto rewardSpr = Sprite::createWithSpriteFrameName("GJ_rewardBtn_001.png"))
 		{
-			auto reward = OnlineUI::item(rewardSpr, [packID = pack.packID, cell, facePos, view](Node* sender) {
-				// onClaimReward (0xb28a0): the claim is stored, the reward button goes and the completes mark shows
-				GameManager::getInstance()->set<bool>(claimedKey(packID), true);
+			auto reward = OnlineUI::item(rewardSpr, [packID = pack.packID, levelCount = (int)pack.levels.size(),
+													 packStars = pack.stars, packCoins = pack.coins, cell, facePos, view](Node* sender) {
+				// MapPackCell::onClaimReward (0x14e3f0): GameStatsManager::completedMapPack, the reward button goes and the
+				// completes mark shows
+				GameStatsManager::completedMapPack(packID, levelCount, packStars, packCoins);
 				GameManager::getInstance()->save();
 				sender->setVisible(false);
 				if (auto item = dynamic_cast<ax::MenuItem*>(sender)) item->setEnabled(false);
@@ -171,7 +169,7 @@ ui::Widget* MapPackCell::create(const std::shared_ptr<GJMapPack>& packPtr, float
 			});
 			reward->setSizeMult(1.5f);
 			menu->addChild(reward);
-			reward->setPosition({viewX, rowY});
+			reward->setPosition(Vec2::zero);
 		}
 	}
 

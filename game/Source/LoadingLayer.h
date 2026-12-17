@@ -21,16 +21,20 @@ private:
 	float _sliderGrooveHeight = 0.f;            // m_sliderGrooveHeight
 public:
 	const char* getSplash();                    // GD getLoadingString
-	static ax::Scene* scene();
-	static LoadingLayer* create();
-	bool init();
-	void loadAssets();
-	void assetLoaded(ax::Object*);
+	static ax::Scene* scene(bool refresh);           // 0x468f70
+	static LoadingLayer* create(bool refresh);
+	~LoadingLayer() override;
+	OD_HOOKABLE bool init(bool refresh);            // 0x469080
+	bool m_fromRefresh = false;                     // m_fromRefresh: a reload (GameManager::reloadAllStep5), not the boot
+	OD_HOOKABLE void loadAssets();   // 0x469940: one load step per call
+	void assetLoaded(ax::Object*);   // after the last step
 	void updateProgress(int progress);          // percent, 0..100
-
-	float m_nAssetsLoaded = 0;
-	float m_nTotalAssets = 0;
+	int m_loadStep = 0;                         // m_loadStep: the next load step (0..14)
 
 	ax::SpriteFrameCache* _sprFrameCache = nullptr;
 	ax::TextureCache* _textureCache = nullptr;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LoadingLayer.inc>
+#endif
 };

@@ -250,7 +250,7 @@ namespace
 			_scroll->setAnchorPoint(Vec2(0.f, 0.f));
 			_scroll->setThumbOffset(Vec2(2.f, 0.f));
 			_mainLayer->addChild(_scroll, 5);
-			_rows = _scroll->ensureOwnedContentNode();
+			_rows = _scroll->ownedContentNode();
 			auto* touch = PointerEventListener::create();
 			touch->onPointerDown = [this](PointerEvent* e) { _scroll->feedTouchBegan(e->getLocation()); return true; };
 			touch->onPointerMove = [this](PointerEvent* e) { _scroll->feedTouchMoved(e->getLocation()); };

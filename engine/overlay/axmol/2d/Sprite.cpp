@@ -387,7 +387,59 @@ Sprite::~Sprite()
     AX_SAFE_FREE(_trianglesIndex);
     AX_SAFE_RELEASE(_spriteFrame);
     AX_SAFE_RELEASE(_texture);
+#ifdef OD_GEODE_HOST
+    delete[] _odGdQuad;
+#endif
 }
+
+#ifdef OD_GEODE_HOST
+static void odToGd(const V3F_T2F_C4B& in, Sprite::OdGdVertex& out)
+{
+    out.vertices  = in.position;
+    out.colors    = in.color;
+    out.texCoords = in.texCoord;
+}
+
+Sprite::OdGdQuad& Sprite::odGdQuad()
+{
+    if (!_odGdQuad)
+        _odGdQuad = new OdGdQuad[2];
+    else
+        odGdQuadFlush();
+    odToGd(_quad.tl, _odGdQuad[0].tl);
+    odToGd(_quad.bl, _odGdQuad[0].bl);
+    odToGd(_quad.tr, _odGdQuad[0].tr);
+    odToGd(_quad.br, _odGdQuad[0].br);
+    _odGdQuad[1] = _odGdQuad[0];
+    return _odGdQuad[0];
+}
+
+void Sprite::odGdQuadFlush()
+{
+    if (!_odGdQuad)
+        return;
+    // (the quad modes draw _quad itself; a sliced or polygon sprite's triangles are not remade from it)
+    bool changed    = false;
+    auto backCorner = [&](const OdGdVertex& now, const OdGdVertex& made, V3F_T2F_C4B& out) {
+        if (memcmp(&now.vertices, &made.vertices, sizeof(now.vertices)) != 0)
+            out.position = now.vertices, changed = true;
+        if (memcmp(&now.colors, &made.colors, sizeof(now.colors)) != 0)
+            out.color = now.colors, changed = true;
+        if (memcmp(&now.texCoords, &made.texCoords, sizeof(now.texCoords)) != 0)
+            out.texCoord = now.texCoords, changed = true;
+    };
+    backCorner(_odGdQuad[0].tl, _odGdQuad[1].tl, _quad.tl);
+    backCorner(_odGdQuad[0].bl, _odGdQuad[1].bl, _quad.bl);
+    backCorner(_odGdQuad[0].tr, _odGdQuad[1].tr, _quad.tr);
+    backCorner(_odGdQuad[0].br, _odGdQuad[1].br, _quad.br);
+    _odGdQuad[1] = _odGdQuad[0];
+    if (!changed)
+        return;
+    if (_batchNode)
+        setDirty(true);
+    odBumpQuad();
+}
+#endif
 
 /*
  * Texture methods
@@ -442,16 +494,21 @@ void Sprite::odClearSharedProgramStates()
     odSharedPSMap().clear();
 }
 
-void Sprite::odUseSharedProgramState(uint32_t type)
+rhi::ProgramState* Sprite::odSharedProgramState(uint32_t type, Texture2D* texture)
 {
-    auto& e = odSharedPSMap()[{type, _texture}];
+    auto& e = odSharedPSMap()[{type, texture}];
     if (!e.ps)
     {
-        e.ps = ProgramStateRegistry::getInstance()->acquireProgramState(type, _texture->getSamplerFlags());   // (owned by the map)
-        e.tex = _texture;
+        e.ps = ProgramStateRegistry::getInstance()->acquireProgramState(type, texture->getSamplerFlags());   // (owned by the map)
+        e.tex = texture;
         AX_SAFE_RETAIN(e.tex);   // (a freed texture's address must not be reused under this key)
     }
-    setProgramState(e.ps, false);
+    return e.ps;
+}
+
+void Sprite::odUseSharedProgramState(uint32_t type)
+{
+    setProgramState(odSharedProgramState(type, _texture), false);
     _odSharedTex = _texture;
 }
 
@@ -1158,8 +1215,13 @@ void Sprite::updateTransform()
 }
 
 // draw
-void Sprite::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void Sprite::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
+#ifdef OD_GEODE_HOST
+    if (_odDontDraw)
+        return;
+    odGdQuadFlush();
+#endif
     if (_texture == nullptr || _texture->getRHITexture() == nullptr)
         return;
 
@@ -1459,7 +1521,7 @@ void Sprite::setVisible(bool bVisible)
     SET_DIRTY_RECURSIVELY();
 }
 
-void Sprite::setContentSize(const Vec2& size)
+void Sprite::setContentSize(const Size& size)
 {
     if (_stretchEnabled && (_renderMode == RenderMode::QUAD_BATCHNODE || _renderMode == RenderMode::POLYGON))
         AXLOGW("Sprite::setContentSize() doesn't stretch the sprite when using QUAD_BATCHNODE or POLYGON render modes");

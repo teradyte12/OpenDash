@@ -27,10 +27,4 @@ public:
 
 protected:
 	ax::MenuItem* hitTestItem(ax::PointerEvent* event, const ax::Camera* camera, ax::Vec3* outHitPoint) override;
-	// GD's CCScrollLayerExt takes touches without swallowing them (addTargetedDelegate(.., -128, false)): a press on a button in a
-	// scrolling list also drags it. A menu inside a widgets::ScrollLayer hands its press / drag / release to that list too.
-	bool onPointerDown(ax::PointerEvent* event) override;
-	void onPointerMove(ax::PointerEvent* event) override;
-	void onPointerUp(ax::PointerEvent* event) override;
-	void onPointerCancel(ax::PointerEvent* event) override;
 };

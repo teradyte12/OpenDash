@@ -3,6 +3,7 @@
 #include "LevelEditorLayer.h"
 #include "LoadingCircle.h"
 #include "PlayLayer.h"
+#include "axmol/2d/Menu.h"
 #include "axmol/2d/Transition.h"
 #include "axmol/base/Director.h"
 #include "axmol/base/Scheduler.h"
@@ -66,7 +67,7 @@ namespace
 	bool popupOpen(Scene* scene, const LayoutTag* tag)
 	{
 		for (auto* child : scene->getChildren())
-			if (dynamic_cast<Layer*>(child) && !dynamic_cast<LoadingCircle*>(child) && child->isVisible() &&
+			if (dynamic_cast<Layer*>(child) && !dynamic_cast<Menu*>(child) && !dynamic_cast<LoadingCircle*>(child) && child->isVisible() &&
 				std::find(tag->own.begin(), tag->own.end(), child) == tag->own.end())
 				return true;
 		return false;

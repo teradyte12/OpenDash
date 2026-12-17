@@ -198,8 +198,8 @@ bool ItemInfoPopup::init(int itemID, int unlockType)
 {
 	if (!PopupLayer::init())
 		return false;
-	_itemID = itemID;
-	_unlockType = unlockType;
+	m_itemID = itemID;
+	m_unlockType = static_cast<decltype(m_unlockType)>(unlockType);
 
 	const auto win = Director::getInstance()->getVisibleSize();
 	const float cx = win.width * 0.5f, cy = win.height * 0.5f;

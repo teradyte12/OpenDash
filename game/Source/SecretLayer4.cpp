@@ -79,7 +79,7 @@ bool SecretLayer4::init()
 		return false;
 
 	Director::getInstance()->getTextureCache()->addImage(GameToolbox::getTextureString("SecretSheet.png"));
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("SecretSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("SecretSheet.plist");
 
 	GameManager::getInstance()->fadeInMusic("secretLoop03.mp3");
 	_keypadEnabled = true;
@@ -102,7 +102,7 @@ bool SecretLayer4::init()
 		_basicMessageIndex = 30;
 	}
 
-	Sprite* background = Sprite::create("GJ_gradientBG.png");
+	Sprite* background = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	background->setAnchorPoint(Vec2(0.f, 0.f));
 	addChild(background, -3);
 	background->setScaleX((win.width + 10.f) / background->getTextureRect().size.width);

@@ -14,6 +14,7 @@
 #include "MenuItemSpriteExtra.h"
 #include "MusicDownloadManager.h"
 #include "OnlineUI.h"
+#include "PlayLayer.h"
 #include "axmol/2d/ActionInstant.h"
 #include "axmol/2d/ActionInterval.h"
 #include "axmol/2d/Label.h"
@@ -41,14 +42,41 @@ CustomSongWidget* CustomSongWidget::create(int songID, CustomSongDelegate* deleg
 										   bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect, bool showFavourite, bool unk209b)
 {
 	auto ret = new (std::nothrow) CustomSongWidget();
-	if (ret && ret->initGD(songID, delegate, showSongSelect, showPlayMusic, showDownload, isRobtopSong, hideBackground, isMusicLibrary, noSelect,
-						   showFavourite, unk209b))
+	SongInfo song = songObjectFor(songID);
+	if (ret && ret->init(&song, delegate, showSongSelect, showPlayMusic, showDownload, isRobtopSong, hideBackground, isMusicLibrary, noSelect,
+						 showFavourite, unk209b))
 	{
 		ret->autorelease();
 		return ret;
 	}
 	AX_SAFE_DELETE(ret);
 	return nullptr;
+}
+
+// 0x1692e0
+bool CustomSongWidget::init(SongInfo* songInfo, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic, bool showDownload,
+							bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect, bool showFavourite, bool unk209b)
+{
+	if (songInfo)
+		_songObject = *songInfo;
+	if (!_levelPage)
+	{
+		_hasSongObject = songInfo && songInfo->songID > 0;
+		return initGD(songInfo ? songInfo->songID : 0, delegate, showSongSelect, showPlayMusic, showDownload, isRobtopSong, hideBackground,
+					  isMusicLibrary, noSelect, showFavourite, unk209b);
+	}
+	// LevelInfoLayer's layout: the flags are stored as GD's init stores them (this layout does not read them); the object is
+	// the custom song, or the official track of a RobTop song
+	_hasSongObject = songInfo != nullptr;
+	_songDelegate = delegate;
+	_showSelect = showSongSelect && noSelect != 1;
+	_showPlay = showPlayMusic;
+	_showDownload = showDownload;
+	_library = isMusicLibrary;
+	_favourite = showFavourite && isMusicLibrary;
+	const int songID = songInfo && !isRobtopSong ? songInfo->songID : _songID;
+	const int officialID = songInfo && isRobtopSong ? songInfo->songID : _officialID;
+	return init(songID, officialID);
 }
 
 // init 0x1692e0
@@ -58,7 +86,6 @@ bool CustomSongWidget::initGD(int songID, CustomSongDelegate* delegate, bool sho
 	if (!Node::init())
 		return false;
 	_gd = true;
-	m_firstRun = false;
 	_songID = songID;
 	_songDelegate = delegate;
 	_showSelect = showSongSelect;
@@ -84,8 +111,7 @@ bool CustomSongWidget::initGD(int songID, CustomSongDelegate* delegate, bool sho
 	if (hideBackground)
 		bg->setVisible(false);
 
-	_menu = GDMenu::create();
-	_menu->setPosition(Vec2::zero);
+	_menu = GDMenu::create();   // CustomSongWidget::init 0x1692e0: m_buttonMenu stays at the centre
 	addChild(_menu);
 
 	_title = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), "Song Title");
@@ -115,7 +141,7 @@ bool CustomSongWidget::initGD(int songID, CustomSongDelegate* delegate, bool sho
 		_infoRequested = false;
 		MusicDownloadManager::getInstance()->stopDownload(_songID);
 	});
-	_deleteBtn = frameBtn("GJ_trashBtn_001.png", 0.8f, [this](Node*) { onDeleteGD2091(); });
+	_deleteBtn = frameBtn("GJ_trashBtn_001.png", 0.8f, [this](Node* sender) { onDelete(sender); });
 	if (noSelect == 1)
 		_deleteBtn->setTag(-999);
 	_selectBtn = frameBtn("GJ_selectSongBtn_001.png", btnScale, [this](Node*) { onSelect(); });
@@ -126,7 +152,21 @@ bool CustomSongWidget::initGD(int songID, CustomSongDelegate* delegate, bool sho
 										GameToolbox::getTextureString("GJ_button_01.png"), 25.f);
 	_moreBtn = MenuItemSpriteExtra::create(moreSpr, [this](Node*) { onMore(); });
 	_menu->addChild(_moreBtn);
-	// the info button (GJ_infoIcon 0.65, onInfo 0x16ae60) and the song usage button are created hidden; not ported
+	// m_infoBtn: GJ_infoIcon 0.65, size mult 1.2, hidden; its onInfo (0x16ae60) is not ported
+	auto infoSpr = Sprite::createWithSpriteFrameName("GJ_infoIcon_001.png");
+	infoSpr->setScale(0.65f);
+	_infoBtn = MenuItemSpriteExtra::create(infoSpr, [](Node*) {});
+	_infoBtn->setSizeMult(1.2f);
+	_menu->addChild(_infoBtn);
+	_infoBtn->setPosition(_menu->convertToNodeSpace(Vec2(w * 0.5f - 14.f, (h * 0.5f - 14.f) - 1.f)));
+	_infoBtn->setVisible(false);
+	// the song usage button: statInfoIcon 0.65, size mult 1.2, hidden; its popup (SongUsagePopup) is not ported
+	auto usageSpr = Sprite::createWithSpriteFrameName("statInfoIcon_001.png");
+	usageSpr->setScale(0.65f);
+	_usageBtn = MenuItemSpriteExtra::create(usageSpr, [](Node*) {});
+	_usageBtn->setSizeMult(1.2f);
+	_menu->addChild(_usageBtn);
+	_usageBtn->setVisible(false);
 	if (_library)
 	{
 		_moreBtn->setSizeMult(0.8f);
@@ -234,6 +274,7 @@ void CustomSongWidget::addListenerGD()
 		_getInfoBtn->setVisible(false);
 		if (_bgSpr) _bgSpr->setVisible(false);
 		_unknown = false;
+		adoptSongObject(&info);
 		updateSongInfo();
 		if (_infoRequested)
 		{
@@ -352,9 +393,11 @@ void CustomSongWidget::updateSongInfoGD2091()
 {
 	positionInfoObjectsGD();
 	auto mdm = MusicDownloadManager::getInstance();
-	const SongInfo* info = _songID > 0 && !_isRobtopSong ? mdm->getSongInfoObject(_songID) : nullptr;
+	// the stored info becomes the song object; the labels show the object
+	const SongInfo* info = _songID > 0 && !_isRobtopSong ? adoptSongObject(mdm->getSongInfoObject(_songID)) : nullptr;
 	const bool hasObject = _songID > 0;   // SongInfoObject::create always gives one ("Unknown" when not stored)
-	const std::string name = info ? info->songName : (_unknown && _waitingForInfo ? "Loading" : "Unknown");
+	const std::string name = info ? info->songName
+								  : (_unknown && _waitingForInfo ? "Loading" : (_hasSongObject && _songObject.unloaded ? _songObject.songName : "Unknown"));
 	const std::string artistName = info ? info->artistName : "";
 	const int extra = info && !info->extraArtists.empty() ? info->getExtraArtistCount() : 0;
 	if (hasObject && _library)
@@ -382,10 +425,10 @@ void CustomSongWidget::updateSongInfoGD2091()
 			_songIDLabel->setString(_unknown ? fmt::format("SongID: {}", _songID) : fmt::sprintf("SongID: %i  Size: %.02fMB", _songID, info ? info->fileSize : 0.f));
 			if (info && info->bpm > 0)
 			{
-				// (m_lengthMod is 0 here: "BPM: %i")
 				_error->setColor({0, 255, 0});
 				_error->setScale(0.4f);
-				_error->setString(fmt::format("BPM: {}", info->bpm));
+				if (_lengthMod <= 0.f || _lengthMod == 1.f) _error->setString(fmt::sprintf("BPM: %i", info->bpm));
+				else _error->setString(fmt::sprintf("BPM: %i (%i)", info->bpm, (int)std::roundf((float)info->bpm * _lengthMod)));
 				showErrorGD(false);
 			}
 		}
@@ -572,7 +615,11 @@ void CustomSongWidget::updatePlaybackBtn()
 {
 	if (!_gd || !_playBtn || _songID <= 0)
 		return;
-	setFrame(_playBtn, bgmusic::isPlaying(MusicDownloadManager::getInstance()->pathForSong(_songID)) ? "GJ_stopMusicBtn_001.png" : "GJ_playMusicBtn_001.png");
+	// FMODAudioEngine::isMusicPlaying(path) 0x62b10: the menu music, or a layer's music 0 (the editor's song preview)
+	const std::string path = MusicDownloadManager::getInstance()->pathForSong(_songID);
+	PlayLayer* pl = PlayLayer::getInstance();
+	const bool playing = bgmusic::isPlaying(path) || (pl && pl->_fa.isMusicPlaying(path));
+	setFrame(_playBtn, playing ? "GJ_stopMusicBtn_001.png" : "GJ_playMusicBtn_001.png");
 }
 
 // 0x16b7e0: the favourite heart toggles the song in MDLM_005
@@ -636,7 +683,8 @@ void CustomSongWidget::getSongInfoIfUnloaded()
 {
 	if (!_gd || !_unknown)
 		return;
-	_waitingForInfo = true;   // (the object's name becomes "Loading")
+	_waitingForInfo = true;
+	_songObject.songName = "Loading";
 	updateSongInfo();
 	onGetSongInfoGD();
 }
@@ -647,6 +695,8 @@ void CustomSongWidget::updateSongObject(int songID)
 	_error->setVisible(false);
 	if (_bgSpr) _bgSpr->setVisible(false);
 	_songID = songID;
+	_songObject = songObjectFor(songID);
+	_hasSongObject = songID > 0;
 	_waitingForInfo = false;
 	_infoRequested = false;
 	_unknown = songID > 0 && MusicDownloadManager::getInstance()->getSongInfoObject(songID) == nullptr;

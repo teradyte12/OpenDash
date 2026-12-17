@@ -1,4 +1,4 @@
-// OpenDash side of tools/scene_compare.py (GD side: tools/gdcapture job "scene"): a script of real touches on a frame clock; "snap" dumps the visible sprites / labels as JSON like GD's.
+// Scene script: a script of real touches on a frame clock; "snap" dumps the visible sprites / labels as JSON like GD's.
 // Env: OPENDASH_SMOKE=ui:scene OPENDASH_SCENE_SCRIPT=<file> OPENDASH_SCENE_OUT=<dir> [OPENDASH_SCENE_SHOTS=1]. Commands: editor <level file> | wait <frames> | tap <x> <y> (design units, bottom-left) | drag x0 y0 x1 y1 (8 frames) | tapf <frame.png> | taptext <label> | snap <name>. A miss goes to <out>/errors.txt; exits at the end, never saves.
 #include <algorithm>
 #include <atomic>
@@ -14,7 +14,9 @@
 #include <typeinfo>
 #include <vector>
 #include <fmt/format.h>
+#include "MenuLayer.h"
 #include "axmol/2d/Label.h"
+#include "axmol/2d/Layer.h"
 #include "axmol/2d/Sprite.h"
 #include "axmol/2d/SpriteFrameCache.h"
 #include "axmol/base/Director.h"
@@ -85,10 +87,11 @@ namespace
 		for (auto& c : cls) c = (char)std::tolower((unsigned char)c);
 		auto* spr = dynamic_cast<Sprite*>(n);
 		auto* lab = dynamic_cast<Label*>(n);
+		auto* lc = dynamic_cast<LayerColor*>(n);   // (a quad of the white texture's 2 x 2 point rect)
 		const bool s9 = cls.find("scale9") != std::string::npos;
 		// (an object's root collapsed to zero area draws nothing: GD's m_bDontDraw)
 		if (spr && !s9 && (spr->getTextureRect().size.width <= 0.f || spr->getTextureRect().size.height <= 0.f)) spr = nullptr;
-		if (spr || lab || s9)
+		if (spr || lab || s9 || lc)
 		{
 			const Size cs = n->getContentSize();
 			float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
@@ -101,9 +104,10 @@ namespace
 			std::string key;
 			if (lab) key = "text:" + std::string(lab->getString());
 			else if (s9) key = "scale9";
+			else if (lc) key = fmt::format("sheet:{}:0:0", lc->odTexture()->getPath());
 			else if (spr->getTexture())
 			{
-				// (tools/scene_compare.py names it from the sheet's plist: axmol keeps frames by hash)
+				// (texture + rect origin: the frame's name comes from the sheet's plist, axmol keeps frames by hash)
 				const Rect r = spr->getTextureRect();
 				const float k = Director::getInstance()->getContentScaleFactor();
 				key = fmt::format("sheet:{}:{}:{}", spr->getTexture()->getPath(), (int)std::lround(r.origin.x * k), (int)std::lround(r.origin.y * k));
@@ -140,7 +144,7 @@ namespace
 		ss << in.rdbuf();
 		auto* level = GJGameLevel::createWithMinimumData("Scene", "You", 0);
 		level->_levelType = 2;
-		level->_version = 1;   // (GJGameLevel::create in the capture mod)
+		level->_version = 1;   // (GJGameLevel::create)
 		level->_levelString = ss.str();
 		GameManager::getInstance()->_sceneEnum = 3;
 		Director::getInstance()->replaceScene(LevelEditorLayer::scene(level));
@@ -170,6 +174,8 @@ namespace
 			const auto& a = r.steps[r.pc++];
 			auto num = [&](size_t i) { return (float)std::atof(a[i].c_str()); };
 			if (a[0] == "editor") { openEditor(r.script.parent_path() / a[1]); return; }
+			// menu: the main menu, as after the loading screen
+			if (a[0] == "menu") { Director::getInstance()->replaceScene(MenuLayer::scene()); return; }
 			if (a[0] == "wait") { r.wait = std::atoi(a[1].c_str()); return; }
 			if (a[0] == "tap") { touch(0, Vec2(num(1), num(2))); r.upNext = true; return; }
 			if (a[0] == "tapf" || a[0] == "taptext")
@@ -278,7 +284,7 @@ OD_SMOKE_UI(scene)
 		for (std::string w; ss >> w;) a.push_back(w);
 		if (!a.empty() && a[0][0] != '#') r.steps.push_back(a);
 	}
-	// the game variables of the GD capture (tools/scene_compare.py, from a copy of its save)
+	// the game variables of the GD capture (a copy of its save)
 	if (const char* gv = odGetenv("OPENDASH_SCENE_GV"))
 	{
 		std::ifstream vars(gv);

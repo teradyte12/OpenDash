@@ -7,6 +7,7 @@
 #include <cmath>
 #include <algorithm>
 #include "log.h"
+#include <fmt/printf.h>
 
 bool _showDebugImgui = false;   // the ImGui debug windows (Cocos Explorer, PlayLayer Debug): F in a level
 
@@ -234,4 +235,38 @@ Color32 GameToolbox::colorForIdx(int col)
 	};
 	if (col < 0 || col > 106) return Color32(255, 255, 255);
 	return kPalette[col];
+}
+
+// GameToolbox::getTimeString (2.2091 0x6ff30); r8 keeps the seconds for "%imin %02dsec" (0x6ffd3)
+std::string GameToolbox::getTimeString(int seconds, bool shortForm)
+{
+	const float s = (float)seconds;
+	const int d = (int)std::floor(s / 86400.f);
+	float rest = s - (float)d * 86400.f;
+	const int h = (int)std::floor(rest / 3600.f);
+	rest -= (float)(h * 3600);
+	const int m = (int)std::floor(rest / 60.f);
+	const int sec = (int)(rest - (float)(m * 60));
+	if (m + h + d < 1) return fmt::format("{}sec", sec);
+	if (h + d < 1) return shortForm ? fmt::format("{}min", m) : fmt::format("{}min {:02d}sec", m, sec);
+	if (d < 1) return fmt::format("{}h {}min", h, m);
+	return fmt::format("{}days {}h", d, h);
+}
+
+std::string GameToolbox::intToShortString(int value, bool decimal)
+{
+	std::string out;
+	if (value < 0)
+	{
+		out = "-";
+		value = -value;
+	}
+	if (value < 1000)
+		return out + std::to_string(value);
+	const float v = (float)value;
+	if (value < 1000000 && (value < 10000 || decimal))
+		return out + fmt::sprintf("%g", (double)(std::floor(v / 100.f) / 10.f)) + "K";
+	if (value < 1000000)
+		return out + fmt::sprintf("%g", (double)std::floor(v / 1000.f)) + "K";
+	return out + fmt::sprintf("%g", (double)(std::floor(v / 100000.f) / 10.f)) + "M";
 }

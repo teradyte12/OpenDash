@@ -157,6 +157,67 @@ const SFXInfo* MusicDownloadManager::getSFXObject(int id) const
 	return it == _sfxLibrary.end() ? nullptr : &it->second;
 }
 
+const SFXInfo* MusicDownloadManager::getSFXFolderObjectForID(int id) const
+{
+	const SFXInfo* obj = getSFXObject(id);
+	if (!obj)
+		return nullptr;
+	if (obj->folder)
+		return obj;
+	const SFXInfo* parent = getSFXObject(obj->folderID);
+	return parent && parent->folder ? parent : nullptr;
+}
+
+int MusicDownloadManager::sfxDownloadProgress(int sfxID) const
+{
+	auto it = _sfxProgress.find(sfxID);
+	return it == _sfxProgress.end() ? -1 : it->second;
+}
+
+// MDLM_006 holds the pairs flat (sfxID, customID, ...); MDLM_008 the use counts flat (sfxID, count, ...)
+void MusicDownloadManager::addRecentSFX(int sfxID, int customID)
+{
+	if (sfxID <= 0)
+		return;
+	if (customID < 0)
+		customID = 0;
+	auto recent = recentSFX();
+	std::erase(recent, std::make_pair(sfxID, customID));
+	recent.insert(recent.begin(), {sfxID, customID});
+	if (recent.size() > 30)
+		recent.resize(30);
+	auto& list = savedList("MDLM_006");
+	list.clear();
+	for (const auto& [id, custom] : recent)
+	{
+		list.push_back(id);
+		list.push_back(custom);
+	}
+	auto& counts = savedList("MDLM_008");
+	bool found = false;
+	for (size_t i = 0; i + 1 < counts.size(); i += 2)
+		if (counts[i] == sfxID)
+		{
+			counts[i + 1]++;
+			found = true;
+			break;
+		}
+	if (!found)
+	{
+		counts.push_back(sfxID);
+		counts.push_back(1);
+	}
+	saveStateSoon();
+}
+
+std::vector<std::pair<int, int>> MusicDownloadManager::recentSFX()
+{
+	const auto& list = savedList("MDLM_006");
+	std::vector<std::pair<int, int>> out;
+	for (size_t i = 0; i + 1 < list.size(); i += 2) out.emplace_back(list[i], list[i + 1]);
+	return out;
+}
+
 // --- delegates ---
 
 void MusicDownloadManager::musicActionFinished(int action)
@@ -408,6 +469,7 @@ void MusicDownloadManager::parseSFXLibrary()
 	if (!rows.empty())
 	{
 		_sfxLibrary.clear();
+		_sfxFileOrder.clear();
 		_sfxCredits.clear();
 		_sfxLibraryLoaded = true;
 		_sfxCount = 0;
@@ -434,6 +496,7 @@ void MusicDownloadManager::parseSFXLibrary()
 			_sfxCount++;
 		}
 		const int id = s.id, parent = s.folderID;
+		if (!_sfxLibrary.contains(id)) _sfxFileOrder.push_back(id);
 		_sfxLibrary[id] = std::move(s);
 		if (parent > 0)
 			if (auto it = _sfxLibrary.find(parent); it != _sfxLibrary.end() && it->second.folder) it->second.children.push_back(id);
@@ -478,6 +541,9 @@ void MusicDownloadManager::loadState()
 			if (v.is_array())
 				for (auto& n : v)
 					if (n.is_number_integer()) _savedLists[key].push_back(n.get<int>());
+	if (auto strings = j.find("strings"); strings != j.end() && strings->is_object())
+		for (auto& [key, v] : strings->items())
+			if (v.is_string()) _savedStrings[key] = v.get<std::string>();
 }
 
 std::set<int>& MusicDownloadManager::savedSet(const std::string& key)
@@ -492,6 +558,12 @@ std::vector<int>& MusicDownloadManager::savedList(const std::string& key)
 	return _savedLists[key];
 }
 
+std::string& MusicDownloadManager::savedString(const std::string& key)
+{
+	loadState();
+	return _savedStrings[key];
+}
+
 void MusicDownloadManager::saveStateSoon()
 {
 	loadState();
@@ -503,6 +575,8 @@ void MusicDownloadManager::saveStateSoon()
 		nlohmann::json sets = nlohmann::json::object(), lists = nlohmann::json::object();
 		for (const auto& [key, v] : _savedSets) sets[key] = std::vector<int>(v.begin(), v.end());
 		for (const auto& [key, v] : _savedLists) lists[key] = v;
-		GameToolbox::writeSaveFile(statePath(), nlohmann::json{{"sets", sets}, {"lists", lists}}.dump());
+		nlohmann::json strings = nlohmann::json::object();
+		for (const auto& [key, v] : _savedStrings) strings[key] = v;
+		GameToolbox::writeSaveFile(statePath(), nlohmann::json{{"sets", sets}, {"lists", lists}, {"strings", strings}}.dump());
 	});
 }

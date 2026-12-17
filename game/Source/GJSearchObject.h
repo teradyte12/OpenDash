@@ -30,6 +30,7 @@ enum SearchType {
 	kGJSearchTypeWeeklySafe = 22,
 	kGJSearchTypeEventSafe = 23,
 	kGJSearchTypeSent = 27,
+	kGJSearchTypeHyped = 31,
 	kGJSearchTypeType32 = 32,
 	kGJSearchTypeType33 = 33,
 	kGJSearchTypeType34 = 34,
@@ -38,8 +39,8 @@ enum SearchType {
 	kGJSearchTypeFavouriteLevels = 100
 };
 
-// GJSearchObject (init gd-ida-decomp.cpp:275667-275718; create(type) :276032 = query "", diff/len "-",
-// everything else 0). Field comments are the IDA byte offsets.
+// GJSearchObject (init :275667-275718; create(type) :276032 = query "", diff/len "-",
+// everything else 0). Field comments are the 2.206 byte offsets.
 class GJSearchObject : public ax::Object {
 public:
 	SearchType _screenID = kGJSearchTypeSearch;   // +264
@@ -78,9 +79,14 @@ public:
 	static GJSearchObject* create(SearchType type, std::string_view query);
 	GJSearchObject* clone() const;
 
-	// GJSearchObject::getKey 0x270180 -> getSearchKey 0x270440: the cache key of one page of results
-	std::string getKey() const;
+	// GJSearchObject::getKey 0x270180 -> getSearchKey 0x270440: the cache key of one page of results, an autoreleased
+	// string's (GD: CCString::createWithFormat(...)->getCString()), valid until the autorelease pool is drained
+	const char* getKey();
 	// GameLevelManager::getDifficultyStr / getLengthStr (:268xxx)
 	static std::string getDifficultyStr(bool na, bool easy, bool normal, bool hard, bool harder, bool insane, bool demon, bool autoLvl);
 	static std::string getLengthStr(bool tiny, bool shrt, bool medium, bool lng, bool xl, bool plat);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJSearchObject.inc>
+#endif
 };

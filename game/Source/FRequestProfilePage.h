@@ -24,7 +24,8 @@ class FRequestProfilePage : public PopupLayer
 {
 public:
 	static FRequestProfilePage* create(int tab);
-	bool init(int tab);
+	// FRequestProfilePage::init (2.2091 0x20f420): sent = tab 1, else tab 0 (tab 2 when create() asked for it)
+	OD_HOOKABLE bool init(bool sent);
 
 	int tab() const { return _tab; }
 
@@ -55,6 +56,8 @@ private:
 	void untoggleAll();
 
 	int _tab = 0;
+	int _createTab = 0;   // the tab create() was given
+	bool initTab(int tab);
 	int _page = 0;
 	int _total = 0;
 	int _offset = 0;
@@ -74,4 +77,8 @@ private:
 	MenuItemSpriteExtra* _nextBtn = nullptr;
 	std::vector<MenuItemSpriteExtra*> _tabButtons;
 	std::vector<ax::Node*> _tabNodes;   // +0x358: the 0x6c4d0 nodes of the three tabs
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/FRequestProfilePage.inc>
+#endif
 };

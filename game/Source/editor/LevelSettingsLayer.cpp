@@ -1,5 +1,6 @@
 // GD 2.2091's LevelSettingsLayer and its submenus - see LevelSettingsLayer.h
 #include "LevelSettingsLayer.h"
+#include "SongSelectNode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,7 @@
 #include "MenuItemSpriteExtra.h"
 #include "MenuItemToggler.h"
 #include "SetupTriggerPopup.h"
+#include "SongSelectNode.h"
 #include "GameToolbox/getTextureString.h"
 #include "fmt/format.h"
 
@@ -550,7 +552,8 @@ namespace
 		void makeWidget(int songID)
 		{
 			if (_widget) _widget->removeFromParent();
-			_widget = CustomSongWidget::create(songID, 0);
+			// CustomSongLayer::init (0x16487a): GD's flags (1,1,1,0,0,0,0,0,0)
+			_widget = CustomSongWidget::create(songID, 0, nullptr, true, true, true, false, false);
 			_mainLayer->addChild(_widget, 2);
 			_widget->setPosition(Vec2(_cx, _widgetY));
 		}
@@ -588,152 +591,6 @@ namespace
 		CustomSongWidget* _widget = nullptr;
 		int _songID = 0;
 		float _cx = 0.f, _widgetY = 0.f;
-	};
-
-	// SongSelectNode 0x167d80: official track browser / the custom song
-	class SongSelectNode : public Node
-	{
-	public:
-		static SongSelectNode* create(int songID, bool custom, Vec2 pos, Node* layer, GDMenu* menu)
-		{
-			auto* r = new SongSelectNode();
-			r->autorelease();
-			r->init(songID, custom, pos, layer, menu);
-			return r;
-		}
-		int _songID = 0;           // +0x158
-		bool _custom = false;      // +0x15c
-		bool _changed = false;     // +0x15d
-
-	private:
-		void init(int songID, bool custom, Vec2 pos, Node* layer, GDMenu* menu)
-		{
-			Node::init();
-			_songID = songID;
-			_custom = custom;
-			addLabel(layer, "Select Song:", "goldFont.fnt", 0.8f, pos + Vec2(-65.f, 60.f));
-			const float y = pos.y + 60.f;
-			auto box = ui::Scale9Sprite::create(font("square02_001.png"), ax::Rect(0.f, 0.f, 80.f, 80.f));
-			box->setOpacity(0x4b);
-			box->setContentSize({300.f, 90.f});
-			layer->addChild(box, -1);
-			box->setPosition(Vec2(pos.x, y - 58.f));
-			_label = Label::createWithBMFont(font("bigFont.fnt"), " ");
-			layer->addChild(_label);
-			_label->setPosition(box->getPosition());
-			_official.push_back(_label);
-			if (!_custom) updateAudioLabel();
-			const float fy = _label->getPosition().y;
-			auto arrow = [&](const char* frame, float dx, int delta) {
-				auto s = Sprite::createWithSpriteFrameName(frame);
-				s->setScale(1.2f);
-				auto b = MenuItemSpriteExtra::create(s, [this, delta](Node*) { step(delta); });
-				fitItemToScaledSprite(b);
-				menu->addChild(b);
-				_official.push_back(b);
-				b->setPosition(menu->convertToNodeSpace(Vec2(pos.x + dx, fy)));
-				b->setSizeMult(2.f);
-			};
-			arrow("edit_leftBtn_001.png", -120.f, -1);
-			arrow("edit_rightBtn_001.png", 120.f, 1);
-			auto modeButton = [&](const char* text, int tag) {
-				auto s = textButton(text, 40, 0.4f, false, "bigFont.fnt", "GJ_button_01.png", 20.f);
-				auto b = MenuItemSpriteExtra::create(s, [this, tag](Node*) { onSongMode(tag); });
-				b->setSizeMult(1.1f);
-				menu->addChild(b);
-				b->setTag(tag);
-				return std::pair{b, s};
-			};
-			auto [normal, normalS] = modeButton("Normal", 1);
-			auto [customB, customS] = modeButton("Custom", 2);
-			_normal = normalS;
-			_customS = customS;
-			normal->setPosition(menu->convertToNodeSpace(Vec2(pos.x + 40.f, y - 1.f)));
-			customB->setPosition(normal->getPosition() + Vec2(62.f, 0.f));
-			auto select = textButton("Select Custom song", 140, 0.8f, true, "bigFont.fnt", "GJ_button_04.png", 30.f);
-			_selectItem = MenuItemSpriteExtra::create(select, [this](Node*) { onOpenCustomSong(); });
-			menu->addChild(_selectItem);
-			_selectItem->setPosition(menu->convertToNodeSpace(box->getPosition()));
-			_changeItem = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_changeSongBtn_001.png"), [this](Node*) { onOpenCustomSong(); });
-			menu->addChild(_changeItem);
-			_changeItem->setPosition(menu->convertToNodeSpace(box->getPosition() + Vec2(127.f, -20.f)));
-			_widgetLayer = layer;
-			_box = box;
-			_pos = pos;
-			onSongMode(_custom ? 2 : 1);
-		}
-		// onOpenCustomSong 0x168b30: the Terms of Use once (gv 0016), then showCustomSongSelect 0x168c00
-		void onOpenCustomSong()
-		{
-			if (!GameManager::getInstance()->getGameVariable("0016"))
-			{
-				CustomSongWidget::showTOS([this] { showCustomSongSelect(); });
-				return;
-			}
-			showCustomSongSelect();
-		}
-		void showCustomSongSelect()
-		{
-			CustomSongLayer::create(_songID, [this](int id) {   // songIDChanged 0x168e20
-				_changed = true;
-				_songID = id;
-			}, [this] { onSongMode(_custom ? 2 : 1); })->show();   // customSongLayerClosed 0x168df0
-		}
-		// updateWidgetVisibility 0x168aa0, the widget made for the current song
-		void updateWidgetVisibility()
-		{
-			if (_widget) _widget->removeFromParent();
-			_widget = nullptr;
-			const int song = _custom ? _songID : 0;
-			if (song != 0)
-			{
-				_widget = CustomSongWidget::create(song, 0);
-				_widgetLayer->addChild(_widget, 2);
-				_widget->setPosition(_box->getPosition());
-			}
-			_selectItem->setVisible(_custom && song == 0);
-			_changeItem->setVisible(_custom && song != 0);
-		}
-		// updateAudioLabel 0x1686f0: "%02d: %s", width 200 at 0.8
-		void updateAudioLabel()
-		{
-			_label->setString(fmt::format("{:02}: {}", _songID + 1, LevelTools::getAudioTitle(_songID)));
-			const float w = _label->getContentSize().width;
-			_label->setScale(200.f / w <= 0.8f ? 200.f / w : 0.8f);
-		}
-		// audioNext / audioPrevious (0x1687e0 / 0x168820)
-		void step(int delta)
-		{
-			_songID = std::max(0, _songID + delta);
-			_changed = true;
-			updateAudioLabel();
-		}
-		// onSongMode 0x168880
-		void onSongMode(int mode)
-		{
-			const bool custom = mode == 2;
-			if (_custom != custom)
-			{
-				_custom = custom;
-				_songID = 0;
-				_changed = true;
-				if (mode != 2) updateAudioLabel();
-			}
-			_normal->updateBGImage(font(custom ? "GJ_button_04.png" : "GJ_button_01.png"));
-			_customS->updateBGImage(font(custom ? "GJ_button_01.png" : "GJ_button_04.png"));
-			for (Node* n : _official) n->setVisible(!custom);
-			updateWidgetVisibility();
-		}
-		MenuItemSpriteExtra* _selectItem = nullptr;   // +0x190
-		MenuItemSpriteExtra* _changeItem = nullptr;   // +0x198
-		CustomSongWidget* _widget = nullptr;          // +0x1a0
-		Node* _widgetLayer = nullptr;
-		Label* _label = nullptr;                // +0x160
-		std::vector<Node*> _official;           // +0x170
-		ButtonSprite* _normal = nullptr;        // +0x180's sprite
-		ButtonSprite* _customS = nullptr;       // +0x188's sprite
-		Node* _box = nullptr;
-		Vec2 _pos;
 	};
 
 	// LevelSettingsLayer 0x457b10
@@ -868,7 +725,7 @@ namespace
 			{
 				GJGameLevel* level = editor->getLevel();
 				const bool custom = level->_songID != 0;
-				_song = SongSelectNode::create(custom ? level->_songID : level->_officialSongID, custom, Vec2(cx, cy - 67.f), _mainLayer, menu);
+				_song = SongSelectNode::create(custom ? level->_songID : level->_officialSongID, custom, s, 0, Vec2(cx, cy - 67.f), _mainLayer, menu, false);
 				_mainLayer->addChild(_song, 5);
 			}
 			const float lx = cx - 185.f, ty = cy + 135.f;
@@ -1085,6 +942,11 @@ void updateColorChannelSprite(ColorChannelSprite* s, GDLevelSettings& settings, 
 	Color32 color(rgb[0], rgb[1], rgb[2], 255);
 	if (copy != 0 && !copyOpacity) color = Color32(166, 166, 166, 255);   // 0x70345c
 	s->setColor(color);
+}
+
+void showCustomSongLayer(int songID, std::function<void(int)> changed, std::function<void()> closed)
+{
+	CustomSongLayer::create(songID, std::move(changed), std::move(closed))->show();
 }
 
 void showLevelSettings(LevelEditorLayer* editor) { LevelSettingsLayer::create(editor, editor->_gdSettings.get())->show(); }

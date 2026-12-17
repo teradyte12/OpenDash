@@ -44,4 +44,8 @@ private:
 	GDTextInput* _input = nullptr;
 	std::function<void(ThreadDescPopup*, const std::string&)> _onSave;
 	bool _closed = false;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ThreadDescPopup.inc>
+#endif
 };

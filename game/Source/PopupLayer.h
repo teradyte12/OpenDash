@@ -23,18 +23,28 @@ public:
 	ax::Node* _scene = nullptr;
 	// the rest of FLAlertLayer's fields
 	ax::Menu* _buttonMenu = nullptr;   // m_buttonMenu
-	int _shade = 150;                  // the alpha of FLAlertLayer::init (show fades to it)
 	bool _noElasticity = false;        // m_noElasticity (+0x24c): Fast Menu - show() skips the scale-in and fade
 	int _zOrder = 0;                   // m_ZOrder
 	void* _alertProtocol = nullptr;    // m_alertProtocol (an FLAlertLayerProtocol*)
 
-	virtual void setup() {};
+	virtual void setupPopupContent() {};
 	
 	bool init();
-	void keyBackClicked();
+	OD_HOOKABLE void keyBackClicked();
 
-	virtual void show(Transitions = kScaleUp);
+	// show()'s scale-in: ScaleTo duration and CCEaseElasticOut period (FLAlertLayer::show 0x5b8a0: 0.5 / 0.6; ProfilePage::show
+	// 0x559380 sets 0.3 / 1.6)
+	float _showDuration = 0.5f;
+	float _showPeriod = 0.6f;
+
+	// FLAlertLayer::show (0x5b8a0), GD's no-argument virtual: mods override it; the base runs show(kScaleUp)
+	virtual void show();
+	virtual void show(Transitions);
 	virtual void close();
 	// Escape / back: close by default; AlertLayer runs button 1 (FLAlertLayer::keyBackClicked, :40970)
 	virtual void onKeyBack() { close(); }
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/FLAlertLayer.inc>
+#endif
 };

@@ -54,6 +54,7 @@ MessagesProfilePage::~MessagesProfilePage()
 
 // MessagesProfilePage::init (0x475940): 440 x 290 GJ_square01 panel, title, page info, back, sent toggle,
 // select-all / delete, page arrows, update, the list.
+// children in GD's order (init 0x475940)
 bool MessagesProfilePage::init(bool sent)
 {
 	if (!PopupLayer::init())
@@ -80,19 +81,8 @@ bool MessagesProfilePage::init(bool sent)
 	_pageInfo->setPosition({cx + 210.f, cy + 125.f});
 	_mainLayer->addChild(_pageInfo, 20);
 
-	_errorMsg = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), "Something went wrong...");
-	_errorMsg->setScale(0.6f);
-	_errorMsg->setPosition({cx, cy});
-	_errorMsg->setVisible(false);
-	_mainLayer->addChild(_errorMsg, 10);
-
-	_loading = LoadingCircle::create();
-	_loading->setPosition({cx, cy});
-	_loading->setVisible(false);   // 2.209 init: hidden until loadPage shows it
-	_mainLayer->addChild(_loading, 10);
-
 	_buttonMenu = GDMenu::create();
-	_buttonMenu->setPosition(Vec2::zero);
+	_buttonMenu->setPosition({cx - 210.f, cy + 135.f});   // init 0x475940: the menu sits on the back button
 	_mainLayer->addChild(_buttonMenu, 10);
 
 	// back (GJ_backBtn, sizeMult 1.6) at (cx - 210, cy + 135)
@@ -100,7 +90,12 @@ bool MessagesProfilePage::init(bool sent)
 		[this](Node* s) { onClose(s); });
 	backBtn->setSizeMult(1.6f);
 	_buttonMenu->addChild(backBtn);
-	backBtn->setPosition(_buttonMenu->convertToNodeSpace({cx - 210.f, cy + 135.f}));
+	backBtn->setPosition(Vec2::zero);
+
+	_loading = LoadingCircle::create();
+	_loading->setPosition({cx, cy});
+	_loading->setVisible(false);   // 2.209 init: hidden until loadPage shows it
+	_mainLayer->addChild(_loading, 10);
 
 	// the other box: accountBtn_messagessent at (cx + 210, cy + 135) (inbox only)
 	if (!_sent)
@@ -130,13 +125,11 @@ bool MessagesProfilePage::init(bool sent)
 	_buttonMenu->addChild(_deleteBtn);
 	_deleteBtn->setPosition(_buttonMenu->convertToNodeSpace({cx - 136.f, cy - 124.f}));
 
-	// update (GJ_updateBtn, sizeMult 1.5) at (cx + 210, cy - 134); hidden until the messages are shown (2.209)
-	_updateBtn = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_updateBtn_001.png"),
-		[this](Node* s) { onUpdate(s); });
-	_updateBtn->setSizeMult(1.5f);
-	_buttonMenu->addChild(_updateBtn);
-	_updateBtn->setPosition(_buttonMenu->convertToNodeSpace({cx + 210.f, cy - 134.f}));
-	_updateBtn->setVisible(false);
+	_errorMsg = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), "Something went wrong...");
+	_errorMsg->setScale(0.6f);
+	_errorMsg->setPosition({cx, cy});
+	_errorMsg->setVisible(false);
+	_mainLayer->addChild(_errorMsg, 10);
 
 	// page arrows (GJ_arrow_01_001, 0.8; the next one flipped) at cx -/+ 195
 	auto prevSpr = Sprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
@@ -153,6 +146,14 @@ bool MessagesProfilePage::init(bool sent)
 	_nextBtn->setSizeMult(2.0f);
 	_buttonMenu->addChild(_nextBtn);
 	_nextBtn->setPosition(_buttonMenu->convertToNodeSpace({cx + 195.f, cy}));
+
+	// update (GJ_updateBtn, sizeMult 1.5) at (cx + 210, cy - 134); hidden until the messages are shown (2.209)
+	_updateBtn = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_updateBtn_001.png"),
+		[this](Node* s) { onUpdate(s); });
+	_updateBtn->setSizeMult(1.5f);
+	_buttonMenu->addChild(_updateBtn);
+	_updateBtn->setPosition(_buttonMenu->convertToNodeSpace({cx + 210.f, cy - 134.f}));
+	_updateBtn->setVisible(false);
 
 	_prevBtn->setVisible(false);
 	_nextBtn->setVisible(false);

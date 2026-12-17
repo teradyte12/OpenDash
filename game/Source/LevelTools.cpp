@@ -1,9 +1,10 @@
 #include "LevelTools.h"
 #include "LocalLevelManager.h"
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/CCArray.hpp"   // GD's CCArray (m_localLevels, m_localLists)
+#endif
 #include "axmol/platform/FileUtils.h"
 #include "external/json.hpp"
-#include "jukebox/JBHooks.h"
-#include "jukebox/NongManager.h"
 #include "GJGameLevel.h"
 #include "axmol/base/base64.h"
 #include "external/constants.h"
@@ -20,7 +21,7 @@
 #include "GameToolbox/filepicker.h"
 
 // LevelTools::verifyLevelIntegrity (2.2091 0x467e80): a main level's string must have the length GD ships it with
-bool LevelTools::verifyLevelIntegrity(std::string_view levelData, int id)
+bool LevelTools::verifyLevelIntegrity(std::string levelData, int id)
 {
 	static const size_t kLength[] = {
 		0, 41941, 27194, 27485, 28387, 39306, 32534, 52577, 68387, 73863, 95360,
@@ -46,8 +47,8 @@ std::string LevelTools::getAudioFilename(int lid)
 	return std::string(kFiles[known ? lid : 1]) + ".mp3";
 }
 
-// LevelTools::getAudioTitle (2.2091 0x462870), without Jukebox: -1 is the practice track, ids past 39 are "Unknown"
-static std::string originalAudioTitle(int lid)
+// LevelTools::getAudioTitle (2.2091 0x462870): -1 is the practice track, ids past 39 are "Unknown"
+std::string LevelTools::getAudioTitle(int lid)
 {
 	static const char* const kTitles[] = {
 		"Stereo Madness", "Back On Track", "Polargeist", "Dry Out", "Base After Base", "Cant Let Go", "Jumper",
@@ -62,7 +63,7 @@ static std::string originalAudioTitle(int lid)
 	return kTitles[lid];
 }
 
-// LevelTools::getLevel (gd-ida-decomp.cpp:120696). The level string stays empty: PlayLayer reads it from
+// LevelTools::getLevel (:120696). The level string stays empty: PlayLayer reads it from
 // Custom/mainLevels.json when the level is played.
 GJGameLevel* LevelTools::getLevel(int levelID, bool dontGetLevelString)
 {
@@ -110,7 +111,7 @@ GJGameLevel* LevelTools::getLevel(int levelID, bool dontGetLevelString)
 	level->_requiredCoins = e->requiredCoins;
 	level->_demon = e->demon;
 	level->_levelType = 1;
-	if (e->id == 22) level->_timestamp = 21940;   // LevelTools::getLevel (IDA :121074)
+	if (e->id == 22) level->_timestamp = 21940;   // LevelTools::getLevel (:121074)
 	level->_coins = e->id != 3001 ? 3 : 0;
 	level->_levelCreator = "RobTop";
 	// getLevel 0x45ffe0, tower levels: library songs, length 5 = platformer
@@ -210,17 +211,6 @@ std::string LevelTools::getURLForAudio(int lid)
 	return index >= 0 && index < static_cast<int>(std::size(kUrls)) ? kUrls[index] : "";
 }
 
-// Jukebox: an official track whose song ID has an active NONG is titled after it, except while the main menu / level
-// select build themselves (g_disableTitleOverride)
-std::string LevelTools::getAudioTitle(int lid)
-{
-	if (jukebox::g_disableTitleOverride || !jukebox::NongManager::get().initialized())
-		return originalAudioTitle(lid);
-	if (auto res = jukebox::NongManager::get().getNongs(-lid - 1))
-		return res.value()->active()->metadata()->name;
-	return originalAudioTitle(lid);
-}
-
 LocalLevelManager* LocalLevelManager::sharedState()
 {
 	static LocalLevelManager s_instance;
@@ -255,7 +245,7 @@ static std::string localLevelsPath()
 // GJLevelList::dataLoaded 0x273a50: the keys OpenDash shows; every key stays in `coder` for the save
 static std::shared_ptr<GJLevelList> listFromCoder(const GameToolbox::GDNode& d)
 {
-	auto list = std::make_shared<GJLevelList>();
+	auto list = GJLevelList::makeShared();
 	auto str = [&](const char* k) { const auto* n = d.get(k); return n ? n->text : std::string(); };
 	auto num = [&](const char* k, int def = 0) { const auto* n = d.get(k); return n ? n->asInt(def) : def; };
 	list->listID = num("k1");
@@ -321,6 +311,26 @@ void LocalLevelManager::load()
 		return GameToolbox::gdDecodeSaveFile(d, xml) && GameToolbox::gdParsePlist(xml, root);
 	});
 	if (!data.empty()) decodeLocalLevels(data, _localLevels, &_localLists);
+	geodeSync();
+}
+
+void LocalLevelManager::geodeSync(bool create)
+{
+#ifdef OD_GEODE_HOST
+	if (create || _gdLocalLevels.array)
+	{
+		std::vector<ax::Object*> game(localLevels().begin(), localLevels().end());
+		gdMirrorArray<cocos2d::CCArray>(_gdLocalLevels, game);
+	}
+	if (create || _gdLocalLists.array)
+	{
+		std::vector<ax::Object*> game;
+		for (auto& list : localLists())
+			if (list)
+				game.push_back(list.get());
+		gdMirrorArray<cocos2d::CCArray>(_gdLocalLists, game);
+	}
+#endif
 }
 
 std::vector<std::shared_ptr<GJLevelList>>& LocalLevelManager::localLists()
@@ -370,6 +380,7 @@ void LocalLevelManager::removeLevel(GJGameLevel* level)
 	if (it == v.end()) return;
 	v.erase(it);
 	_removed.push_back(level);
+	geodeSync();
 }
 
 // 0x46ecf0: decompressString(data, false, 11) -> GJGameLevel::createWithString; a level with no string is skipped, the
@@ -417,6 +428,7 @@ int LocalLevelManager::importLevelFiles(const std::vector<std::string>& files, i
 	}
 	if (count > 0)
 	{
+		geodeSync();
 		updateLevelOrder();
 		save();
 	}
@@ -449,7 +461,7 @@ int LocalLevelManager::importFromGD()
 		v.push_back(l);
 		added++;
 	}
-	if (added) { updateLevelOrder(); save(); }
+	if (added) { geodeSync(); updateLevelOrder(); save(); }
 	return added;
 #else
 	return 0;

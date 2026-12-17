@@ -36,6 +36,7 @@
 #include "FriendsProfilePage.h"
 #include "GJAccountSettingsLayer.h"
 #include "GJItemIcon.h"
+#include "InfoLayer.h"
 #include "ItemInfoPopup.h"
 #include "GJSearchObject.h"
 #include "LevelBrowserLayer.h"
@@ -122,6 +123,8 @@ ProfilePage* ProfilePage::create(int accountID, bool ownProfile)
 bool ProfilePage::init(int accountID, bool ownProfile)
 {
 	if (!PopupLayer::init()) return false;
+	_showDuration = 0.3f;   // ProfilePage::show 0x559380
+	_showPeriod = 1.6f;
 	const auto winSize = Director::getInstance()->getVisibleSize();
 	const float cx = winSize.width * 0.5f;
 	const float cy = winSize.height * 0.5f;
@@ -319,6 +322,7 @@ void ProfilePage::onUserInfoFailed()
 void ProfilePage::loadPageFromUserInfo(GJUserScore* userScore)
 {
 	const GJUserScore& score = *userScore;
+	_gdButtons.clear();
 	for (auto* n : _pageNodes) n->removeFromParent();
 	_pageNodes.clear();
 	_actionItems.clear();
@@ -447,10 +451,14 @@ void ProfilePage::addCommentHistoryButton(const GJUserScore& score)
 	trackPageNode(item);
 }
 
-// 0x556ad0: InfoLayer::create(nullptr, score) with this page as its alert delegate; not ported (OpenDash's InfoLayer
-// takes a level only)
+// 0x556ad0: the user's comment history, shown on this page (FLAlertLayer m_scene)
 void ProfilePage::onCommentHistory()
 {
+	if (!_userScore)
+		return;
+	auto layer = InfoLayer::create(nullptr, _userScore, nullptr);
+	layer->_scene = this;
+	layer->show();
 }
 
 // 0x55069c: global rank (+0x2f4 > 0) icon + label; 0x5508fa: mod badge (+0x2f0 > 0) button left of the name

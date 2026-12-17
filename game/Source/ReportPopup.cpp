@@ -95,7 +95,6 @@ bool ReportPopup::init(const ReportInfo& i)
 	_mainLayer->addChild(title, 10);
 
 	_buttonMenu = GDMenu::create();
-	_buttonMenu->setPosition(Vec2::zero);
 	_mainLayer->addChild(_buttonMenu, 30);
 
 	// close GJ_closeBtn_001 at (cx - 160 + 8, top - 12), sizeMult 1.5 (FUN_1400bf960: item +0x174 = 1.5)

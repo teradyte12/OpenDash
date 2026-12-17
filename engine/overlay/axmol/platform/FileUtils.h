@@ -268,6 +268,16 @@ public:
      */
     virtual std::string fullPathForFilename(std::string_view filename) const;
 
+    // (OpenDash: GD's CCFileUtils::fullPathForFilename(file, skipSuffix), libcocos2d 0x70a20) search path by search
+    // path, the texture quality's file before the plain one: "-uhd" first at content scale 4, "-hd" first at 2 or more
+    // (none with skipSuffix). The name found (filename with its suffix), or filename when no search path has one.
+    std::string odQualityFilename(std::string_view filename, bool skipSuffix = false) const;
+    // (OpenDash) the full path of that file: "" when no search path has one, an absolute filename as it is
+    std::string odQualityFullPath(std::string_view filename, bool skipSuffix = false) const;
+    // (OpenDash: GD's CCFileUtils::addSuffix, 0x6fc60) filename as it is when it contains suffix, else the suffix
+    // before the extension of the last path part (appended when it has none)
+    static std::string odAddSuffix(std::string_view filename, std::string_view suffix);
+
     /**
      *  Gets full path from a file name and the path of the relative file.
      *  @param filename The file name.
@@ -752,6 +762,10 @@ protected:
         Director::getInstance()->getJobSystem()->enqueue(std::move(lambda));
     }
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/FileUtils.inc>
+#endif
 };
 
 // end of support group

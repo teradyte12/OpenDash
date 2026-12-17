@@ -1025,7 +1025,7 @@ std::string StartPosObject__getSaveString(void* self, void* layer)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// LevelSettingsObject / ColorAction / GJEffectManager (2.2091, references/decomps/gd-2.2091-ghidra/out/lso/)
+// LevelSettingsObject / ColorAction / GJEffectManager (2.2091)
 
 GDColorAction::GDColorAction()
 {
@@ -1441,7 +1441,7 @@ std::string levelString(const GDLevelSettings& settings, const std::vector<GDObj
 } // namespace gdobj
 
 namespace gdobj {
-// 0x29eb90 (offsets read from the exe): z order and z layer (0 = the default's; the layer stays with +0x468), editor layers, flags
+// 0x29eb90: z order and z layer (0 = the default's; the layer stays with +0x468), editor layers, flags
 void duplicateAttributes(GDObj& o, const GDObj& s)
 {
     int z = s.f<int>(0x470);

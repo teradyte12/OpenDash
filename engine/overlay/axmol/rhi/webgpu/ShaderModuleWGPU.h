@@ -7,7 +7,7 @@ namespace ax::rhi::wgpu
 {
 class DriverImpl;
 
-// the SPIR-V target of the axslc chunk, whose code tools/axslc_wgsl.py replaced with WGSL text (its reflection - set 0
+// the SPIR-V target of the axslc chunk, whose code the build replaced with WGSL text (its reflection - set 0
 // uniform blocks, set 1 textures - is the Vulkan one, which the WGSL keeps)
 class ShaderModuleImpl : public ShaderModule
 {

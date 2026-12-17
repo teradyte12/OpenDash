@@ -995,12 +995,12 @@ void DeathTrackerPopup::parseSessions()
 	}
 }
 
-// DeathTrackerPopup::buildList (0xcb03e4; the unanalysed-project decompile): the per-percent table - %, deaths, reached and
+// DeathTrackerPopup::buildList (0xcb03e4): the per-percent table - %, deaths, reached and
 // rate for full runs; deaths and rate for start-pos runs (grouped by start %); full / sp / total for both
 void DeathTrackerPopup::buildList()
 {
 	_list->setVirtualRows(nullptr, 64.f, 0.f, 0.f);
-	Node* content = _list->ensureOwnedContentNode();
+	Node* content = _list->ownedContentNode();
 	content->removeAllChildren();
 	const Color32 pctColor(255, 200, 120), reachedColor(200, 200, 200);
 	if (_listHeader)

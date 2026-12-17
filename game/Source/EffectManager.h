@@ -7,6 +7,8 @@
 #include "axmol/scene/Node.h"
 #include "GameToolbox/conv.h"
 
+class BaseGameLayer;
+
 // GJEffectManager's move / rotate / follow commands (GroupCommandObject2) and the per-substep work prepareMoveActions
 // leaves for BaseGameLayer::processMoveActions
 class EffectManager : public ax::Node
@@ -14,6 +16,12 @@ class EffectManager : public ax::Node
 	public:
 		static EffectManager* create();
 		~EffectManager() override;
+
+		// the layer that made it (GJBaseGameLayer::init 0x30ce90 makes m_effectManager)
+		BaseGameLayer* _gameLayer = nullptr;
+		// GJEffectManager::playerButton (2.2091 0x36c910): a press / release for the Touch triggers; OpenDash keeps their
+		// actions on the layer (BaseGameLayer::playerButton)
+		OD_HOOKABLE void playerButton(bool down, bool player1);
 
 		// the live commands in creation order (GJEffectManager +0x560), each retained
 		std::vector<GroupCommandObject*> _groupActions;
@@ -67,4 +75,8 @@ class EffectManager : public ax::Node
 	private:
 		void prepareMoveCommand(GroupCommandObject* command, float dt, bool intermediate);
 		void prepareRotateCommand(GroupCommandObject* command, float dt, bool intermediate);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJEffectManager.inc>
+#endif
 };

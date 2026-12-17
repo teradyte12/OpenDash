@@ -1,4 +1,5 @@
 #include "CreatorLayer.h"
+#include "CCSpriteGrayscale.h"
 #include "GameToolbox/rand.h"
 #include "WindowLayout.h"
 #include "CreatorDestinations.h"
@@ -40,10 +41,12 @@ USING_NS_AX;
 
 
 
-// CreatorLayer::scene (0x135510); OpenDash's layer is the scene itself
+// CreatorLayer::scene (0x135510): a scene holding the layer
 Scene* CreatorLayer::scene()
 {
-	return WindowLayout::rebuildable(create(), [] { return CreatorLayer::scene(); });
+	Scene* scene = Scene::create();
+	scene->addChild(CreatorLayer::create());
+	return WindowLayout::rebuildable(scene, [] { return CreatorLayer::scene(); });
 }
 
 CreatorLayer* CreatorLayer::create()
@@ -80,7 +83,7 @@ static void setBadge(Sprite* btn, bool show)
 // CreatorLayer::init (2.209 0x134180; 2.2081 0x9c140): the button grid, lock / door / back items
 bool CreatorLayer::init()
 {
-	if (!Scene::init())
+	if (!Layer::init())
 		return false;
 
 	auto director = Director::getInstance();
@@ -90,7 +93,7 @@ bool CreatorLayer::init()
 	const float right = origin.x + winSize.width, top = origin.y + winSize.height;
 
 	// GJ_gradientBG.png: anchor (0,0), scaled to (w+10, h+10), at (-5,-5), colour (0,102,255), z -2
-	if (auto bg = Sprite::create("GJ_gradientBG.png"))
+	if (auto bg = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png")))
 	{
 		bg->setAnchorPoint(Vec2(0.f, 0.f));
 		const Size texSize = bg->getContentSize();
@@ -155,10 +158,12 @@ bool CreatorLayer::init()
 
 	for (int i = 0; i < 15; i++)
 	{
-		Sprite* spr = Sprite::createWithSpriteFrameName(buttons[i].frame);
+		// versus / map: CCSpriteGrayscale, luminance 0.33 each, colour 0xafafaf
+		Sprite* spr = buttons[i].gray ? CCSpriteGrayscale::createWithSpriteFrameName(buttons[i].frame)
+									  : Sprite::createWithSpriteFrameName(buttons[i].frame);
 		if (buttons[i].gray)
 		{
-			spr->setProgramState(rhi::ProgramType::GRAY_SCALE);
+			CCSpriteGrayscale::setLuminance(spr, 0.33f, 0.33f, 0.33f);
 			spr->setColor({ 0xaf, 0xaf, 0xaf });
 		}
 		spr->setScale(scale * 0.8f);
@@ -254,11 +259,16 @@ CreatorLayer::~CreatorLayer()
 	glm->_contentStatusDelegate = nullptr;
 }
 
-// CreatorLayer::sceneWillResume (2.2091 0x1397e0): an open DailyLevelPage's level node is rebuilt from the saved copy,
-// then the quest and content badges
 void CreatorLayer::onEnter()
 {
-	Scene::onEnter();
+	Layer::onEnter();
+	sceneWillResume();
+}
+
+// CreatorLayer::sceneWillResume (2.2091 0x1397e0): an open DailyLevelPage's level node is rebuilt from the saved copy,
+// then the quest and content badges
+void CreatorLayer::sceneWillResume()
+{
 	if (DailyLevelPage* page = DailyLevelPage::s_openPage)
 	{
 		DailyLevelNode* node = page->_dailyNode;
@@ -319,9 +329,13 @@ void CreatorLayer::onButton(int index)
 	switch (index)
 	{
 	case 0: return dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::myLevels()));   // onMyLevels
-	case 1:   // onSavedLevels: folder = gv 0092, at most 999
+	case 1:   // onSavedLevels: Favorite Lists when it was left there (unless gv 0218 / 0219 / 0077), else Saved; folder =
+	          // gv 0092, at most 999
 	{
-		auto* search = GJSearchObject::create(kGJSearchTypeSavedLevels);
+		auto gm = GameManager::getInstance();
+		const bool lists = gm->_savedMode == 0x67 && !gm->getGameVariable("0218") && !gm->getGameVariable("0219")
+			&& !gm->getGameVariable("0077");
+		auto* search = GJSearchObject::create(lists ? (SearchType)0x67 : kGJSearchTypeSavedLevels);
 		search->_folder = std::clamp(GameManager::getInstance()->getIntGameVariable("0092"), 0, 999);
 		return dir->pushScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(search)));
 	}

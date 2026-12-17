@@ -78,7 +78,7 @@ namespace
 		post += fmt::format("&type={}&count={}&stat={}&secret={}", typeName, count, sentStat, GameToolbox::kGJSecret);
 
 		GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJScores20.php", post, ax::network::HttpRequest::Type::POST,
-			[key, type, alive, layer](ax::network::HttpClient*, ax::network::HttpResponse* response) {
+			[key, type, sentStat, alive, layer](ax::network::HttpClient*, ax::network::HttpResponse* response) {
 				s_active.erase(key);
 				if (!*alive)
 					return;
@@ -99,6 +99,10 @@ namespace
 						continue;
 					if (GJUserScore* u = GJUserScore::createWithResponse(rec))
 					{
+						// createAndGetScores(.., type == 3) (0x238600); every entry gets the stat when non-zero (0x238658)
+						u->_scoreType = type == 3 ? 1 : 0;
+						if (sentStat != 0)
+							u->_leaderboardStat = sentStat;
 						GameLevelManager::getInstance()->storeUserName(u->_userID, u->_accountID, u->_userName);
 						users.emplace_back(u);
 					}
@@ -175,7 +179,7 @@ void LeaderboardsLayer::onExit()
 // LeaderboardsLayer::init (2.209 0x3d7a30)
 bool LeaderboardsLayer::init(int type, int stat)
 {
-	if (!ax::Node::init())
+	if (!ax::Layer::init())
 		return false;
 	const int initType = type != 0 ? type : 1;
 

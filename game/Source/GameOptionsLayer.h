@@ -13,12 +13,12 @@ class PlayLayer;
 class GJGameLevel;
 
 // The pause menu's options popup: GameOptionsLayer / GJOptionsLayer / SetupTriggerPopup / FLAlertLayer
-// (gd-ida-decomp.cpp :491864): a 400x280 box of paged toggles over a black 150 layer, shown without animation.
+// (:491864): a 400x280 box of paged toggles over a black 150 layer, shown without animation.
 class GameOptionsLayer : public ax::LayerColor
 {
 public:
 	static GameOptionsLayer* create(PlayLayer* playLayer);
-	// GameLevelOptionsLayer (IDA :506699, same GJOptionsLayer setup: row 40, label 0.4): the level page's options
+	// GameLevelOptionsLayer (:506699, same GJOptionsLayer setup: row 40, label 0.4): the level page's options
 	static GameOptionsLayer* createForLevel(GJGameLevel* level);
 	void show();
 

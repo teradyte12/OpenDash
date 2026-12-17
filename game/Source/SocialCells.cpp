@@ -228,6 +228,7 @@ bool GJRequestCell::init(const FriendRequestRow& r, bool sel, int index, float w
 			if (onToggle)
 				onToggle(row, selected);
 		});
+		_toggler = toggler;
 		toggler->setPosition({12.f, h * 0.5f});
 		menu->addChild(toggler);
 		x = 42.f;

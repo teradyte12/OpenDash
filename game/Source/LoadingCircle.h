@@ -22,4 +22,8 @@ public:
 	void removeMeAndCleanup();
 
 	ax::Node* m_parentLayer = nullptr;   // GD m_parentLayer: where show() adds it
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LoadingCircle.inc>
+#endif
 };

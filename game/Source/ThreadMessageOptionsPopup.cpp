@@ -7,7 +7,8 @@
 
 #include "AlertLayer.h"
 #include "ButtonSprite.h"
-#include "EmoteText.h"
+#include "EmoteSprite.h"
+#include "TextArea.h"
 #include "GDMenu.h"
 #include "MenuItemSpriteExtra.h"
 #include "OnlineUI.h"
@@ -88,15 +89,17 @@ bool ThreadMessageOptionsPopup::initLayer(const GJThreadMessage& message, bool i
 		item->setPosition(OnlineUI::toMenu(menu, {cx + kHW - 18.f, cy + kHH - 19.f}));
 	}
 
-	// Message preview (chatFont, 250 wide)
-	ax::Node* preview = nullptr;
-	if (EmoteText* text = EmoteText::create(message.text, "chatFont.fnt", 1.f, 250.f, {0.5f, 0.5f}, 18.f))
+	// Message preview (0xe53e0): TextArea("", chatFont, 1, 250, (0, 0.5), 20, colour tags as typed, maxmessage emotes),
+	// the message fitted to 250 x 80 (min scale 0.35), left edge at cx - 135
+	if (TextArea* text = TextArea::create("", "chatFont.fnt", 1.f, 250.f, {0.f, 0.5f}, 20.f, true,
+										  EmoteConfig::limits().maxMessage))
 	{
-		text->setPosition({cx, cy + 10.f});
-		_mainLayer->addChild(text, 3);
-		preview = text;
+		text->setGDTextAreaLayout(true);
+		text->setAnchorPoint({0.f, 0.5f});
+		text->fitText(message.text, 250.f, 80.f, 0.35f, 0.f);
+		text->setPosition({cx - 125.f - 10.f, cy + 2.f});
+		_mainLayer->addChild(text, 1);
 	}
-	(void)preview;
 
 	// Buttons at the bottom: Report (not mine), Delete (mine or moderator). GJ_button_06 scale 0.7, height 30.
 	const bool canReport = !isMine;

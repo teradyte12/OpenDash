@@ -291,7 +291,7 @@ public:
 		AX_SAFE_DELETE(ret);
 		return nullptr;
 	}
-	void setup() override
+	void setupPopupContent() override
 	{
 		const auto visible = Director::getInstance()->getVisibleSize();
 		const float cx = visible.width * 0.5f, cy = visible.height * 0.5f;

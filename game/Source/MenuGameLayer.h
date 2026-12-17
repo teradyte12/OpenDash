@@ -13,7 +13,7 @@ namespace ax
 	class PointerEvent;
 }
 
-// GD MenuGameLayer (gd-ida-decomp.cpp:236798-237890): the main menu's background bot, a real PlayerObject that
+// GD MenuGameLayer (:236798-237890): the main menu's background bot, a real PlayerObject that
 // jumps by dice, is re-rolled off-screen, explodes when tapped; the BG and ground cycle colours every 5 s.
 class MenuGameLayer : public ax::Layer {
 public:
@@ -22,14 +22,14 @@ public:
 	ax::Sprite* bgSprite = nullptr;      // +344 the tiled BG
 
 	CREATE_FUNC(MenuGameLayer);
-	bool init() override;
+	OD_HOOKABLE bool init() override;
 
-	void update(float dt) override;
-	void tryJump(float dt);              // scheduled every 0.25 s
+	OD_HOOKABLE void update(float dt) override;
+	OD_HOOKABLE void tryJump(float dt);  // scheduled every 0.25 s
 	void updateColor(float dt);          // scheduled every 5 s
 	void resetPlayer();
 	void destroyPlayer();
-	bool onPointerDown(ax::PointerEvent* event);
+	OD_HOOKABLE bool ccTouchBegan(ax::PointerEvent* event, ax::Event* unused = nullptr) override;
 
 private:
 	static void bgColorFor(int idx, unsigned char* out);   // MenuGameLayer::getBGColor
@@ -58,4 +58,8 @@ private:
 	bool _destroyed = false;   // +324: set by destroyPlayer, never cleared (tryJump jumps twice as often)
 	float _scrollX = 0.f;      // +332 the world scroll the BG / ground follow
 	float _bgW = 0.f;          // +352 BG tile width (rect width * scale)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/MenuGameLayer.inc>
+#endif
 };

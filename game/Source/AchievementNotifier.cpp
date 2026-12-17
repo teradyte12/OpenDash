@@ -59,7 +59,7 @@ namespace
 	}
 }
 
-// AchievementBar::init (2.2081 0x806c0; gd-ida-decomp.cpp :370069)
+// AchievementBar::init (2.2081 0x806c0; :370069)
 bool AchievementBar::init(const char* title, const char* desc, const char* icon, bool quest)
 {
 	if (!Node::init())
@@ -88,7 +88,7 @@ bool AchievementBar::init(const char* title, const char* desc, const char* icon,
 	_bg2->setOpacity(0);
 	_bg2->setBlendFunc(BlendFunc::ADDITIVE);   // CCScale9Sprite::setBlendAdditive(true)
 
-	// (measured only: the icon column's width)
+	// (only for its size: the icon column's width)
 	auto playerSquare = Sprite::createWithSpriteFrameName("playerSquare_001.png");
 
 	Node* iconNode = nullptr;
@@ -259,7 +259,7 @@ void AchievementNotifier::showNextAchievement()
 		s_shownInRun = 0;
 		return;
 	}
-	GameToolbox::playEffect("achievement_01.ogg", 0.3f, (float)s_shownInRun * 0.05f + 1.f);
+	GameManager::fmodPlayEffect("achievement_01.ogg", (float)s_shownInRun * 0.05f + 1.f, 0.f, 0.3f);
 	s_shownInRun++;
 	_activeAchievementBar = _achievementBarArray.front();
 	_activeAchievementBar->retain();

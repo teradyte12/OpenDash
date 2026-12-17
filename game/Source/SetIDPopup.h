@@ -7,8 +7,20 @@
 
 
 class GDTextInput;
+class SetIDPopup;
 
-// GD SetIDPopup (init gd-ida-decomp.cpp:504744): a 220 x 150 panel, a number field between arrows, optional reset,
+// GD SetIDPopupDelegate (2.2091): SetIDPopup::onClose (0x3a62a0) calls setIDPopupClosed(popup, value) unless cancelled
+class SetIDPopupDelegate
+{
+public:
+	virtual void setIDPopupClosed(SetIDPopup* popup, int value);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SetIDPopupDelegate.inc>
+#endif
+};
+
+// GD SetIDPopup (init :504744): a 220 x 150 panel, a number field between arrows, optional reset,
 // confirm and X. Everything but X reports the clamped value to `onClosed`.
 class SetIDPopup : public PopupLayer
 {
@@ -24,7 +36,7 @@ public:
 	ax::Menu* getMenu() const { return _buttonMenu; }
 
 	// GD SetIDPopup::init (2.2081 0x29b340), which create runs
-	bool init(int value, int min, int max, std::string title, std::string button, bool reset, int defaultValue,
+	OD_HOOKABLE bool init(int value, int min, int max, std::string title, std::string button, bool reset, int defaultValue,
 						  float yOffset, bool numberInput, bool arrows);
 
 private:
@@ -39,4 +51,12 @@ private:
 	bool _done = false;
 	std::function<void(int)> _onClosed;
 
+public:
+	// GD m_delegate: hears the clamped value when the popup closes without X
+	SetIDPopupDelegate* m_delegate = nullptr;
+
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SetIDPopup.inc>
+#endif
 };

@@ -1,6 +1,8 @@
 #include "TextArea.h"
+#include "EmoteSprite.h"
 #include "GameToolbox/rand.h"
 
+#include <cmath>
 #include <cstdlib>
 
 #include "axmol/2d/Label.h"
@@ -158,7 +160,20 @@ TextArea* TextArea::create(std::string_view text, std::string_view font, float s
 						   bool disableColor)
 {
 	auto ret = new (std::nothrow) TextArea();
-	if (ret && ret->init(text, font, scale, width, anchor, lineHeight, disableColor))
+	if (ret && ret->init(text, font, scale, width, anchor, lineHeight, disableColor, false, 0))
+	{
+		ret->autorelease();
+		return ret;
+	}
+	AX_SAFE_DELETE(ret);
+	return nullptr;
+}
+
+TextArea* TextArea::create(std::string_view text, std::string_view font, float scale, float width, Vec2 anchor, float lineHeight,
+						   bool disableColor, int maxEmoji)
+{
+	auto ret = new (std::nothrow) TextArea();
+	if (ret && ret->init(text, font, scale, width, anchor, lineHeight, disableColor, true, maxEmoji))
 	{
 		ret->autorelease();
 		return ret;
@@ -168,9 +183,9 @@ TextArea* TextArea::create(std::string_view text, std::string_view font, float s
 }
 
 bool TextArea::init(std::string_view text, std::string_view font, float scale, float width, Vec2 anchor, float lineHeight,
-					bool disableColor)
+					bool disableColor, bool emoteLayout, int maxEmoji)
 {
-	if (!Node::init())
+	if (!Sprite::init())
 		return false;
 	_font = GameToolbox::getTextureString(std::string(font));
 	_scale = scale;
@@ -178,15 +193,55 @@ bool TextArea::init(std::string_view text, std::string_view font, float scale, f
 	_anchor = anchor;
 	_lineHeight = lineHeight;
 	_disableColor = disableColor;
+	_emoteLayout = emoteLayout;
+	_emoteLimit = maxEmoji;
 	setAnchorPoint({0.5f, 0.5f});
 	setString(text);
 	return true;
+}
+
+void TextArea::setDisableColor(bool disable)
+{
+	_disableColor = disable;
+	setString(_text);
+}
+
+void TextArea::setWidth(float width)
+{
+	_width = width;
+	setString(_text);
+}
+
+void TextArea::setEmoteLimit(int limit)
+{
+	_emoteLimit = limit;
+	setString(_text);
+}
+
+void TextArea::setJumbo(float jumbo)
+{
+	_jumbo = jumbo;
+	setString(_text);
+}
+
+void TextArea::setRawColorRuns(const std::vector<ColorRun>& runs)
+{
+	_rawRuns = runs;
+	setString(_text);
+}
+
+void TextArea::setGDTextAreaLayout(bool on)
+{
+	_gdLayout = on;
+	setString(_text);
 }
 
 // TextArea::setString (:51788) + MultilineBitmapFont::initWithFont (:48319): wrap with stringWithMaxWidth (an overflowing
 // line is cut back to its last space), one label per line.
 void TextArea::setString(std::string_view textIn)
 {
+	// (a copy first: the setters pass _text itself)
+	_text = std::string(textIn);
 	// TextArea::setString (2.2091 0x8a090) stops the old characters' actions before dropping the old text
 	stopAllCharacterActions();
 	unscheduleUpdate();
@@ -195,10 +250,15 @@ void TextArea::setString(std::string_view textIn)
 	for (auto l : _lines)
 		l->removeFromParent();
 	_lines.clear();
+	if (_emoteLayout)
+	{
+		layoutEmotes();
+		return;
+	}
 
 	std::vector<ColorSection> sections;
 	std::vector<Special> specials;
-	std::string text = _disableColor ? std::string(textIn) : readColorInfo(textIn, &sections, &specials);
+	std::string text = _disableColor ? _text : readColorInfo(_text, &sections, &specials);
 	if (text.empty())
 		text = " ";
 
@@ -361,6 +421,26 @@ void TextArea::stopAllCharacterActions()
 // (an <i> instant one does not advance the index); the finish callback follows the last one.
 float TextArea::fadeInCharacters(float fadeTime, float charDelay, bool fadeOut, int animation)
 {
+	// the emote layout makes its letter sprites only when they are animated (one character per glyph, no tags)
+	if (_emoteLayout && _chars.empty())
+	{
+		for (Label* line : _lines)
+		{
+			std::vector<CharFx> row((size_t)std::max(0, line->getCharCount()));
+			for (int k = 0; k < (int)row.size(); k++)
+				row[k].sprite = line->getLetter(k);
+			_chars.push_back(std::move(row));
+		}
+		// the emote node (+0x270) is the font's last child: its emotes are walked after the letters like one more line,
+		// each a plain character (no <i> / <d> / <s>)
+		if (!_emotes.empty())
+		{
+			std::vector<CharFx> row(_emotes.size());
+			for (size_t k = 0; k < _emotes.size(); k++)
+				row[k].sprite = _emotes[k];
+			_chars.push_back(std::move(row));
+		}
+	}
 	_shakeGroups.clear();
 	float total = 0.f;
 	float accum = 0.f;
@@ -460,7 +540,7 @@ void TextArea::update(float dt)
 
 void TextArea::setOpacity(uint8_t opacity)
 {
-	Node::setOpacity(opacity);
+	Sprite::setOpacity(opacity);
 	for (auto line : _lines)
 		line->setOpacity(opacity);
 	// GD's MultilineBitmapFont::setOpacity (0x79b00) sets every character to it: the typewriter's characters
@@ -469,6 +549,9 @@ void TextArea::setOpacity(uint8_t opacity)
 		for (auto& c : row)
 			if (c.sprite)
 				c.sprite->setOpacity(255);
+	// the emotes (MultilineBitmapFont +0x280 holds them with the characters) take the value itself
+	for (auto emote : _emotes)
+		emote->setOpacity(opacity);
 }
 
 void TextArea::colorAllCharactersTo(ax::Color32 color)
@@ -477,4 +560,47 @@ void TextArea::colorAllCharactersTo(ax::Color32 color)
 		for (int i = 0; i < line->getStringLength(); i++)
 			if (auto glyph = line->getLetter(i))
 				glyph->setColor(color);
+	// the children of the emote node (+0x270) are recoloured like the letters
+	for (auto emote : _emotes)
+		emote->setColor(color);
+}
+
+void TextArea::fitText(std::string_view textIn, float width, float maxHeight, float minScale, float extra)
+{
+	const std::string text(textIn);
+	auto apply = [&](float s) {
+		setScale(s);
+		_width = width / s;
+		setString(text);
+	};
+	auto height = [&](float s) { return ((float)rectHeight() + _lineHeight + extra) * s; };
+	float s = 1.f;
+	apply(s);
+	if (!(minScale < 1.f))
+		return;
+	do
+	{
+		const float h = height(s);
+		if (h <= maxHeight)
+			break;
+		float t = std::floor(std::sqrt(maxHeight / h) * s * 20.f) / 20.f;
+		if (t >= s)
+			t = s - 0.05f;
+		s = std::max(t, minScale);
+		apply(s);
+	} while (s > minScale);
+	if (s < 1.f)
+	{
+		for (;;)
+		{
+			const float t = std::min(1.f, s + 0.05f);
+			apply(t);
+			if (height(t) > maxHeight)
+				break;
+			s = t;
+			if (t >= 1.f)
+				return;
+		}
+		apply(s);
+	}
 }

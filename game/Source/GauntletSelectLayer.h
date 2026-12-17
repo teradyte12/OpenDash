@@ -30,7 +30,10 @@ public:
 	static void setLastGauntlet(int gauntletID);
 	static void requestUnlockPage(int gauntletID);
 
-	bool init();
+	bool init() override;
+	// GauntletSelectLayer::init (0x2fda30): GD ignores the argument (scene passes 0)
+	OD_HOOKABLE bool init(int unused);
+	OD_HOOKABLE void setupGauntlets();
 	~GauntletSelectLayer() override;
 	void onExit() override;
 
@@ -40,7 +43,6 @@ public:
 
 private:
 	void requestGauntlets();
-	void setupGauntlets();
 	void goToPage(int page, bool instant);
 	void onPlay(int gauntletID);
 	void onPrev();
@@ -61,4 +63,8 @@ private:
 	MenuItemSpriteExtra* _nextBtn = nullptr;
 	BoomScrollLayer* _scroll = nullptr;
 	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GauntletSelectLayer.inc>
+#endif
 };

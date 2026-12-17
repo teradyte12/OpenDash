@@ -19,7 +19,7 @@
 
 namespace
 {
-	// Layout constants, all read from the GD 2.209 exe (fval.py on the .rdata/.data addresses noted).
+	// Layout constants: GD 2.209's .rdata/.data values at the addresses noted.
 	constexpr float kWidth = 224.f;          // DAT_1408312f0 (224), SetupTriggerPopup::init width arg
 	constexpr float kCell = 26.f;            // DAT_140830fc0 (26): button cell pitch and item size
 	constexpr float kHalfCell = 13.f;        // DAT_140830ee4 (13): item anchor offset / row centre offset

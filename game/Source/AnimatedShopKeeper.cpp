@@ -270,7 +270,7 @@ void AnimatedShopKeeper::playReactAnimation()
 		return;
 	if (++_gruntIndex > 3)
 		_gruntIndex = 1;
-	GameToolbox::playEffect(fmt::format("grunt0{}.ogg", _gruntIndex), 0.65f);
+	GameManager::fmodPlayEffect(fmt::format("grunt0{}.ogg", _gruntIndex), 1.f, 0.f, 0.65f);
 	runAnimation("react01");
 	_reacting = true;
 	++_reactCount;

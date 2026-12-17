@@ -20,7 +20,7 @@ class RewardUnlockLayer : public PopupLayer
 {
 public:
 	static RewardUnlockLayer* create(int type, RewardsPage* page);
-	bool init(int type, RewardsPage* page);
+	OD_HOOKABLE bool init(int type, RewardsPage* page);
 	~RewardUnlockLayer() override;
 
 	// sets m_rewardItem; for an item that is not a RewardsPage chest or is of this chest's type: hides the close button
@@ -50,4 +50,8 @@ public:
 	MenuItemSpriteExtra* _rewardBtn = nullptr;  // m_rewardBtn
 	ax::Menu* _menu = nullptr;                  // +0x228
 	float _unkFloat = 0.f;                      // m_unkFloat (+0x2e0): the CurrencyRewardLayer y offset
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/RewardUnlockLayer.inc>
+#endif
 };

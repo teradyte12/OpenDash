@@ -23,4 +23,8 @@ public:
 	// GJAccountManager::unlinkFromAccount: logged out
 	void unlinkFromAccount();
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJAccountManager.inc>
+#endif
 };

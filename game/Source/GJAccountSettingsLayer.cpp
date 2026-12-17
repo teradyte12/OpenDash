@@ -140,7 +140,6 @@ bool GJAccountSettingsLayer::init(int accountID)
 	main->addChild(title);
 
 	_buttonMenu = Menu::create();
-	_buttonMenu->setPosition({0.f, 0.f});
 	main->addChild(_buttonMenu, 10);
 
 	// the four sections; toggles from the shared createToggleButton, tags = GD's
@@ -393,7 +392,6 @@ bool UpdateAccountSettingsPopup::init(const AccountSettingsData& data)
 	gdStrip(main, "GJ_square02.png", 200.f, 100.f, cx, cy, 255, 0);
 
 	_menu = Menu::create();
-	_menu->setPosition({0.f, 0.f});
 	main->addChild(_menu, 10);
 
 	auto text = TextArea::create("Updating...", "chatFont.fnt", 1.f, 400.f, {0.5f, 0.5f}, 20.f);
@@ -553,7 +551,6 @@ bool SocialLinksPopup::init(GJAccountSettingsLayer* parent)
 	main->addChild(title);
 
 	auto* menu = Menu::create();
-	menu->setPosition({0.f, 0.f});
 	main->addChild(menu, 10);
 
 	// close: GD FUN_14039d560, no write-back

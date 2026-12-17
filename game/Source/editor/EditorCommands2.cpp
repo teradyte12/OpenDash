@@ -218,13 +218,13 @@ void EditorUI::createLoop()
 	int group = firstGroup;
 	EdObj* head = createObject(0x4f4, Vec2(minX, maxY + 90.f));
 	if (head) head->gd->f<int>(0x5c8) = std::clamp(group, 0, 9999);
-	const float startTime = _editorLayer->timeAtX(minX);
+	const float startTime = _editorLayer->editorTimeForPos(Vec2(minX, 0.f), 0, 0, false, false, false, 0);   // LevelEditorLayer::timeForPos
 	float delay = 0.f, total = 0.f;
 	const int last = (int)columns.size() - 1;
 	for (int i = 0; i <= last; i++)
 	{
 		float span = delay;
-		if (i < last) span = _editorLayer->timeAtX(columns[i + 1][0]->gd->f<float>(0x3c8)) - startTime;
+		if (i < last) span = _editorLayer->editorTimeForPos(Vec2(columns[i + 1][0]->gd->f<float>(0x3c8), 0.f), 0, 0, false, false, false, 0) - startTime;
 		int next = group;
 		for (size_t j = 0; j < columns[i].size(); j++)
 		{

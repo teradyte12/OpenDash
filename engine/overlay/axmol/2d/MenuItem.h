@@ -127,6 +127,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(MenuItem);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/MenuItem.inc>
+#endif
 };
 
 /** @brief An abstract class for "label" MenuItemLabel items.
@@ -367,6 +371,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(MenuItemSprite);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/MenuItemSprite.inc>
+#endif
 };
 
 /** @brief MenuItemImage accepts images as items.

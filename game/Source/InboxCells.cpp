@@ -4,6 +4,7 @@
 #include <new>
 
 #include "ButtonSprite.h"
+#include "EmoteSprite.h"
 #include "GDMenu.h"
 #include "GJChestSprite.h"
 #include "MenuItemSpriteExtra.h"
@@ -33,21 +34,34 @@ GJMessageCell* GJMessageCell::create(const GJUserMessage& msg, int index, float 
 	return nullptr;
 }
 
-// GJMessageCell::loadFromMessage (2.209 0x15b570): a 340 x 50 cell (list type 17). The menu coordinates are menu-local
-// (GD converts the cell point into the menu's space).
+// a 340 x 50 cell (list type 17); loadFromMessage builds the row
 bool GJMessageCell::init(const GJUserMessage& msg, int index, float w, float h)
 {
 	if (!ui::Widget::init())
 		return false;
-	message = msg;
+	_width = w;
+	_height = h;
 	setContentSize({w, h});
+	addChild(createFriendRowEdges(index, w, h), -1);
+	_mainLayer = Layer::create();   // GD +0x220
+	addChild(_mainLayer);
+	GJUserMessage copy = msg;
+	loadFromMessage(&copy);
+	return true;
+}
+
+// GJMessageCell::loadFromMessage (2.2091 0x15caa0). The menu coordinates are menu-local (GD converts the cell point
+// into the menu's space).
+void GJMessageCell::loadFromMessage(GJUserMessage* msg)
+{
+	_mainLayer->removeAllChildren();
+	message = *msg;
+	const float w = _width, h = _height;
+	auto layer = _mainLayer;
 	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
 	const std::string goldFont = GameToolbox::getTextureString("goldFont.fnt");
 	const std::string chatFont = GameToolbox::getTextureString("chatFont.fnt");
 
-	addChild(createFriendRowEdges(index, w, h), -1);
-	auto layer = Layer::create();   // GD +0x220
-	addChild(layer);
 
 	// subject: bigFont, anchor (0, 0.5), scale 1, (38, h/2 + 14), limit 180 @0.5
 	const std::string subject = message.subject.empty() ? std::string(" ") : message.subject;
@@ -111,6 +125,7 @@ bool GJMessageCell::init(const GJUserMessage& msg, int index, float w, float h)
 			onToggle(message, selected);
 	});
 	toggler->setSizeMult(1.2f);
+	_toggler = toggler;
 	menu->addChild(toggler);
 	toggler->setPosition(local(20.f, h * 0.5f));
 
@@ -135,7 +150,6 @@ bool GJMessageCell::init(const GJUserMessage& msg, int index, float w, float h)
 		mark->setPosition({subjectX + subjectLabel->getContentSize().width * subjectLabel->getScaleX() + 5.f, subjectY});
 		layer->addChild(mark, 10);
 	}
-	return true;
 }
 
 void GJMessageCell::setSelected(bool on)
@@ -192,20 +206,25 @@ bool GJNotificationCell::init(const GJNotification& n, int index, float w, float
 	age->setPosition({36.f + 6.f + title->getContentSize().width * title->getScaleX(), h - 13.f});
 	layer->addChild(age, 1);
 
-	// body: key 5 (+0x80), two copies (the second one is black at opacity 100, half a pixel down-right)
+	// body: key 5 (+0x80), two copies at 0.54 (0x15b0d0: maxcomment emotes), the second one black at opacity 100 without
+	// its emotes, half a pixel down-right and under the first
 	for (int i = 0; i < 2; i++)
 	{
-		auto body = TextArea::create(n.text2, "chatFont.fnt", 1.f, textW / 0.54f, {0.f, 1.f}, 20.f);
+		auto body = TextArea::create(n.text2, "chatFont.fnt", 1.f, textW / 0.54f, {0.f, 1.f}, 20.f, false,
+									 EmoteConfig::limits().maxComment);
+		body->setGDTextAreaLayout(true);
+		body->setAnchorPoint({0.f, 1.f});
+		body->setScale(0.54f);
 		body->setPosition({36.f + 0.5f * i, h - 25.f - 0.5f * i});
 		if (i == 1)
 		{
 			for (auto* line : body->getLines())
-			{
 				line->setColor(Color32(0, 0, 0));
-				line->setOpacity(100);
-			}
+			body->setOpacity(100);
+			if (auto emotes = body->getEmoteNode())
+				emotes->setVisible(false);
 		}
-		layer->addChild(body);
+		layer->addChild(body, 1 - i);
 	}
 
 	// icon by notification type (FUN_1401597f0 names + "_001.png")

@@ -12,7 +12,7 @@
 #include <cstring>
 #include <chrono>
 #include <mutex>
-// GD 2.2 ShaderLayer (shader triggers 2904-2924): GJShaderState + ShaderLayer from IDA (2.206 :656133-661600) with the PC 2.2081 differences.
+// GD 2.2 ShaderLayer (shader triggers 2904-2924): GJShaderState + ShaderLayer (2.206 :656133-661600) with the PC 2.2081 differences.
 // `uniforms` holds values with GL semantics: set only when GD sets them, kept otherwise (e.g. the shockline times after the effect ends).
 #include <algorithm>
 #include <array>
@@ -63,7 +63,7 @@ struct GDColor3
 	uint8_t r = 0, g = 0, b = 0;
 };
 
-struct GDValueTween   // GJValueTween (bindings): GJValueTween::step (IDA :417562)
+struct GDValueTween   // GJValueTween (bindings): GJValueTween::step (:417562)
 {
 	float m_fromValue = 0.f, m_toValue = 0.f, m_duration = 0.f, m_deltaTime = 0.f, m_currentValue = 0.f;
 	int m_easingType = 0;
@@ -1795,7 +1795,7 @@ public:
 		odSortDone();
 	}
 
-	void visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override
+	void axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override
 	{
 		if (!_visible) return;
 		const bool filtered = filter || bands;
@@ -3236,7 +3236,7 @@ private:
 					P.ops.push_back({-1, c});
 					if (!_defer)
 					{
-						c->visit(renderer, _modelViewTransform, flags);
+						c->axVisit(renderer, _modelViewTransform, flags);
 						visited = true;
 					}
 					continue;
@@ -4235,7 +4235,7 @@ private:
 		for (const Op& op : P.ops)
 		{
 			if (op.run >= 0) addRun(*P.runs[op.run], renderer, P);
-			else op.node->visit(renderer, _modelViewTransform, flags);
+			else op.node->axVisit(renderer, _modelViewTransform, flags);
 		}
 	}
 
@@ -4272,7 +4272,7 @@ private:
 			{
 				closeRun(renderer);
 				P.ops.push_back({-1, c});
-				if (!_defer) c->visit(renderer, _modelViewTransform, flags);
+				if (!_defer) c->axVisit(renderer, _modelViewTransform, flags);
 			}
 		}
 		while (ap < a1) appendAway(ap++);

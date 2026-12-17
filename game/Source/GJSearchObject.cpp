@@ -26,11 +26,27 @@ GJSearchObject* GJSearchObject::clone() const
 
 // GJSearchObject::getKey 0x270180 -> getSearchKey 0x270440. Type 14: "%i_%s_%i" (type, query, page); else 22 fields "%i_%s_%s_%s_%i_..." in getSearchKey's
 // order; safe types 32-34: folder slot = active daily / weekly / event id (GLM +0x3c0 / +0x3cc / +0x3d8), then "_%i" newest (+0x3bc / +0x3c8 / +0x3d4)
-std::string GJSearchObject::getKey() const
+namespace
+{
+	struct KeyString : ax::Object
+	{
+		std::string str;
+	};
+
+	const char* autoreleased(std::string str)
+	{
+		auto ret = new KeyString();
+		ret->str = std::move(str);
+		ret->autorelease();
+		return ret->str.c_str();
+	}
+}
+
+const char* GJSearchObject::getKey()
 {
 	const int type = (int)_screenID;
 	if (type == kGJSearchTypeUsers)
-		return fmt::format("{}_{}_{}", type, _searchQuery, _page);
+		return autoreleased(fmt::format("{}_{}_{}", type, _searchQuery, _page));
 	int slot21 = _folder;
 	int safe = -1;
 	if (type >= kGJSearchTypeType32 && type <= kGJSearchTypeType34)
@@ -44,7 +60,7 @@ std::string GJSearchObject::getKey() const
 		(int)_legendaryFilter, (int)_mythicFilter, (int)_completedFilter, _demonFilter, slot21, _searchMode);
 	if (safe >= 0)
 		key += fmt::format("_{}", GameLevelManager::getInstance()->_daily[safe].id);
-	return key;
+	return autoreleased(std::move(key));
 }
 
 // GameLevelManager::getDifficultyStr: N/A, demon and auto are exclusive specials ("-1"/"-2"/"-3");

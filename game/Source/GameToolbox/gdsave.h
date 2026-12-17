@@ -149,7 +149,7 @@ namespace GameToolbox
 		return gdsave_detail::parseDict(d, root, 0);
 	}
 
-	// DS_Dictionary's writer side (libcocos2d; IDA 2.206 :905149), pugixml as in GD: setInteger / setBool / setString write only a
+	// DS_Dictionary's writer side (libcocos2d; 2.206 :905149), pugixml as in GD: setInteger / setBool / setString write only a
 	// non-zero / true / non-empty value, setFloat always. Keys are appended in call order (not GD's alphabetical insert).
 	class DSWriter
 	{

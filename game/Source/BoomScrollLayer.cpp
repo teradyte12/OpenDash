@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 
+#include "GJGameLevel.h"
 #include "GDMenu.h"
 #include "GameToolbox/getTextureString.h"
 #include "axmol/2d/ActionEase.h"
@@ -22,7 +23,7 @@ USING_NS_AX;
 // the tag of the page-move action (moveToPage :28264, stopActionByTag(2) everywhere)
 static constexpr int kMoveActionTag = 2;
 
-// ExtendedLayer::setPosition (gd-ida-decomp.cpp:27567-27580): CCNode::setPosition, then delegate->scrollLayerMoved(position)
+// ExtendedLayer::setPosition (:27567-27580): CCNode::setPosition, then delegate->scrollLayerMoved(position)
 // (vtable +8), even when the position did not change.
 ExtendedLayer* ExtendedLayer::create()
 {

@@ -23,6 +23,7 @@
 #include "editor/EditorControls.h"
 #include "editor/GDObjectCode.h"
 #include "GameManager.h"
+#include "MusicDownloadManager.h"
 #include "GJGameLevel.h"
 #include "GroundLayer.h"
 #include "LocalLevelManager.h"
@@ -47,85 +48,6 @@ namespace
 {
 	// the playtest's level string, handed to its PlayLayer::init (read from the level's string field)
 	thread_local const std::string* t_playtestString = nullptr;
-
-	// LevelTools::timeForPos: seconds to reach x through the speed portals (by x) from the start speed. GD's speeds
-	// (units / s): 0.5x 251.16, 1x 311.58, 2x 387.42, 3x 468, 4x 576 (kA4: 0 normal, 1 slow, 2 fast, 3 faster, 4 fastest)
-	float speedValue(int speed)
-	{
-		switch (speed)
-		{
-		case 1: return 251.16f;
-		case 2: return 387.42f;
-		case 3: return 468.f;
-		case 4: return 576.f;
-		default: return 311.58f;
-		}
-	}
-	int portalSpeed(int id)
-	{
-		switch (id)
-		{
-		case 200: return 1;
-		case 201: return 0;
-		case 202: return 2;
-		case 203: return 3;
-		case 1334: return 4;
-		default: return -1;
-		}
-	}
-}
-
-// EditorPauseLayer::init 0x180e80 / updateLevelInfo 0x3ff620: timeForPos(last object x + 340), at least k95 (240ths);
-// length: < 10 s tiny, < 30 short, < 60 medium, < 120 long, else XL, platformer 5
-float LevelEditorLayer::timeAtX(float endX)
-{
-	std::vector<std::pair<float, int>> portals;
-	for (EdObj* e : _objects)
-		if (int sp = portalSpeed(e->gd->id()); sp >= 0) portals.emplace_back(e->gd->f<float>(0x4c), sp);
-	std::sort(portals.begin(), portals.end());
-	float t = 0.f, x = 0.f;
-	int speed = _gdSettings->f<int>(0x14c);
-	for (auto& [px, sp] : portals)
-	{
-		if (px >= endX) break;
-		if (px > x) { t += (px - x) / speedValue(speed); x = px; }
-		speed = sp;
-	}
-	if (endX > x) t += (endX - x) / speedValue(speed);
-	return t;
-}
-
-float LevelEditorLayer::levelTime(int* lengthKey)
-{
-	const auto& S = *_gdSettings;
-	const float endX = getLastObjectX() + 340.f;
-	std::vector<std::pair<float, int>> portals;
-	for (EdObj* e : _objects)
-		if (int sp = portalSpeed(e->gd->id()); sp >= 0) portals.emplace_back(e->gd->f<float>(0x4c), sp);
-	std::sort(portals.begin(), portals.end());
-	float t = 0.f, x = 0.f;
-	int speed = S.f<int>(0x14c);
-	for (auto& [px, sp] : portals)
-	{
-		if (px >= endX) break;
-		if (px > x) { t += (px - x) / speedValue(speed); x = px; }
-		speed = sp;
-	}
-	if (endX > x) t += (endX - x) / speedValue(speed);
-	const int k95 = getLevel()->coderInt("k95");
-	if (k95 > 0 && t <= (float)k95 / 240.f) t = (float)k95 / 240.f;
-	if (lengthKey)
-	{
-		int len = 0;
-		if (S.f<bool>(0x155)) len = 5;
-		else
-		{
-			const int s = (int)t;
-			if (s > 9) len = s < 30 ? 1 : s < 60 ? 2 : (s > 0x77) + 3;
-		}
-		*lengthKey = len;
-	}
-	return t;
 }
 
 // getSongIDs 0x3f3600 / getSFXIDs 0x3f4040: sorted ids of the custom song, Song triggers (1934), SFX triggers (3602)
@@ -158,6 +80,38 @@ std::string LevelEditorLayer::sfxIDString()
 	for (EdObj* e : _objects)
 		if (e->gd->id() == 3602 && e->gd->f<int>(0x760) > 0) ids.insert(e->gd->f<int>(0x760));
 	return joinIDs(ids);
+}
+
+// 0x3f39e0
+std::vector<std::pair<int, int>> LevelEditorLayer::sfxIDPairs()
+{
+	std::set<std::pair<int, int>> pairs;
+	for (EdObj* e : _objects)
+		if (e->gd->id() == 3602 && e->gd->f<int>(0x760) > 0)
+			pairs.insert({e->gd->f<int>(0x760), std::max(e->gd->f<int>(0x764), 0)});
+	return {pairs.begin(), pairs.end()};
+}
+
+std::map<std::pair<int, int>, std::string> LevelEditorLayer::levelSFXNames() const
+{
+	MusicDownloadManager::LevelSFXNames names;
+	if (_gdSettings)
+		MusicDownloadManager::decodeLevelSFXNames(_gdSettings->kA59, names, false);
+	return names;
+}
+
+// 0x3f3c30: the names come from the custom SFX tree (gv 0233: only those in the level's shared folders); the shared folder
+// setup (kA60 / kA61 / kA62) is not ported, so no folder is shared
+void LevelEditorLayer::updateLevelCustomSFX()
+{
+	if (!_gdSettings)
+		return;
+	auto names = levelSFXNames();
+	const std::set<int> shared;
+	const bool sharedOnly = GameManager::getInstance()->getGameVariable("0233");
+	MusicDownloadManager::getInstance()->buildLevelSFXNames(names, sfxIDPairs(), sharedOnly ? &shared : nullptr);
+	// LevelSettingsObject::getSaveString: "1|" + the names, only when there are some
+	_gdSettings->kA59 = names.empty() ? std::string() : "1|" + MusicDownloadManager::encodeLevelSFXNames(names);
 }
 
 int LevelEditorLayer::songIDCount()
@@ -324,17 +278,13 @@ void LevelEditorLayer::drawGridLines(LevelEditorLayer* ed, float x0, float y0, f
 			if (lo <= y2 && y2 <= top) seg(ax::Vec2(xb, y2), ax::Vec2(xt, y2), ax::Color32(0, 255, 255, 255), 2.f);
 		}
 	}
-	// the music line (EditorUI +0x2cc playing), the start line (+0x3ba8)
+	// the music line (EditorUI +0x2cc playing: 5 wide, else 3 and 100 opaque), the start line (+0x3ba8)
+	ed->updatePlaybackLine();
 	if (mode == 0 && ed->_editorUI)
 	{
 		const bool playing = ed->_editorUI->musicPlaying();
 		ax::Color32 c(50, 255, 50, playing ? 255 : 100);
 		const float width = playing ? 5.f : 3.f;
-		if (playing)
-		{
-			const float px = ed->xForTime(ed->_editorUI->musicTime());
-			if (0.f < px) { ed->_playbackX = px; ed->_playbackY = 0.f; }
-		}
 		if (0.f < ed->_playbackX && x0 <= ed->_playbackX && ed->_playbackX <= x1)
 			seg(ax::Vec2(ed->_playbackX, yb), ax::Vec2(ed->_playbackX, yt), c, width);
 		else if (0.f < ed->_playbackY && y0 <= ed->_playbackY && ed->_playbackY <= y1)
@@ -342,11 +292,6 @@ void LevelEditorLayer::drawGridLines(LevelEditorLayer* ed, float x0, float y0, f
 		const float s = ed->_startLineX;
 		if ((s != 0.f || ed->_startLineY != 0.f) && 0.f < s && x0 <= s && s <= x1)
 			seg(ax::Vec2(s, yb), ax::Vec2(s, yt), ax::Color32(255, 150, 0, 255), 2.f);
-	}
-	else if (mode != 0)
-	{
-		ed->_playbackX = 0.f;
-		ed->_playbackY = 0.f;
 	}
 	// the centre cross (+0x3a69 preview mode, +0x3943 gv 0248 off, the UI up, not while running)
 	if (mode != 1 && gm->getGameVariable("0036") && !gm->getGameVariable("0248") && ed->_editorUI && !ed->_editorUI->modeMenusHidden())
@@ -386,7 +331,16 @@ void LevelEditorLayer::drawGridLines(LevelEditorLayer* ed, float x0, float y0, f
 			{
 				if (e.x == 0.f && e.y == 0.f)
 				{
-					e = ax::Vec2(ed->xForTime(ed->timeAtX(p.x) + dur), p.y);
+					// timeForPos(order, channel, ignoreWarp), then posForTimeInternal(+ duration, ignoreWarp); the minor
+					// axis kept from the object while the direction did not turn between the two
+					const float t = ed->editorTimeForPos(p, g.f<int>(0x6fc), g.f<int>(0x700), false, true, false, 0);
+					const bool vertical = gdtiming::vertical();
+					e = ed->editorPosForTime(t + dur, false, true);
+					if (vertical == gdtiming::vertical())
+					{
+						if (vertical) e.x = p.x;
+						else e.y = p.y;
+					}
 					g.f<ax::Vec2>(0x718) = e;
 				}
 			}
@@ -397,29 +351,6 @@ void LevelEditorLayer::drawGridLines(LevelEditorLayer* ed, float x0, float y0, f
 		}
 	}
 	ed->_updateTimeMarkers = false;
-}
-
-// xForTime: LevelTools::posForTimeInternal's horizontal case over the speed portals (timeAtX's inverse)
-float LevelEditorLayer::xForTime(float time)
-{
-	std::vector<std::pair<float, int>> portals;
-	for (EdObj* e : _objects)
-		if (int sp = portalSpeed(e->gd->id()); sp >= 0) portals.emplace_back(e->gd->f<float>(0x4c), sp);
-	std::sort(portals.begin(), portals.end());
-	float t = 0.f, x = 0.f;
-	int speed = _gdSettings->f<int>(0x14c);
-	for (auto& [px, sp] : portals)
-	{
-		const float dt = (px - x) / speedValue(speed);
-		if (px > x)
-		{
-			if (time < t + dt) break;
-			t += dt;
-			x = px;
-		}
-		speed = sp;
-	}
-	return x + (time - t) * speedValue(speed);
 }
 
 // DrawGridLayer::loadTimeMarkers (0x40a3a0): "time~type~..." pairs; a type under 0.8 (not 0) drops... kept only 0 or from 0.8
@@ -446,7 +377,7 @@ void LevelEditorLayer::loadTimeMarkers()
 		{
 			if (type == 0.f) type = 0.8f;   // (fVar16 keeps 0.8 when the value is 0)
 			char a[32], b[32];
-			snprintf(a, sizeof a, "%.02f", (double)xForTime(t - offset));
+			snprintf(a, sizeof a, "%.02f", (double)editorPosForTime(t - offset, false, false).x);
 			snprintf(b, sizeof b, "%.02f", (double)type);
 			_timeMarkers.emplace_back((float)std::atof(a), (float)std::atof(b));
 		}
@@ -462,6 +393,7 @@ void LevelEditorLayer::updateOptions()
 	_showHitboxes = gm->getGameVariable("0045");     // +0x3888
 	_increaseMaxUndo = gm->getGameVariable("0013");  // +0x3947
 	_previewMode = gm->getGameVariable("0036");      // +0x3a69
+	_editorLDM = gm->getGameVariable("0209");        // +0x3599
 	// +0x10e0 (the background) hidden with gv 0078 "Hide Background"; the grid layer z 1399 / -1599 with gv 0039 "Grid On Top"
 	setEditorBackgroundVisible(!gm->getGameVariable("0078"));
 	if (_gridDraw && _gridDraw->getParent()) _gridDraw->setLocalZOrder(gm->getGameVariable("0039") ? 0x577 : -50);   // (-50: under the object layer here)
@@ -489,15 +421,6 @@ void LevelEditorLayer::removeAllObjectsOfType(int id)
 	}
 }
 
-void LevelEditorLayer::startEditorMusic(float time)
-{
-	_editorSongStart = time;
-	_editorMusicForced = true;
-	startMusic();
-	_editorMusicForced = false;
-	_editorSongStart = 0.f;
-}
-
 bool LevelEditorLayer::debugDrawEnabled() { return GameManager::getInstance()->getGameVariable("0045"); }
 bool LevelEditorLayer::hitboxTrailEnabled() { return GameManager::getInstance()->getGameVariable("0215"); }
 void LevelEditorLayer::recordClick()
@@ -522,18 +445,6 @@ void LevelEditorLayer::updateHiddenObjects()
 			wakeObject(n);
 		}
 	}
-}
-
-void LevelEditorLayer::stopEditorMusic()
-{
-	if (_songAudioID != -1) ax::AudioEngine::stop(_songAudioID);
-	_songAudioID = -1;
-}
-
-float LevelEditorLayer::editorMusicElapsed() const
-{
-	if (_songAudioID == -1) return 0.f;
-	return ax::AudioEngine::getCurrentTime(_songAudioID) - _levelSettings.songOffset - (_editorUI ? _editorUI->_musicStart : 0.f);
 }
 
 void LevelEditorLayer::setEditorBackgroundVisible(bool visible)
@@ -698,6 +609,7 @@ bool LevelEditorLayer::init(GJGameLevel* level, bool noUI)
 {
 	_isEditor = true;
 	_editorView = true;   // (also while a playtest runs: LevelEditorLayer::updateVisibility 0x3f63b0 has no edge fade / enter effect)
+	_audioRecordOff = !_inPlaybackMode;
 	// GameManager +0x2ba = 1: every object made from now on is an editor object (no glow, audio scale, ring circle)
 	GameManager::getInstance()->m_editorEnabled = true;
 	{
@@ -904,6 +816,22 @@ void LevelEditorLayer::updateGame(float delta)
 		return;
 	}
 	if (_loadingObjects) return;
+	// LevelEditorLayer::update (0x3f5f00) while editing: the audio back once the resume frames are over; while the music
+	// plays the delta in GD's 1/240 s steps (0 on those frames); a step of 0 skips the trigger walk and the music line
+	if (_resumeTimer <= 0 && _resumeAudioPending)
+	{
+		resumeAudio();
+		_resumeAudioPending = false;
+	}
+	float step = delta;
+	if (_previewPlaying) step = (float)getModifiedDelta(delta);
+	else _modDtCarry = 0.0;
+	if (step > 0.f)
+	{
+		updateGameObjects();
+		updatePlaybackClock(step);   // (DrawGridLayer::update, after the walk)
+	}
+	stepGameAudio(delta);
 	_editorTime += delta;
 	updateCamera(delta);
 	updateVisibility(delta);
@@ -1017,13 +945,21 @@ void LevelEditorLayer::onKeyReleased(ax::EventKeyboard::KeyCode keyCode, ax::Eve
 void LevelEditorLayer::playerCrashed(PlayerObject* player, GameObject* object)
 {
 	if (GameManager::getInstance()->getGameVariable("0009")) return;   // gv 0009 "Ignore Damage" (+0x8a2)
+	if (player) player->m_maybeIsColliding = true;   // (postCollision 0x4eb830 with no play layer)
 	if (_inPlaybackMode && !_deadPlayer) _deadPlayer = player ? player : _player1;
 }
 
-// LevelEditorLayer::playerTookDamage (0x4008b0): the player marked; postUpdate (0x4008c0) ends the playtest the same frame
+// GJBaseGameLayer::update (2.2091 0x3411a8): a hazard hit in the editor is playerTookDamage, unless gv 0009 "Ignore Damage" (+0x8a2)
 void LevelEditorLayer::destroyPlayer(PlayerObject* player, GameObject* object)
 {
-	if (GameManager::getInstance()->getGameVariable("0009")) return;   // gv 0009 "Ignore Damage" (+0x8a2)
+	if (GameManager::getInstance()->getGameVariable("0009")) return;
+	playerTookDamage(player);
+}
+
+// LevelEditorLayer::playerTookDamage (0x4008b0): the player marked; postUpdate (0x4008c0) ends the playtest the same frame
+void LevelEditorLayer::playerTookDamage(PlayerObject* player)
+{
+	if (player) player->m_maybeIsColliding = true;
 	if (!_inPlaybackMode || _deadPlayer) return;
 	_deadPlayer = player ? player : _player1;
 	_deadPlayer->setIsDead(true);
@@ -1031,8 +967,12 @@ void LevelEditorLayer::destroyPlayer(PlayerObject* player, GameObject* object)
 
 void LevelEditorLayer::resetLevel()
 {
-	PlayLayer::resetLevel();
-	if (!_inPlaybackMode) ax::AudioEngine::stopAll();
+	PlayLayer::resetLevelBody(lastCheckpoint());   // (not the hookable PlayLayer::resetLevel: GD's editor has its own)
+	if (!_inPlaybackMode)
+	{
+		ax::AudioEngine::stopAll();
+		_fa.stopEverything();
+	}
 }
 
 // LevelEditorLayer::postUpdate (0x4008c0): a dead player ends the playtest; else player 1 joins the path every 1/30 s
@@ -1069,7 +1009,7 @@ void LevelEditorLayer::postUpdate(float dt)
 // LevelEditorLayer::updateDebugDraw (0x406bd0): the player path (unless gv 0152), green / cyan 0.5-wide segments
 void LevelEditorLayer::updateVisibility(float dt)
 {
-	PlayLayer::updateVisibility(dt);
+	PlayLayer::updateVisibilityBody(dt);   // (not the hookable PlayLayer::updateVisibility; the editor has no audio scale)
 	// updateEditorMode 0x3fa010: without preview mode (+0x3a69, gv 0036) the background and the ground are (166, 166, 166), the line 225
 	if (!_inPlaybackMode && !GameManager::getInstance()->getGameVariable("0036"))
 	{
@@ -1105,6 +1045,7 @@ void LevelEditorLayer::onPlaytest()
 {
 	if (_inPlaybackMode || _playbackMode != 0) return;
 	ax::AudioEngine::stopAll();
+	_fa.stopEverything();
 	_hasDeathPoint = false;
 	if (_deathCross) _deathCross->setVisible(false);
 	auto layer = LevelEditorLayer::createPlaytest(_level, this);
@@ -1119,14 +1060,14 @@ void LevelEditorLayer::onPlaytest()
 }
 
 // (the UI keeps PlayLayer::visit's camera undo; hit tests walk the parents, so this frozen layer's transform must apply)
-void LevelEditorLayer::visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags)
+void LevelEditorLayer::axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags)
 {
 	if (_playLayer)
 	{
-		if (_editorUI) _editorUI->visit(renderer, parentTransform * getNodeToParentTransform(), parentFlags | FLAGS_TRANSFORM_DIRTY);
+		if (_editorUI) _editorUI->axVisit(renderer, parentTransform * getNodeToParentTransform(), parentFlags | FLAGS_TRANSFORM_DIRTY);
 		return;
 	}
-	PlayLayer::visit(renderer, parentTransform, parentFlags);
+	PlayLayer::axVisit(renderer, parentTransform, parentFlags);
 }
 
 // 0x3ffb00: +0x89c = 2, players and audio stopped, time warp 1 (+0x3a20 kept, +0x3a24 the zoom)
@@ -1145,7 +1086,7 @@ void LevelEditorLayer::onPausePlaytest()
 	if (p->_player2) p->_player2->ax::Node::pause();
 	p->_resumeWarp = p->_appliedWarp;
 	p->applyTimeWarp(1.f);
-	ax::AudioEngine::pauseAll();
+	p->pauseAudio();   // onPausePlaytest 0x3ffb00: GJBaseGameLayer::pauseAudio
 	mapPlaytestObjects();
 }
 
@@ -1186,7 +1127,7 @@ void LevelEditorLayer::makeTwin(EdObj* obj)
 	if (_pausedEditing && _playLayer && obj && !obj->twin) obj->twin = _playLayer->addObjectFromString(gdobj::saveString(*obj->gd, true));
 }
 
-// 0x3ffcb0: time warp and zoom back, +0x89c = 1, player 1 resumed and player 2 paused (as the exe has it), the audio
+// 0x3ffcb0: time warp and zoom back, +0x89c = 1, player 1 resumed and player 2 paused (as GD has it), the audio
 void LevelEditorLayer::onResumePlaytest()
 {
 	LevelEditorLayer* p = _playLayer;
@@ -1199,7 +1140,7 @@ void LevelEditorLayer::onResumePlaytest()
 	p->_cf[82] = p->_resumeZoom;
 	if (p->_player1) p->_player1->ax::Node::resume();
 	if (p->_player2) p->_player2->ax::Node::pause();
-	ax::AudioEngine::resumeAll();
+	p->resumeAudio();   // onResumePlaytest 0x3ffcb0: GJBaseGameLayer::resumeAudio
 }
 
 void LevelEditorLayer::clearTwins()
@@ -1229,6 +1170,7 @@ void LevelEditorLayer::onStopPlaytest()
 	const ax::Vec2 pos = -p->m_obCamPos * zoom;
 	clearTwins();
 	ax::AudioEngine::stopAll();
+	p->_fa.stopEverything();
 	p->unscheduleUpdate();
 	p->setVisible(false);
 	_playLayer = nullptr;
@@ -1605,6 +1547,11 @@ void LevelEditorLayer::addSpecial(EdObj* obj)
 	}
 	_objects.push_back(obj);
 	obj->live = true;
+	if (g.f<bool>(0x4ed))   // the spawn-order triggers (+0x39f0), re-sorted by the next walk
+	{
+		_spawnOrderObjects.push_back(obj);
+		_sortTriggersDirty = true;
+	}
 	reactivateEditorObject(obj);
 	restoreGroupParents(obj);   // (FUN_14032c9d0)
 	fileGridObject(obj, true);
@@ -1720,7 +1667,7 @@ void LevelEditorLayer::fileGridObject(EdObj* obj, bool add)
 	if (id == 0x294 || id == 0xd || id == 0x2f || id == 0x6f || id == 0x533 || id == 0x78d) file(_gridGuides);
 	if (g.f<bool>(0x4ef)) file(_gridDurations);
 	if (id == 0xe3a) file(_gridAudioLines);
-	if (g.f<int>(0x4e8) == 1) _updateTimeMarkers = true;
+	if (g.f<int>(0x4e8) == 1) tryUpdateSpeedObject(obj, !add);   // (addSpecial / removeSpecial: effect objects)
 }
 
 // removeSpecial (0x3f5290), the same parts: the counts, out of m_objects
@@ -1760,6 +1707,12 @@ void LevelEditorLayer::removeSpecial(EdObj* obj)
 	}
 	_objects.erase(std::remove(_objects.begin(), _objects.end(), obj), _objects.end());
 	obj->live = false;
+	if (g.f<bool>(0x4ed))
+	{
+		if (auto it = std::find(_spawnOrderObjects.begin(), _spawnOrderObjects.end(), obj); it != _spawnOrderObjects.end())
+			_spawnOrderObjects.erase(it);
+		_sortTriggersDirty = true;
+	}
 	if (g.f<int>(0x370) != 0)
 	{
 		auto it = _stickyGroups.find(g.f<int>(0x370));
@@ -2339,6 +2292,7 @@ bool LevelEditorLayer::saveLevel()
 {
 	GJGameLevel* L = _level;
 	if (!L) return false;
+	updateLevelCustomSFX();
 	const std::string str = getLevelString();
 	if (str != _savedLevelString)
 	{

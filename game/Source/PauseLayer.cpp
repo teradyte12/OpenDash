@@ -165,7 +165,8 @@ bool PauseLayer::init(bool unfocused)
 	_eventDispatcher->addEventListenerWithSceneGraphPriority(block, this);
 
 	auto keys = EventListenerKeyboard::create();
-	keys->onKeyPressed = [this](KeyboardEvent* e) { keyDown(e->getKeyCode()); };
+	keys->onKeyPressed = [this](KeyboardEvent* e)
+	{ keyDown(static_cast<ax::gd::enumKeyCodes>(GameToolbox::vkForKeyCode(e->getKeyCode())), 0.0); };
 	_eventDispatcher->addEventListenerWithSceneGraphPriority(keys, this);
 
 	customSetup();
@@ -398,7 +399,7 @@ void PauseLayer::customSetup()
 
 	// the start-pos selector: "StartPos:" + the name between two arrows + the browser button (and the create button for
 	// editor levels), 17 above the box's bottom, when the level has start positions for the current mode
-	_startPosObjects = pl->getStartPosObjectsForCurrentMode();
+	_startPosObjects = pl->startPosObjectsForCurrentMode();
 	if (!_startPosObjects.empty() || editorLevel)
 	{
 		const Vec2 p(cx, (cy - halfH) + 17.f);
@@ -421,7 +422,7 @@ void PauseLayer::customSetup()
 			auto arrow = Sprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
 			if (dir == 1) arrow->setFlippedX(true);
 			arrow->setScale(0.55f);
-			auto btn = MenuItemSpriteExtra::create(arrow, [this, dir](Node*) { onChangeStartpos(dir); });
+			auto btn = MenuItemSpriteExtra::create(arrow, [this](Node* n) { onChangeStartpos(n); });
 			menu->addChild(btn);
 			btn->setPosition(menu->convertToNodeSpace(_content->convertToWorldSpace(p + Vec2(75.f * dir, 0.f))));
 			btn->setSizeMult(1.4f);   // +0x174 = 1.4 (the Android build has 1.6)
@@ -441,7 +442,7 @@ void PauseLayer::customSetup()
 			menu->addChild(plusBtn);
 			plusBtn->setPosition(menu->convertToNodeSpace(_content->convertToWorldSpace(browserPos + Vec2(30.f, 0.f))));
 		}
-		onChangeStartpos(0);
+		onChangeStartpos(nullptr);
 		_startPosChanged = false;
 	}
 	// (controller glyphs under the play / menu / mode buttons when a controller is connected: no controller support)
@@ -591,8 +592,8 @@ GameObject* PauseLayer::getQueuedStartPos() const
 }
 
 // PauseLayer::onResume (PC 0x4dac50): resume, and if the selector picked another start pos switch to it
-// (PlayLayer::switchToStartPosObject)
-void PauseLayer::resumeToQueuedStartPos()
+// (PlayLayer::switchToStartPosObject). The mode and restart buttons end in it.
+void PauseLayer::onResume(ax::Object*)
 {
 	if (_quitting) return;
 	auto pl = PlayLayer::getInstance();
@@ -604,11 +605,6 @@ void PauseLayer::resumeToQueuedStartPos()
 	if (change) pl->switchToStartPosObject(queued);
 }
 
-void PauseLayer::onResume(ax::Object*)
-{
-	resumeToQueuedStartPos();
-}
-
 // PauseLayer::onNormalMode (PC 0x4dab90): practice off; outside editor levels the start-pos choice is dropped
 void PauseLayer::onNormalMode(ax::Object*)
 {
@@ -617,7 +613,7 @@ void PauseLayer::onNormalMode(ax::Object*)
 	if (!pl) return;
 	pl->togglePracticeMode(false);
 	if (!pl->isEditorLevel()) _startPosChanged = false;
-	resumeToQueuedStartPos();
+	onResume(nullptr);
 }
 
 // PauseLayer::onPracticeMode (PC 0x4daac0): marks practice mode as used (hides the hint), practice on
@@ -626,32 +622,32 @@ void PauseLayer::onPracticeMode(ax::Object*)
 	if (_quitting) return;
 	GameManager::getInstance()->_openedPracticeMode = true;
 	if (auto pl = PlayLayer::getInstance()) pl->togglePracticeMode(true);
-	resumeToQueuedStartPos();
+	onResume(nullptr);
 }
 
 // PauseLayer::onRestart / onRestartFull (PC 0x4dae30 / 0x4daf60): a changed start pos switches instead of restarting
-void PauseLayer::onRestart(ax::Object*)
+void PauseLayer::onRestart(ax::Object* sender)
 {
 	if (_quitting) return;
 	auto pl = PlayLayer::getInstance();
 	if (!pl) return;
 	if (_startPosChanged && getQueuedStartPos() != pl->_activeStartPos)
 	{
-		resumeToQueuedStartPos();
+		onResume(sender);
 		return;
 	}
 	pl->resumeAndRestart(false);
 	exitLayer();
 }
 
-void PauseLayer::onRestartFull(ax::Object*)
+void PauseLayer::onRestartFull(ax::Object* sender)
 {
 	if (_quitting) return;
 	auto pl = PlayLayer::getInstance();
 	if (!pl) return;
 	if (_startPosChanged && getQueuedStartPos() != pl->_activeStartPos)
 	{
-		resumeToQueuedStartPos();
+		onResume(sender);
 		return;
 	}
 	pl->resumeAndRestart(true);
@@ -789,8 +785,9 @@ void PauseLayer::onSideButtonPressed(MenuItemSpriteExtra* item)
 
 // PauseLayer::onChangeStartpos (PC 0x4d93c0): the arrows step the selection (wrapping through "None"); the label shows
 // "<index>: <name>" or "None", limited to 150 wide at 0.5, and the selection now counts as changed
-void PauseLayer::onChangeStartpos(int dir)
+void PauseLayer::onChangeStartpos(ax::Object* sender)
 {
+	const int dir = sender ? static_cast<Node*>(sender)->getTag() : 0;
 	const int count = (int)_startPosObjects.size();
 	if (dir == -1) _startPosIndex--;
 	else if (dir == 1) _startPosIndex++;
@@ -820,7 +817,7 @@ void PauseLayer::onCreateStartpos()
 void PauseLayer::startPosSelected(int index)
 {
 	_startPosIndex = index;
-	onChangeStartpos(0);
+	onChangeStartpos(nullptr);
 }
 
 // PauseLayer::createStartPosPopupClosed (PC 0x4d92e0): the list is rebuilt (a start pos was added) keeping the selection
@@ -831,7 +828,7 @@ void PauseLayer::createStartPosPopupClosed()
 	GameObject* selected = getQueuedStartPos();
 	if (!selected && _startPosIndex > 0 && _startPosIndex <= (int)_startPosObjects.size())
 		selected = _startPosObjects[_startPosIndex - 1];
-	_startPosObjects = pl->getStartPosObjectsForCurrentMode();
+	_startPosObjects = pl->startPosObjectsForCurrentMode();
 	_startPosIndex = 0;
 	if (selected)
 	{
@@ -844,18 +841,18 @@ void PauseLayer::createStartPosPopupClosed()
 }
 
 // PauseLayer::musicSliderChanged (Android 0x7d4fb0): below 0.03 is silence; FMODAudioEngine music volume, live on the song
-void PauseLayer::musicSliderChanged(SliderThumb* thumb)
+void PauseLayer::musicSliderChanged(ax::Object* sender)
 {
-	float v = thumb->getValue();
+	float v = static_cast<SliderThumb*>(sender)->getValue();
 	if (v < 0.03f) v = 0.f;
 	if (_quitting) return;
 	if (auto pl = PlayLayer::getInstance()) pl->setMusicVolume(v);
 }
 
 // PauseLayer::sfxSliderChanged (Android 0x7d4fe8)
-void PauseLayer::sfxSliderChanged(SliderThumb* thumb)
+void PauseLayer::sfxSliderChanged(ax::Object* sender)
 {
-	float v = thumb->getValue();
+	float v = static_cast<SliderThumb*>(sender)->getValue();
 	if (v < 0.03f) v = 0.f;
 	GameManager::getInstance()->_sfxVolume = v;
 	GameToolbox::applyEffectsVolume();   // (FMODAudioEngine::setEffectsVolume: playing effects follow)
@@ -910,7 +907,7 @@ void PauseLayer::onQuit(ax::Object*)
 	unscheduleAllCallbacks();
 	GameManager::getInstance()->save();   // keep the slider volumes
 	if (auto pl = PlayLayer::getInstance()) pl->onQuit();
-	GameToolbox::playEffect("quitSound_01.ogg", 0.7f);
+	GameManager::fmodPlayEffect("quitSound_01.ogg", 1.f, 0.f, 0.7f);
 }
 
 // PauseLayer::keyBackClicked (PC 0x4dba00): once (the alert's buttons clear the latch)
@@ -935,9 +932,9 @@ bool PauseLayer::handleAction(int action, bool down)
 
 // PauseLayer::keyDown (PC 0x4db900): UI hidden: Space shows it again; otherwise Escape quits (through keyBackClicked's latch - GD gets Escape
 // as a key and as "back"), Space resumes; the key's keybind actions go to handleAction. No controller support.
-void PauseLayer::keyDown(KeyboardEvent::KeyCode key)
+void PauseLayer::keyDown(ax::gd::enumKeyCodes key, double timestamp)
 {
-	const int vk = GameToolbox::vkForKeyCode(key);
+	const int vk = key;
 	if (vk)
 	{
 		bool ctrl = false, alt = false, shift = false;
@@ -945,13 +942,13 @@ void PauseLayer::keyDown(KeyboardEvent::KeyCode key)
 		for (int action : GJKeybindManager::sharedState()->actionsForKey(GJKeybindManager::keyWithModifiers(vk, ctrl, alt, shift)))
 			if (handleAction(action, true)) return;
 	}
-	if (_uiHidden && key == KeyboardEvent::KeyCode::KEY_SPACE)
+	if (_uiHidden && vk == ax::gd::KEY_Space)
 	{
 		onToggleUI();
 		return;
 	}
-	if (key == KeyboardEvent::KeyCode::KEY_ESCAPE)
+	if (vk == ax::gd::KEY_Escape)
 		keyBackClicked();
-	else if (key == KeyboardEvent::KeyCode::KEY_SPACE)
+	else if (vk == ax::gd::KEY_Space)
 		onResume();
 }

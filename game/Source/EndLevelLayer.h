@@ -5,6 +5,7 @@
 #include "axmol/2d/Layer.h"
 #include "axmol/2d/Sprite.h"
 #include "axmol/base/Vector.h"
+#include "GDArrayRef.h"
 #include "axmol/base/KeyboardEvent.h"
 #include "axmol/2d/Menu.h"
 
@@ -48,46 +49,66 @@ private:
 	bool _secretKey = false;
 	bool _moonLevel = false;           // levelLength 5 (platformer) -> moons instead of stars
 
-	void customSetup() override;
 	void setupCoins();
 	std::string getCoinString();       // 0x205c80
 	void playStarEffect(float delay);
+public:   // public as in GD
 	void playCoinEffect(float delay);
+private:
 	void playCurrencyEffect(float delay);
 	void playDiamondEffect(float delay);
 	void coinEnterFinished(ax::Vec2 pos);
 	void rewardEnterFinished(ax::Vec2 pos, ax::Color32 circleColor);   // star / currency / diamondEnterFinished
 	void playEndEffect();
-	void onReplay();              // 0x2061b0
+public:
+	OD_HOOKABLE void onReplay(ax::Object* sender = nullptr);   // 0x2061b0
+private:
 	void onMenu();                // 0x2063c0
 	void onEdit();                // 0x206540
 	void goEdit();                // 0x206640
 	void onHideLayer();           // 0x206710
-	void onRestartCheckpoint();   // 0x206800
+public:
+	OD_HOOKABLE void onRestartCheckpoint(ax::Object* sender = nullptr);   // 0x206800
+private:
 	void onLevelLeaderboard();    // 0x2059c0
 	void onDeathTracker();        // 0x205c40
 	void keyDown(ax::EventKeyboard::KeyCode key);   // 0x2080c0
 public:
+	// EndLevelLayer::customSetup (0x203d90), run by DropDownLayer::init
+	OD_HOOKABLE void customSetup() override;
 	static EndLevelLayer* create(PlayLayer* pl);
 	// EndLevelLayer::getEndText (0x208110): one of the end screen's random lines; "Do Not..." (gv 0095) picks from the long list
 	static std::string_view getEndText();
 	// EndLevelLayer::showLayer (0x205fe0)
-	void showLayer(bool instant);
+	OD_HOOKABLE void showLayer(bool instant);
+
+	GDArrayRef _gdCoinsToAnimate;   // the GD API's m_coinsToAnimate: _coinsToAnimate + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/EndLevelLayer.inc>
+#endif
 };
-// GD RetryLevelLayer (Android 2.2091 create 0x918758): shown on death with Auto-Retry (gv 0026) off outside practice -
-// a GJDropDownLayer with the level name, progress, "Attempt N", jumps, time and Replay / Menu.
-class RetryLevelLayer : public ax::Layer
+// GD RetryLevelLayer (2.2091 customSetup 0x5609b0): shown on death with Auto-Retry (gv 0026) off outside practice - a
+// GJDropDownLayer (" ", 230) with the level name, progress, "Attempt N", jumps, time and Replay / Menu in m_mainMenu.
+// m_mainLayer = _dropLayer.
+class RetryLevelLayer : public DropDownLayer
 {
 public:
 	static RetryLevelLayer* create(PlayLayer* pl);
-	bool init(PlayLayer* pl);
-	void showLayer(bool instant);
-	void onReplay();
-	void onMenu();
+	// RetryLevelLayer::customSetup (0x5609b0), run by DropDownLayer::init
+	OD_HOOKABLE void customSetup() override;
+	OD_HOOKABLE void showLayer(bool instant);                  // 0x561410
+	OD_HOOKABLE void onReplay(ax::Object* sender = nullptr);   // 0x561590
+	OD_HOOKABLE void onMenu(ax::Object* sender = nullptr);   // 0x5616b0
+
+	ax::Menu* _mainMenu = nullptr;   // m_mainMenu: Replay / Menu
 
 private:
 	PlayLayer* _playLayer = nullptr;
-	DropDownLayer* _drop = nullptr;
 	ax::Node* _mainLayer = nullptr;
-	bool _exiting = false;   // +0x270 (keyBackClicked: once)
+	bool _exiting = false;   // m_exitingMenu (keyBackClicked: once)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/RetryLevelLayer.inc>
+#endif
 };

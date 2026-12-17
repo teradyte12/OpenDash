@@ -197,20 +197,22 @@ namespace
 	}
 }
 
+GJChallengeItem* getStoredChallenge(int slot) { return slot >= 0 && slot < 4 ? gStore.active[slot].get() : nullptr; }
+GJChallengeItem* getStoredQueuedChallenge(int slot) { return slot >= 0 && slot < 4 ? gStore.queued[slot].get() : nullptr; }
+GJChallengeItem* getStoredSecondaryQueuedChallenge(int slot) { return slot >= 0 && slot < 4 ? gStore.secondary[slot].get() : nullptr; }
+
 // GJChallengeItem (2.209 create 0x2f6fc0, createFromString 0x2f6d50)
 
 // GJChallengeItem::create (2.209 0x2f6fc0): goal / reward are the server values; the start offsets are rand()
 // based (x * 1000 with x = rand() / 32767), so only the differences are meaningful
 ChallengeItemPtr GJChallengeItem::create(int type, int goal, int reward, int id, const std::string& name)
 {
-	auto item = std::make_shared<GJChallengeItem>();
+	auto item = GJChallengeItem::makeShared();
 	item->type = type;
 	item->id = id;
 	item->name = name;
-	item->goalStart = (int)(((float)GameToolbox::crand() / 32767.0f) * 1000.0f);
-	item->goalCur = item->goalStart + goal;
-	item->rewardStart = (int)(((float)GameToolbox::crand() / 32767.0f) * 1000.0f);
-	item->rewardCur = item->rewardStart + reward;
+	item->goal.set(goal, (int)(((float)GameToolbox::crand() / 32767.0f) * 1000.0f));
+	item->reward.set(reward, (int)(((float)GameToolbox::crand() / 32767.0f) * 1000.0f));
 	return item;
 }
 
@@ -233,7 +235,8 @@ ChallengeItemPtr GJChallengeItem::createFromString(const std::string& str)
 ChallengeNode* ChallengeNode::create(ChallengeItemPtr item, ChallengesPage* page, bool isNew)
 {
 	ChallengeNode* node = new ChallengeNode();
-	if (node->init(std::move(item), page, isNew))
+	node->_item = std::move(item);   // the owner of the item init gets
+	if (node->init(node->_item.get(), page, isNew))
 	{
 		node->autorelease();
 		return node;
@@ -243,12 +246,14 @@ ChallengeNode* ChallengeNode::create(ChallengeItemPtr item, ChallengesPage* page
 }
 
 // ChallengeNode::init (2.209 0x9f2c0)
-bool ChallengeNode::init(ChallengeItemPtr item, ChallengesPage* page, bool isNew)
+bool ChallengeNode::init(GJChallengeItem* item, ChallengesPage* page, bool isNew)
 {
 	if (!ax::Node::init())
 		return false;
 
-	_item = item;
+	// an item that create() did not pass is kept without ownership (its caller keeps it alive)
+	if (_item.get() != item)
+		_item = ChallengeItemPtr(ChallengeItemPtr(), item);
 	_page = page;
 	const bool completed = item && item->completed;
 
@@ -280,7 +285,7 @@ bool ChallengeNode::init(ChallengeItemPtr item, ChallengesPage* page, bool isNew
 	nameLabel->setPosition({-140.f, 29.f});
 
 	// "Collect N name." (goldFont, scale 0.5, anchor (0,1), name position + (0,-20))
-	const int goal = item->goalCur - item->goalStart;
+	const int goal = item->goal.get();
 	std::string rewardName, rewardIcon;
 	rewardTypeInfo(item->type, goal, rewardName, rewardIcon);
 	auto collectLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"),
@@ -338,7 +343,7 @@ bool ChallengeNode::init(ChallengeItemPtr item, ChallengesPage* page, bool isNew
 			fill->setPosition({(fs.width - fs.width * 0.98f) * 0.5f, bs.height * 0.5f});
 
 			// the fill width = min(progress / goal * fillW, fillW) (progress = cur - start)
-			const int progress = item->progressCur - item->progressStart;
+			const int progress = item->count.get();
 			float w = ((float)progress / (float)goal) * fs.width;
 			if (w > fs.width)
 				w = fs.width;
@@ -347,14 +352,14 @@ bool ChallengeNode::init(ChallengeItemPtr item, ChallengesPage* page, bool isNew
 
 		// "%i / %i" (bigFont, scale 0.28, z 4) at (bar.w * 0.25, -5) from the bar
 		auto progressLabel = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"),
-													 fmt::format("{} / {}", item->progressCur - item->progressStart, goal));
+													 fmt::format("{} / {}", item->count.get(), goal));
 		progressLabel->setScale(0.28f);
 		addChild(progressLabel, 4);
 		const Size bs = bar->getContentSize();
 		progressLabel->setPosition(bar->getPosition() + Vec2(bs.width * 0.5f * 0.5f, -5.f));
 	}
 
-	const int reward = item->rewardCur - item->rewardStart;
+	const int reward = item->reward.get();
 	if (!item->completed)
 	{
 		// unfinished: GJ_bigDiamond_001 (scale 0.8) at (118, 0) and "%ix" (bigFont, anchor (1,0.5), scale 0.6) at (-20, 0)
@@ -870,7 +875,7 @@ void ChallengesPage::claimItem(ChallengeItemPtr item, Vec2 point)
 {
 	if (!item)
 		return;
-	const int reward = item->rewardCur - item->rewardStart;
+	const int reward = item->reward.get();
 
 	if (item->completed && !hasCompletedChallenge(*item))
 	{

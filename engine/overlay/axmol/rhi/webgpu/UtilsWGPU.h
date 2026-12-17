@@ -1,5 +1,5 @@
 /* OpenDash: WebGPU backend (rhi/webgpu) on emdawnwebgpu; clip y up, depth 0..1, origin top-left. Shaders are axslcc SPIR-V
-   turned into WGSL (tools/axslc_wgsl.py): uniform blocks in group 0 (dynamic offsets), textures in group 1 at N, samplers at N + 16. */
+   turned into WGSL at build time (AXSLCC.cmake): uniform blocks in group 0 (dynamic offsets), textures in group 1 at N, samplers at N + 16. */
 #pragma once
 
 #include "axmol/rhi/RHITypes.h"
@@ -9,7 +9,7 @@
 
 namespace ax::rhi::wgpu
 {
-inline constexpr uint32_t SAMPLER_BINDING_OFFSET = 16;   // (tools/axslc_wgsl.py)
+inline constexpr uint32_t SAMPLER_BINDING_OFFSET = 16;   // (the WGSL conversion's sampler bindings)
 inline constexpr uint32_t GROUP_UNIFORMS         = 0;
 inline constexpr uint32_t GROUP_TEXTURES         = 1;
 

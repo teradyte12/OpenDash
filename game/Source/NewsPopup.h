@@ -25,9 +25,9 @@ public:
 	// no read marks; entries with an id above `seenID` get the new-entry icon
 	static NewsPopup* create(std::vector<GJNewsEntry> entries, std::vector<std::string> headers, int seenID);
 	~NewsPopup() override;
+	OD_HOOKABLE bool init();
 
 private:
-	bool init();
 	bool _fixed = false;
 	std::vector<std::string> _headers;
 	ax::Label* _headerLabel = nullptr;
@@ -56,4 +56,8 @@ private:
 	std::string _url;                        // +0x300: the link the open alert opens
 	std::set<std::string> _failedImages;     // +0x320
 	std::set<std::string> _loadedTextures;   // +0x330 (released when the popup goes)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/NewsPopup.inc>
+#endif
 };

@@ -49,6 +49,13 @@ public:
     // OpenDash: cocos2d 2.2's CCLayer::init (GD code: `CCLayer::init()`) - anchor ignored for position,
     // window-sized. OpenDash's own layers call Node::init(), as they did when this was Node's.
     bool init() override;
+#ifdef OD_GEODE_HOST
+    // GD's CCLayer overrides these three (its input registration is Node::onEnter's here, for every node): Node's, out
+    // of line so a Geode mod's CCLayer hook reaches the layers only
+    OD_HOOKABLE void onEnter() override;
+    OD_HOOKABLE void onEnterTransitionDidFinish() override;
+    OD_HOOKABLE void onExit() override;
+#endif
 };
 
 //
@@ -60,7 +67,9 @@ All features from Layer are valid, plus the following new features:
 - opacity
 - RGB colors
 */
-class AX_DLL LayerColor : public Sprite
+// OpenDash: a Layer, as cocos2d 2.2's CCLayerColor (CCLayerRGBA : CCLayer, CCBlendProtocol). It draws one quad of the
+// white texture stretched to its content size, with the sprite program and command a Sprite draws with.
+class AX_DLL LayerColor : public Layer, public BlendProtocol
 {
 public:
     /** Creates a fullscreen black layer.
@@ -101,13 +110,72 @@ public:
     */
     void changeWidthAndHeight(float w, float h);
     LayerColor();
+    ~LayerColor() override;
     bool init() override;
-    // OpenDash: GD's CCLayerColor::initWithColor (create calls them from this file)
-    bool initWithColor(const Color32& color, float width, float height);
-    bool initWithColor(const Color32& color);
+    // OpenDash: GD's CCLayerColor::initWithColor (virtual in GD; create calls them from this file)
+    OD_HOOKABLE virtual bool initWithColor(const Color32& color, float width, float height);
+    OD_HOOKABLE virtual bool initWithColor(const Color32& color);
+
+    void axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
+    void setContentSize(const Size& size) override;
+    bool setProgramState(rhi::ProgramState* programState, bool ownPS = false) override;
+    void setProgramState(uint32_t type) override;
+    void setOpacityModifyRGB(bool modify) override;
+    bool isOpacityModifyRGB() const override;
+    // Sprite::sortAllChildren's sort: the children's event listeners are not marked for a resort
+    void sortAllChildren() override;
+
+    void setBlendFunc(const BlendFunc& blendFunc) override
+    {
+        if (_blendFunc != blendFunc)
+            odNotify(1);
+        _blendFunc = blendFunc;
+    }
+    const BlendFunc& getBlendFunc() const override { return _blendFunc; }
+
+    const V3F_T2F_C4B_Quad& getQuad() const { return _quad; }
+    Texture2D* odTexture() const { return _texture; }
+
+#ifdef OD_GEODE_HOST
+    // CCLayerColor::m_pSquareVertices / m_pSquareColors for Geode mods (ccVertex2F[4], ccColor4F[4]; corners (0, 0),
+    // (w, 0), (0, h), (w, h)). odGdSquare() hands out the arrays as GD keeps them (setContentSize 0x52990,
+    // updateColor 0x530a0 / CCLayerGradient::updateColor 0x53180); what was changed in them goes into _quad
+    // (odGdSquareFlush: before the layer draws and before the next hand-out), corner by corner
+    struct OdGdSquare
+    {
+        Vec2 vertices[4];
+        Color colors[4];
+    };
+    OdGdSquare& odGdSquare();
+    void odGdSquareFlush();
+    // GD's m_pSquareColors for the layer's colour and opacity (false: GD's updateColor writes none)
+    virtual bool odGdSquareColors(Color* out) const;
+    OdGdSquare* _odGdSquare = nullptr;   // (the copy handed out, the copy as made, GD's last values: 3)
+#endif
+
+protected:
+    void updateColor() override;
+    // the quad's corners and texture coordinates for the content size (Sprite::updatePoly's stretched quad of the
+    // 2 x 2 point rect)
+    void updateQuad();
+    void setMVPMatrixUniform();
+
+    BlendFunc _blendFunc;
+    Texture2D* _texture = nullptr;   // the white texture
+    V3F_T2F_C4B_Quad _quad;
+    PolygonInfo _polyInfo;           // (the triangles of _quad)
+    TrianglesCommand _odCmd;
+    rhi::UniformLocation _mvpMatrixLocation;
+    bool _opacityModifyRGB = false;
+    bool _insideBounds     = true;
+    bool _odSharePS        = Sprite::s_odShareScope;   // (see Sprite::s_odShareScope)
 
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(LayerColor);
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/LayerColor.inc>
+#endif
 };
 
 //
@@ -243,6 +311,10 @@ public:
      */
     bool initWithColor(const Color32& start, const Color32& end, const Vec2& v);
 
+#ifdef OD_GEODE_HOST
+    bool odGdSquareColors(Color* out) const override;
+#endif
+
 protected:
     void updateColor() override;
 
@@ -277,8 +349,8 @@ public:
     //
     // overrides
     //
-    void draw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
-    void setContentSize(const Vec2& size) override;
+    void axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
+    void setContentSize(const Size& size) override;
 
     void setStartOpacity(uint8_t opacity);
     uint8_t getStartOpacity() const;

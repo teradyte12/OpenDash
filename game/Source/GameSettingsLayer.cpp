@@ -29,6 +29,13 @@
 #include "axmol/base/Director.h"
 #include "axmol/ui/Scale9Sprite.h"
 
+#ifdef OPENDASH_GEODE
+#include "OpenDashGeode.h"
+
+// the Geode Mods toggle's tag (no game variable; -1 to -4 and -100x are taken)
+static constexpr int kGeodeTag = -5;
+#endif
+
 #if __has_include("KeybindingsLayer.h")
 #include "KeybindingsLayer.h"
 #define OPENDASH_HAS_KEYBINDINGS 1
@@ -230,6 +237,10 @@ bool GameSettingsLayer::init(int defaultTab)
 #ifdef __EMSCRIPTEN__
 	addOption(5, "Clicky\nCursor", "9004",
 			  "Changes the cursor when hovering over buttons and text boxes.");
+#endif
+#ifdef OPENDASH_GEODE
+	// not a game variable: the loader's own opt-in, the only switch for mods (on and off)
+	addToggle(5, "Geode\nMods", nullptr, kGeodeTag, "Loads mods from the Geode index. Takes effect after a restart.", false);
 #endif
 
 	// FUN_1402c2970 (GD 0x2c2970): the Offset and Scroll value controls, then the widgets after the toggles
@@ -600,6 +611,10 @@ void GameSettingsLayer::addToggle(int tab, const char* label, const char* key, i
 	}
 	else if (tag == -2)   // Practice Music Sync: GameStatsManager item 12/17 (see onToggle)
 		toggled = GameStatsManager::practiceMusicSyncUnlocked() && GameStatsManager::isItemEnabled(12, 17);
+#ifdef OPENDASH_GEODE
+	else if (tag == kGeodeTag)
+		toggled = opendash::geode::enabled();
+#endif
 
 	ax::Label* text = nullptr;
 	auto toggler = createToggleButton(
@@ -655,6 +670,19 @@ void GameSettingsLayer::onToggle(int tag, bool on)
 		if (auto pl = PlayLayer::getInstance()) pl->toggleMusicInPractice();
 		return;
 	}
+#ifdef OPENDASH_GEODE
+	// the choice is saved at once; the loader starts or stays off at the next start
+	if (tag == kGeodeTag)
+	{
+		opendash::geode::setEnabled(on);
+		AlertLayer::create("Geode Mods",
+						   on ? "Mods turn <cg>on</c> when OpenDash <cy>restarts</c>. Restart now?"
+							  : "Mods turn <cr>off</c> when OpenDash <cy>restarts</c>. Restart now?",
+						   "Later", "Restart", 320.f, nullptr, [](Node*) { opendash::geode::restart(); })
+			->show();
+		return;
+	}
+#endif
 	auto it = _keys.find(tag);
 	if (tag < 0 || it == _keys.end())
 		return;

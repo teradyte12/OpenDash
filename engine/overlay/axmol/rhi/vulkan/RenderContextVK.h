@@ -362,8 +362,8 @@ private:
     uint64_t _pwDisplayed{0};   // the newest id seen on screen (or given up on)
     bool _pwQuit{false};
     std::thread _pwThread;
-    // (vsync off: no limit by default - a cap of 4 held a heavy level at 1163 fps, 1776 without.
-    // AX_VK_MAX_QUEUED_FREE=4 = the old cap)
+    // (vsync off: no limit by default - a cap holds heavy levels back.
+    // AX_VK_MAX_QUEUED_FREE=4 = a cap of 4)
     int _maxQueuedVsync{1}, _maxQueuedFree{0};
     bool _earlyAcquire{false};   // (no present wait, vsync) acquire at waitFrameLatency
     void presentWaitLoop();

@@ -9,6 +9,13 @@
 #include "LevelControlConfig.h"
 #include "GJKeybindManager.h"
 #include "GJGameLevel.h"
+#include "PlayerObject.h"
+#include "DeathMarkerLayer.h"
+#include "GameToolbox/keyboard.h"
+
+#include <algorithm>
+#include <unordered_map>
+#include <fmt/format.h>
 
 #include "axmol/base/PointerEventListener.h"
 #include "axmol/base/EventDispatcher.h"
@@ -30,7 +37,7 @@ static UIButtonConfig dpadSetting(int i, bool dual);
 UILayer* UILayer::create()
 {
 	auto* layer = new (std::nothrow) UILayer();
-	if (!layer || !layer->init())
+	if (!layer || !layer->init(PlayLayer::getInstance()))
 	{
 		delete layer;
 		return nullptr;
@@ -40,10 +47,11 @@ UILayer* UILayer::create()
 }
 
 // UILayer::init (2.2091 0x66ff70)
-bool UILayer::init()
+bool UILayer::init(BaseGameLayer* layer)
 {
 	if (!ax::Layer::init()) return false;   // GD: a transparent CCLayerColor
 	auto* dir = ax::Director::getInstance();
+	_gameLayer = layer;
 
 	// setTouchEnabled(true): every pointer on the screen is this layer's (axmol hit-tests a listener against its node, so
 	// the test claims them all); a cancelled touch ends like a lifted one (ccTouchCancelled -> ccTouchEnded)
@@ -55,6 +63,20 @@ bool UILayer::init()
 	_listener->onPointerCancel = _listener->onPointerUp;
 	_eventDispatcher->addEventListenerWithSceneGraphPriority(_listener, this);
 
+	// UILayer::init (:86249-86267): four hidden GJUINodes at z 100 (dpad / jump for players 1 and 2)
+#if AX_TARGET_PLATFORM == AX_PLATFORM_ANDROID
+	_touchUI = true;
+#elif defined(__EMSCRIPTEN__)
+	_touchUI = od_ui_touch_device_js() != 0;
+#endif
+	for (int i = 0; i < 4; i++)
+	{
+		auto node = GJUINode::create(dpadSetting(i <= 1 ? 0 : 3, false));
+		addChild(node, 100);
+		node->setVisible(false);
+		_uiNodes.push_back(node);
+		if ((i & ~2) == 1) node->m_player2 = true;
+	}
 	// the pause button
 	auto pauseSpr = ax::Sprite::createWithSpriteFrameName("GJ_pauseBtn_clean_001.png");
 	pauseSpr->setOpacity(75);
@@ -71,20 +93,6 @@ bool UILayer::init()
 #endif
 	_pauseBtn->setVisible(touchOnly || GameManager::getInstance()->getGameVariable("0024"));
 #endif
-	// UILayer::init (:86249-86267): four hidden GJUINodes at z 100 (dpad / jump for players 1 and 2)
-#if AX_TARGET_PLATFORM == AX_PLATFORM_ANDROID
-	_touchUI = true;
-#elif defined(__EMSCRIPTEN__)
-	_touchUI = od_ui_touch_device_js() != 0;
-#endif
-	for (int i = 0; i < 4; i++)
-	{
-		auto node = GJUINode::create(dpadSetting(i <= 1 ? 0 : 3, false));
-		addChild(node, 100);
-		node->setVisible(false);
-		_uiNodes.push_back(node);
-		if ((i & ~2) == 1) node->m_player2 = true;
-	}
 	const auto win = dir->getVisibleSize();
 	// the practice checkpoint buttons (2.2081 UILayer::init :556211-556344)
 	{
@@ -172,6 +180,254 @@ void UILayer::doPause()
 	}
 }
 
+// the one-shot keybind actions held down (action -> the key that fired it): cleared when that key goes up
+static std::unordered_map<int, int>& heldActionKeys()
+{
+	static std::unordered_map<int, int> m;
+	return m;
+}
+
+// UILayer::handleKeypress (GD inline): GJKeybindManager (2.209 binds) maps the key - with the modifiers held on a press,
+// the plain key on a release - to the actions it fires. The one-shot actions fire on the press only: a held key's
+// auto-repeat comes through here again.
+void UILayer::handleKeypress(ax::gd::enumKeyCodes key, bool down, double timestamp)
+{
+	auto* pl = static_cast<PlayLayer*>(_gameLayer);
+	const int vk = static_cast<int>(key);
+	std::vector<int> actions;
+	if (down)
+	{
+		bool ctrl = false, alt = false, shift = false;
+		GameToolbox::modifiersDown(ctrl, alt, shift);
+		if (vk) actions = GJKeybindManager::sharedState()->actionsForKey(GJKeybindManager::keyWithModifiers(vk, ctrl, alt, shift));
+	}
+	else
+	{
+		// releases match the plain key: a Ctrl / Shift still held from the press must not strand a jump or a move
+		std::erase_if(heldActionKeys(), [vk](const auto& kv) { return kv.second == vk; });
+		if (vk) actions = GJKeybindManager::sharedState()->actionsForKey(vk);
+	}
+	_keypressKey = vk;
+	_keypressJump = false;
+	_inKeypress = true;
+	for (int action : actions)
+	{
+		if (down && action > 0x2717)
+		{
+			if (heldActionKeys().contains(action)) continue;
+			heldActionKeys()[action] = vk;
+		}
+		handleAction(action, down, timestamp);
+	}
+	_inKeypress = false;
+	_keypressKey = 0;
+	const bool jump = _keypressJump;
+	_keypressJump = false;
+	if (!jump) return;
+	if (!down)
+	{
+		if (!pl->queueButton(false, false, vk)) pl->handleButton(false, 1, true);
+		return;
+	}
+	pl->_jumpKeysHeld.insert(vk);   // (UILayer +0x242)
+	if (ax::latprobe::on())
+		ax::latprobe::record('C', ax::latprobe::g_frame.load(), ax::latprobe::now());
+	if (!pl->queueButton(true, false, vk))
+	{
+		pl->handleButton(true, 1, true);
+		pl->_latPending = ax::latprobe::on();
+	}
+}
+
+// UILayer::handleAction (2.2091 0x6713c0). Only the gameplay actions OpenDash has act; every action GD's switch lists
+// returns true, the rest false. Most act on the key-down edge only; several show a text alert (showTextAlert:
+// "<name>: On" / "Off").
+bool UILayer::handleAction(int action, bool down, double timestamp)
+{
+	auto* pl = static_cast<PlayLayer*>(_gameLayer);
+	const int vk = _keypressKey;
+	switch (action)
+	{
+	case 0x2711:   // Jump P1
+	case 0x2712:   // Jump P2 (OpenDash's applyButton drives both players in dual mode)
+		(action == 0x2711 ? _p1Jumping : _p2Jumping) = down;   // UILayer +0x242 / +0x243 (0x6713c0)
+		if (_inKeypress)
+			_keypressJump = true;
+		else if (!pl->queueButton(down, false, vk))
+			pl->handleButton(down, 1, true);
+		return true;
+	case 0x2713:   // Move Left P1
+	case 0x2714:   // Move Right P1
+	case 0x2715:   // Move Left P2
+	case 0x2716:   // Move Right P2
+		// GJBaseGameLayer::handleKeypress -> handleButton(down, 2 / 3, isPlayer1); a held key's auto-repeat is not a
+		// new press (the held map already has it)
+		if (pl->isPlatformer())
+		{
+			const int button = (action == 0x2713 || action == 0x2715) ? 2 : 3;
+			const bool p1 = action == 0x2713 || action == 0x2714;
+			if (down)
+			{
+				PlayerObject* p = (p1 || !pl->_levelSettings.twoPlayer) ? pl->_player1 : pl->_player2;
+				const bool held = button == 2 ? p->_heldLeft : p->_heldRight;
+				if (!held && !pl->queueButton(true, false, vk, button, p1)) pl->handleButton(true, button, p1);
+			}
+			else if (!pl->queueButton(false, false, vk, button, p1))
+				pl->handleButton(false, button, p1);
+		}
+		return true;
+	case 0x2717:   // Place Checkpoint ('Z': onCheck, once per press - the key repeat does not place more)
+		if (!down)
+			_checkKeyDown = false;   // (UILayer +0x244: the key went up)
+		else if (!_checkKeyDown)
+		{
+			_checkKeyDown = true;
+			if (pl->_isPracticeMode) onCheck();
+		}
+		return true;
+	case 0x271e:
+	case 0x271f:
+	case 0x272d:
+		return false;
+	default:
+		if (action < 0x2711 || action > 0x2730) return false;
+		break;
+	}
+	if (!down) return true;
+	switch (action)
+	{
+	case 0x2718:   // Delete Checkpoint ('X')
+		if (pl->_isPracticeMode) pl->removeCheckpoint(false);
+		break;
+	case 0x2719:   // Pause (UILayer::onPause, as Escape)
+		onPause();
+		break;
+	case 0x271a:   // Restart Level (canPauseGame: resetUINodeState, resetLevel - in practice mode onto the last checkpoint)
+		if (pl->canPauseGame())
+		{
+			resetUINodeState();
+			pl->resetLevel();
+		}
+		break;
+	case 0x271b:   // Full Reset (canPauseGame: resetUINodeState, PlayLayer::fullReset)
+		if (pl->canPauseGame())
+		{
+			resetUINodeState();
+			pl->fullReset();
+		}
+		break;
+	case 0x271c:   // Practice Hitboxes ('P': gv 0166 in practice mode, updateDebugDrawSettings)
+		if (pl->_isPracticeMode)
+		{
+			const bool on = GameManager::getInstance()->toggleGameVariable("0166");
+			pl->toggleDebugDraw();
+			showTextAlert("Practice Hitboxes: ", on, false);
+		}
+		break;
+	case 0x271d:   // Practice Mode
+		if (pl->canPauseGame())
+		{
+			if (!pl->_isPracticeMode) GameManager::getInstance()->_openedPracticeMode = true;
+			pl->togglePracticeMode(!pl->_isPracticeMode);
+		}
+		break;
+	case 0x2720:   // Start Pos: Previous
+	case 0x2721:   // Start Pos: Next
+	case 0x2722:   // Start Pos: None
+		if (pl->canPauseGame())
+		{
+			// the start positions of the mode (getStartPosObjectsForCurrentMode): from the active one the previous /
+			// next, past either end none; none active -> Next takes the first, Previous the last
+			if (action == 0x2722)
+			{
+				if (pl->_activeStartPos)
+				{
+					resetUINodeState();
+					pl->switchToStartPosObject(nullptr);
+					showTextAlert("Start Pos: None", false, true);
+				}
+				break;
+			}
+			const std::vector<GameObject*> list = pl->startPosObjectsForCurrentMode();
+			if (list.empty()) break;
+			const int n = (int)list.size();
+			int idx = -1;
+			const auto it = pl->_activeStartPos ? std::find(list.begin(), list.end(), pl->_activeStartPos) : list.end();
+			if (it != list.end()) idx = (int)(it - list.begin()) + (action == 0x2721 ? 1 : -1);
+			else idx = action == 0x2721 ? 0 : n - 1;
+			resetUINodeState();
+			if (idx < 0 || idx >= n)
+			{
+				pl->switchToStartPosObject(nullptr);
+				showTextAlert("Start Pos: None", false, true);
+				break;
+			}
+			pl->switchToStartPosObject(list[idx]);
+			showTextAlert(fmt::format("Start Pos {}: {}", idx + 1, PlayLayer::startPosDisplayName(list[idx])), false, true);
+		}
+		break;
+	case 0x2723:   // Auto-Checkpoints
+		showTextAlert("Auto-Checkpoints: ", GameManager::getInstance()->toggleGameVariable("0027"), false);
+		break;
+	case 0x2724:   // Platformer Checkpoints (gv 0146 "Disable Checkpoints", shown the other way round)
+		showTextAlert("Checkpoints: ", !GameManager::getInstance()->toggleGameVariable("0146"), false);
+		break;
+	// (0x2725 Ignore Damage and 0x2726 / 0x2727 Time Speed: editor levels only - OpenDash plays none)
+	case 0x2728:   // Hitbox On Death
+	{
+		const bool on = GameManager::getInstance()->toggleGameVariable("0179");
+		pl->toggleDebugDraw();
+		showTextAlert("Hitbox On Death: ", on, false);
+		break;
+	}
+	case 0x2729:   // All Death Markers (gv 0207 = markers off: the shown layers go)
+	{
+		const bool off = GameManager::getInstance()->toggleGameVariable("0207");
+		if (off) pl->dtRemoveMarkerLayers();
+		pl->dtLiveMarkersChanged();
+		showTextAlert("Death Markers: ", !off, false);
+		break;
+	}
+	case 0x272a:   // Global Death Markers
+		showTextAlert("Global Markers: ", GameManager::getInstance()->toggleGameVariable("0202"), false);
+		pl->dtLiveMarkersChanged();
+		break;
+	case 0x272b:   // Local Death Markers
+		showTextAlert("Local Markers: ", GameManager::getInstance()->toggleGameVariable("0200"), false);
+		pl->dtLiveMarkersChanged();
+		break;
+	case 0x272c:   // Death Marker Labels (gv 0208 = labels hidden)
+	{
+		const bool hidden = GameManager::getInstance()->toggleGameVariable("0208");
+		if (pl->_localMarkers) pl->_localMarkers->setLabelsVisible(!hidden);
+		if (pl->_globalMarkers) pl->_globalMarkers->setLabelsVisible(!hidden);
+		showTextAlert("Marker Labels: ", !hidden, false);
+		break;
+	}
+	case 0x272e:   // Live Death Markers
+		showTextAlert("Live Practice Markers: ", GameManager::getInstance()->toggleGameVariable("0216"), false);
+		pl->dtLiveMarkersChanged();
+		break;
+	case 0x272f:   // Hitbox Trail
+	{
+		const bool on = GameManager::getInstance()->toggleGameVariable("0213");
+		pl->toggleDebugDraw();
+		showTextAlert("Hitbox Trail: ", on, false);
+		break;
+	}
+	case 0x2730:   // Trail On Death
+	{
+		const bool on = GameManager::getInstance()->toggleGameVariable("0214");
+		pl->toggleDebugDraw();
+		showTextAlert("Trail On Death: ", on, false);
+		break;
+	}
+	default:
+		break;
+	}
+	return true;
+}
+
 // the pause button fades out while paused
 void UILayer::toggleMenuVisibility(bool visible)
 {
@@ -208,8 +464,8 @@ bool UILayer::onPointerDown(ax::PointerEvent* event)
 		return true;
 	pl->_latPending = ax::latprobe::on();
 	pl->_taps++;
-	pl->_player1->pushButton();
-	if (pl->_isDualMode) pl->_player2->pushButton();
+	pl->_player1->pushJumpInput();
+	if (pl->_isDualMode) pl->_player2->pushJumpInput();
 	pl->buttonEdge(true);
 	return true;
 }
@@ -238,8 +494,8 @@ void UILayer::onPointerUp(ax::PointerEvent* event)
 	if (pl) pl->_jumpPointersHeld.erase(event->getPointerId());
 	if (pl->queueButton(false, true, 0))
 		return;
-	pl->_player1->releaseButton();
-	if (pl->_isDualMode) pl->_player2->releaseButton();
+	pl->_player1->releaseJumpInput();
+	if (pl->_isDualMode) pl->_player2->releaseJumpInput();
 	pl->buttonEdge(false);
 }
 

@@ -1,5 +1,5 @@
-// GD's GameObject classes and the one GameObject::createWithKey makes per object id: a frozen copy generated from the 2.2081
-// bindings and the exe's createWithKey switch (emulated per id); its generators are archived, so it is not regenerated.
+// GD's GameObject classes and the one GameObject::createWithKey makes per object id: a frozen generated table of the 2.2081
+// createWithKey switch; it is not regenerated.
 #pragma once
 #include <cstdint>
 #include <algorithm>

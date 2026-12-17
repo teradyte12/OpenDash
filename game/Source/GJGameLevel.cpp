@@ -1,5 +1,3 @@
-#include "jukebox/JBSettings.h"
-#include "jukebox/NongManager.h"
 #include "GJGameLevel.h"
 #include "GameToolbox/conv.h"
 #include "GameToolbox/gdsave.h"
@@ -11,7 +9,9 @@
 
 #include <fmt/format.h>
 #include <algorithm>
+#include <functional>
 #include <random>
+#include <sstream>
 
 namespace
 {
@@ -115,62 +115,114 @@ std::string GJGameLevel::getAudioPath() const
 {
 	if (_songID > 0)
 		return MusicDownloadManager::getInstance()->existingSongPath(_songID);
-	// Jukebox (hooks/gj_game_level.cpp getAudioFileName): an official track's active NONG, when its file exists
-	auto& nongManager = jukebox::NongManager::get();
-	nongManager.m_currentlyPreparingNong = std::nullopt;
-	if (auto res = nongManager.getNongs(-_officialSongID - 1))
-	{
-		jukebox::Song* active = res.value()->active();
-		if (active->path() && jukebox::pathExists(active->path().value()))
-		{
-			nongManager.m_currentlyPreparingNong = res.value();
-			return jukebox::pathToString(active->path().value());
-		}
-	}
 	return LevelTools::getAudioFilename(_officialSongID);
 }
 
 void GJGameLevel::prefetchSong() const
 {
-	// (not getAudioPath: that also prepares Jukebox's NONG for the level about to play)
 	GameToolbox::webPrefetch(_songID > 0 ? fmt::format("songs/{}.ogg", _songID) : LevelTools::getAudioFilename(_officialSongID));
 	// and what playing reads mid-attempt (portal / coin particles, sounds, end screen), while the level page is open
 	GameToolbox::webPrefetchLevel();
 }
 
-// GJGameLevel::savePercentage (gd-ida-decomp.cpp:284620). Not ported: the click count / attempt time / legit flag, the
-// m_chk checksum and m_personalBests (none of them changes a percentage).
-void GJGameLevel::savePercentage(int percent, bool practice)
+// GJGameLevel::savePercentage (0x2641b0). m_clicks / m_attemptTime / m_personalBests are the saved k85 / k86 / k88.
+void GJGameLevel::savePercentage(int percent, bool practice, int clicks, int attempts, bool isChkValid)
 {
 	const int pct = std::max(std::min(percent, 100), 0);
-	if (practice)
+	const int best = practice ? (int)_practicePercent : getNormalPercent();
+	if (best < pct || (best == pct && clicks > 0 && coderInt("k85", 0) <= 0))
 	{
-		if ((int)_practicePercent < pct)
+		if (practice)
+		{
 			_practicePercent = (float)pct;
-		return;
-	}
-	if (getNormalPercent() < pct)
+			return;
+		}
 		_normalPercent = (float)pct;
-	if (_newNormalPercent2 < pct)
+	}
+	else if (practice)
+		return;
+	const int np2 = _newNormalPercent2;
+	if (np2 < pct)
+	{
 		_newNormalPercent2 = pct;
+		setCoderInt("k85", clicks);
+		setCoderInt("k86", attempts);
+		_isChkValid = isChkValid;
+		const unsigned a = (unsigned)attempts + 4085u;   // (32-bit wrap-around, as GD's)
+		_chk = (int)(a * a + ((unsigned)clicks + 3991u) * ((unsigned)pct + 8354u) + (unsigned)(isChkValid ? -50026557 : -50028039));
+		std::string bests = coderStr("k88");
+		if (!bests.empty())
+			bests += ",";
+		bests += std::to_string((unsigned)(pct - np2));
+		setCoderStr("k88", bests);
+	}
 	if (_orbCompletion < pct)
 		_orbCompletion = pct;
 }
 
-bool GJGameLevel::saveNewScore(int score, bool points, bool force)
+bool GJGameLevel::saveNewScore(int score, bool points, bool force, int coins)
 {
+	bool saved = false;
 	if (!points)
 	{
-		if (score < 1 || (_bestTime <= score && _bestTime != 0 && !force)) return false;
-		_bestTime = score;
-		return true;
+		if (score >= 1 && (score < _bestTime || _bestTime == 0 || force))
+		{
+			_bestTime = score;
+			_bestTimeCoins = coins;
+			saved = true;
+		}
 	}
-	if (score == 0 || (score <= _bestPoints && _bestPoints != 0 && !force)) return false;
-	_bestPoints = score;
-	return true;
+	else if (score != 0 && (score > _bestPoints || _bestPoints == 0 || force))
+	{
+		_bestPoints = score;
+		saved = true;
+	}
+	// 2.2091 0x264b10: every score goes to the local list, a record or not
+	storeNewLocalScore(score, points);
+	return saved;
 }
 
-// GJGameLevel::getCoinKey (gd-ida-decomp.cpp:269911-269935): daily / weekly levels (+560 dailyID > 0)
+void GJGameLevel::storeNewLocalScore(int value, bool points)
+{
+	std::string& str = points ? _localBestPoints : _localBestTimes;
+	std::vector<int> scores = scoreStringToVector(str);
+	if (std::find(scores.begin(), scores.end(), value) != scores.end())
+		return;
+	scores.push_back(value);
+	if (points)
+		std::sort(scores.begin(), scores.end(), std::greater<int>());
+	else
+		std::sort(scores.begin(), scores.end());
+	if (scores.size() > 10)
+		scores.pop_back();
+	std::string out;
+	for (size_t i = 0; i < scores.size(); i++)
+	{
+		if (i > 0) out += ',';
+		out += std::to_string(scores[i]);
+	}
+	str = out;
+}
+
+std::vector<int> GJGameLevel::scoreStringToVector(const std::string& str)
+{
+	std::vector<int> out;
+	if (str.empty())
+		return out;
+	std::stringstream ss(str);
+	std::string piece;
+	while (std::getline(ss, piece, ','))
+		out.push_back(std::atoi(piece.c_str()));
+	return out;
+}
+
+int GJGameLevel::nextMID()
+{
+	static int counter = 0;
+	return counter++;
+}
+
+// GJGameLevel::getCoinKey (:269911-269935): daily / weekly levels (+560 dailyID > 0)
 // "%i_%i_%i" (levelID, coin, dailyID), gauntlet levels (+397) "%i_%i_g", everything else "%i_%i".
 std::string GJGameLevel::getCoinKey(int coin) const
 {
@@ -292,6 +344,7 @@ void GJGameLevel::encodeWithCoder(GameToolbox::DSWriter& w)
 	putStr(d, "k5", _levelCreator);
 	putInt(d, "k6", _playerID);
 	putInt(d, "k60", _accountID);
+	putInt(d, "k7", _difficulty);
 	putInt(d, "k8", _officialSongID);
 	putInt(d, "k45", _songID);
 	putInt(d, "k11", _downloads);
@@ -342,8 +395,11 @@ void GJGameLevel::encodeWithCoder(GameToolbox::DSWriter& w)
 	putStr(d, "k105", _sfxIDs);
 	putInt(d, "k106", _songSize);
 	putInt(d, "k107", _bestTime);
+	putInt(d, "k121", _bestTimeCoins);
 	putInt(d, "k108", _bestPoints);
 	putInt(d, "k111", _platformerSeed);
+	putStr(d, "k109", _localBestTimes);
+	putStr(d, "k110", _localBestPoints);
 	putBool(d, "k112", _disableShake);
 	putStr(d, "k147", _creatorControls);
 	putStr(d, "k149", _controlsB64);
@@ -386,6 +442,7 @@ GJGameLevel* GJGameLevel::createWithCoder(const GameToolbox::GDNode& d)
 	l->_levelCreator = getStr(d, "k5");
 	l->_playerID = getInt(d, "k6");
 	l->_accountID = getInt(d, "k60");
+	l->_difficulty = getInt(d, "k7");
 	l->_officialSongID = getInt(d, "k8");
 	l->_songID = getInt(d, "k45");
 	l->_downloads = getInt(d, "k11");
@@ -436,8 +493,11 @@ GJGameLevel* GJGameLevel::createWithCoder(const GameToolbox::GDNode& d)
 	l->_sfxIDs = getStr(d, "k105");
 	l->_songSize = getInt(d, "k106");
 	l->_bestTime = getInt(d, "k107");
+	l->_bestTimeCoins = getInt(d, "k121");
 	l->_bestPoints = getInt(d, "k108");
 	l->_platformerSeed = getInt(d, "k111");
+	l->_localBestTimes = getStr(d, "k109");
+	l->_localBestPoints = getStr(d, "k110");
 	l->_disableShake = getBool(d, "k112");
 	l->_creatorControls = getStr(d, "k147");
 	l->_controlsB64 = getStr(d, "k149");

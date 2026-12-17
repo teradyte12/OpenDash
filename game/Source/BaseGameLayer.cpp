@@ -1,12 +1,16 @@
+#include <algorithm>
 #include <chrono>
 #include "OdPool.h"
 #include <mutex>
 #include "ODPrefetch.h"
 #include "BaseGameLayer.h"
+#include "GameManager.h"
 #include "ODEnv.h"
 #include "GDShaderLayer.h"
 #include <optional>
 #include "EffectGameObject.h"
+#include "ColorAction.h"
+#include <cstddef>
 #include "GDObjectSetup.h"
 #include "PlayLayer.h"
 #include "OBB2D.h"
@@ -46,12 +50,15 @@ void BaseGameLayer::update(float dt)
 
 bool BaseGameLayer::init()
 {
-	return ax::Node::init();
+	if (!ax::Node::init())
+		return false;
+	GameManager::getInstance()->m_gameLayer = this;   // GJBaseGameLayer::init
+	return true;
 }
 
 void BaseGameLayer::initBatchNodes()
 {
-	// One container for ALL object sprites: children sort by a packed-int localZOrder (packLocalZ, gdclone's flat global sort); sprites are
+	// One container for ALL object sprites: children sort by a packed-int localZOrder (packLocalZ, one flat global sort); sprites are
 	// premultiplied, additive via the alpha-0 trick in GameObject::update. A glow sits one childZ step behind its owner.
 	_objectLayer = GDRangeNode::create();   // (GDShaderLayer.h: z-range filtered passes for the ShaderLayer)
 	if (GDRangeNode::batchTypes().empty())   // the classes Sprite::draw draws alone (no visit / draw override): batched
@@ -154,7 +161,7 @@ void BaseGameLayer::updateLayerCapacity(std::string_view s)
 
 void BaseGameLayer::fillColorChannel(std::span<std::string_view> colorString, int id)
 {
-	// ColorAction::setupFromMap (IDA :480405-480499): 1/2/3 RGB, 4 player colour, 5 blending, 7 opacity
+	// ColorAction::setupFromMap (:480405-480499): 1/2/3 RGB, 4 player colour, 5 blending, 7 opacity
 	// (applied only with key 8 > 0), 9 copy colour id
 	SpriteColor col(ax::Color32(0, 0, 0, 255), 255.f, false);
 	float opacity = 1.f;
@@ -260,7 +267,7 @@ void BaseGameLayer::spawnObject(GameObject* gameObj, double carry, const std::ve
 void BaseGameLayer::spawnGroupNow(int group, double carry, RemapPtr remap, bool ordered, GameObject* src)
 {
 	if (!_groups.contains(group)) return;
-	// GJBaseGameLayer::spawnGroup (IDA :443163): a group spawns at most once per (remap, player, group) until the spawned
+	// GJBaseGameLayer::spawnGroup (:443163): a group spawns at most once per (remap, player, group) until the spawned
 	// set is cleared (:469484/:469486), so a zero-delay spawn loop stops. Remap key = the negated last remap element.
 	const int remapKey = remap && !remap->empty() ? remap->key : 0;
 	// (2.2081 0x21ab80: with the 2.2 changes on, the key also holds the spawning trigger's uniqueID, so two Spawn triggers
@@ -274,7 +281,7 @@ void BaseGameLayer::spawnGroupNow(int group, double carry, RemapPtr remap, bool 
 		for (GameObject* gameObj : objs) spawnOne(gameObj, carry, remap);
 		return;
 	}
-	// spawnObjectsInOrder (IDA :421726): sorted by TRUNCATED x (sortGroups :453213), the first spawnable
+	// spawnObjectsInOrder (:421726): sorted by TRUNCATED x (sortGroups :453213), the first spawnable
 	// trigger at once, later ones queued (x - x0) / 311.580109 s after it, minus the overshoot that got here
 	std::vector<GameObject*> order;
 	for (GameObject* o : objs)
@@ -352,7 +359,7 @@ void BaseGameLayer::processPendingSpawns(double dtOverride)
 		}
 	}
 	_spawnedGroups.clear();   // ...and after it (:469486)
-	// GJEffectManager::updateTimers (IDA :482625), right after the spawn queue and before prepareMoveActions
+	// GJEffectManager::updateTimers (:482625), right after the spawn queue and before prepareMoveActions
 	// (:469492): the tick's (time-warped) dt
 	updateTimers(tickDt);
 }
@@ -381,6 +388,21 @@ void BaseGameLayer::toggleGroup(int group, bool on)
 
 // GJEffectManager::playerButton (:482526): skipped if disabled (+0), dual and player 1's button (+28), or tied to
 // the other player (+16); a release only reaches hold actions (+8). Hold 1 = on while held, 2 = on while released, 0 = flip; tap 0 = flip, 1 = on, 2 = off.
+#ifdef OD_GEODE_HOST
+void BaseGameLayer::visit()
+{
+	if (s_odVisitCtx.node == this)   // visited by its parent's axVisit
+	{
+		const OdTraversal ctx = s_odVisitCtx;
+		s_odVisitCtx.node = nullptr;
+		axVisit(ctx.renderer, *ctx.transform, ctx.flags);
+		return;
+	}
+	auto* renderer = _director->getRenderer();
+	axVisit(renderer, _director->getMatrix(ax::MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW), FLAGS_TRANSFORM_DIRTY);
+}
+#endif
+
 void BaseGameLayer::playerButton(bool down, bool player1)
 {
 	if (_touchActions.empty()) return;
@@ -1126,7 +1148,7 @@ void BaseGameLayer::processMoveActions(float dt)
 	{
 		if (claimedMoves.contains(dictObject.first)) continue;
 		GroupProperties* currentGroup = &_groups[dictObject.first];   // (an empty group when it has no objects)
-		// GJBaseGameLayer::processMoveActions (IDA :427790): STATIC objects take m_newPosStatic, OPTIMIZED ones (type 7)
+		// GJBaseGameLayer::processMoveActions (:427790): STATIC objects take m_newPosStatic, OPTIMIZED ones (type 7)
 		// m_newPosOptimized, which only receives its delta on the tick's last substep.
 		MoveOp op;
 		op.group = currentGroup;
@@ -1377,7 +1399,7 @@ bool BaseGameLayer::areaContext(AreaFx& fx, float dt, AreaCtx& a)
 	else
 	{
 		// tryGetMainObject (:468842 processAreaEffects), strictly the main object: with none the reference point stays at the origin and
-		// the instance still runs (the IDA skips only the "if (MainObject)" body, so a.centre is default-constructed)
+		// the instance still runs (GD skips only the "if (MainObject)" body, so a.centre is default-constructed)
 		if (GameObject* mo = tryGetMainObject(t->rg(t->_centerGroupID))) a.c = mo->getRealPosition();
 	}
 	a.c.x += a.offset;
@@ -3328,7 +3350,7 @@ void BaseGameLayer::runRotateCommand(float duration, float totalDegrees, int eas
 void BaseGameLayer::runFollowCommand(float duration, int groupID, int followGroupID, float scaleX, float scaleY)
 {
 	this->_effectManager->runFollowCommand(duration, groupID, followGroupID, scaleX, scaleY);
-	// processFollowActions (IDA :428300) adds (mainPos - mainPos at the START of the tick) * mod: the reference is the followed
+	// processFollowActions (:428300) adds (mainPos - mainPos at the START of the tick) * mod: the reference is the followed
 	// object's position NOW (triggers fire after the tick's move step).
 	if (GroupCommandObject* gco = _effectManager->_groupActions.empty() ? nullptr : _effectManager->_groupActions.back())
 		if (GameObject* followed = tryGetMainObject(followGroupID))
@@ -3339,7 +3361,7 @@ void BaseGameLayer::runFollowCommand(float duration, int groupID, int followGrou
 }
 
 // a dynamic Move / Rotate record whose trigger is in the group (controlTriggersInGroup -> controlDynamicMove/RotateCommand
-// for a 901 / 1346 with Dynamic Mode, IDA :468326-468333)
+// for a 901 / 1346 with Dynamic Mode, :468326-468333)
 template <class T> static bool dynInGroup(const T& d, int groupID)
 {
 	return d.trig && std::find(d.trig->_groups.begin(), d.trig->_groups.end(), groupID) != d.trig->_groups.end();
@@ -3348,7 +3370,7 @@ template <class T> static bool dynInGroup(const T& d, int groupID)
 void BaseGameLayer::pauseGroupActions(int groupID, bool pause)
 {
 	_effectManager->pauseActionsForGroup(groupID, pause);
-	// controlDynamicCommand (IDA :421877) GJActionCommand 1 (pause): +46 = +47 = 1; 2 (resume): both 0
+	// controlDynamicCommand (:421877) GJActionCommand 1 (pause): +46 = +47 = 1; 2 (resume): both 0
 	for (auto& d : _dynMoves) if (dynInGroup(d, groupID)) d.paused = d.pauseEdge = pause;
 	for (auto& d : _dynRotates) if (dynInGroup(d, groupID)) d.paused = d.pauseEdge = pause;
 	// controlTriggersInGroup (2.2081 0x21e190) 3006-3010 -> controlAreaEffect (0x2279f0): the instances of the group's
@@ -3400,8 +3422,8 @@ void BaseGameLayer::stopGroupActions(int groupID)
 	});
 }
 
-// Group-pulse progress: key "gp_<groupID>", value = pulse progress 0..1 (gdclone pulse.rs pushes
-// (progress, mod) per frame; GameObject::update lerps each object's live color by this).
+// Group-pulse progress: key "gp_<groupID>", value = pulse progress 0..1 (pushed
+// as (progress, mod) per frame; GameObject::update lerps each object's live color by this).
 void BaseGameLayer::updateTweenAction(float value, std::string_view key)
 {
 	if (key.size() > 3 && key.substr(0, 3) == "gp_")
@@ -3719,7 +3741,7 @@ void BaseGameLayer::processColors(bool stepPulses)
 }
 
 // ======================================== GD 2.2 trigger runtime ========================================
-// Key tables: IDA customObjectSetup / GJEffectManager (citations inline). Triggers: EffectGameObject.cpp (activate22).
+// Key tables: customObjectSetup / GJEffectManager (citations inline). Triggers: EffectGameObject.cpp (activate22).
 
 void BaseGameLayer::setTimerValue(int item, double v)
 {
@@ -3797,6 +3819,56 @@ void BaseGameLayer::gameEvent(int event, int extra1, int extra2)
 		if (extra2 == 0) break;
 		extra2 = 0;
 	}
+}
+
+static_assert(sizeof(GDHSV) == sizeof(ax::gd::ccHSVValue) && offsetof(GDHSV, sChecked) == offsetof(ax::gd::ccHSVValue, absoluteSaturation)
+				  && offsetof(GDHSV, vChecked) == offsetof(ax::gd::ccHSVValue, absoluteBrightness),
+			  "a trigger's GDHSV is passed as GD's ccHSVValue");
+
+// GJBaseGameLayer::updateColor (2.2091 0x32b610)
+void BaseGameLayer::updateColor(ax::Color32& color, float fadeTime, int colorID, bool blending, float opacity,
+								ax::gd::ccHSVValue& copyHSV, int colorIDToCopy, bool copyOpacity,
+								EffectGameObject* callerObject, int unk1, int unk2)
+{
+	GDHSV& hsv = reinterpret_cast<GDHSV&>(copyHSV);   // (the trigger's own _hsv: the action keeps pointing at it)
+	const bool copies = colorIDToCopy > -1;
+	auto& targetChan = _colorChannels.at(colorID);
+	targetChan._applyHsv = copies;
+
+	// Channel exclusivity: stop any color action already animating this channel before starting a new one
+	if (targetChan._colorAction)
+	{
+		stopEffectAction(targetChan._colorAction);
+		targetChan._colorAction = nullptr;
+	}
+
+	// GD's new ColorAction replaces the channel's action at creation, copy id included (+116): a plain colour trigger cuts a copy link.
+	// It fades from what the channel shows without pulses: the inherited colour of a copying channel, else its base.
+	const Color32 fromCol = (targetChan._copyingColorID > 0 && targetChan._activeValid) ? targetChan._inheritedColor
+																					  : targetChan._color;
+	if (colorIDToCopy <= -1)
+	{
+		targetChan._copyingColorID = -1;
+		targetChan._copyOpacity = false;
+		targetChan._copyFadeDur = 0.f;
+	}
+	else
+	{
+		// GJBaseGameLayer::updateColor (2.2081 0x223970) links the copy (+0x78) at FIRE; the inherited-colour
+		// pass then fades from what the channel showed toward the live source, HSV after the lerp
+		targetChan._copyingColorID = colorIDToCopy;
+		targetChan._hsvModifier = hsv;
+		targetChan._applyHsv = true;
+		targetChan._copyFadeFrom = fromCol;
+		targetChan._copyFadeDur = fadeTime;
+		targetChan._copyFadeElapsed = 0.f;
+	}
+	auto colorAct = ColorAction::create(
+		fadeTime, &targetChan, fromCol, color,
+		targetChan._opacity, opacity * 255.0f, colorIDToCopy, &hsv);
+	targetChan._colorAction = colorAct;
+	runEffectAction(colorAct);
+	targetChan._blending = blending;
 }
 
 void BaseGameLayer::controlEventLink(int uid, int controlID, int mode)
@@ -3917,6 +3989,81 @@ void BaseGameLayer::refreshExtendedOrder(bool init)
 		_extendedObjects.back() = o;
 		--k;   // the entry swapped into this slot is examined next
 	}
+}
+
+// addToSection (0x32f280): x section (int)(x * 0.01), y section (int)(y * the y factor: 0.01 in a platformer level or with
+// dynamic height, else 0), each 0 for a position <= 0. A cell lists its objects in section order.
+void BaseGameLayer::buildGdSections()
+{
+	const unsigned int frame = _director->getTotalFrames();
+	if (frame == _gdSectionsFrame) return;
+	_gdSectionsFrame = frame;
+	const double yf = (_levelSettings.platformer || _levelSettings.dynamicHeight) ? (double)0.01f : 0.0;
+	auto secOf = [](double v, double f) {
+		if (!(v > 0.0)) return 0;
+		return (int)(v < 10000000.0 ? f * v : (double)((float)f * 1e7f));
+	};
+	for (auto& cell : _gdSectionCells) cell->clear();
+	for (auto& sizes : _gdSectionSizeColumns) std::fill(sizes->begin(), sizes->end(), 0);
+	for (const auto& section : _sectionObjects)
+		for (GameObject* o : section)
+		{
+			const ax::Vec2 p = o->getRealPosition();
+			const int sx = secOf(p.x, (double)0.01f), sy = yf > 0.0 ? secOf(p.y, yf) : 0;
+			if ((size_t)sx >= _gdSections.size())
+			{
+				_gdSections.resize(sx + 1, nullptr);
+				_gdSectionSizes.resize(sx + 1, nullptr);
+			}
+			if (!_gdSections[sx])
+			{
+				_gdSectionColumns.push_back(std::make_unique<std::vector<std::vector<GameObject*>*>>());
+				_gdSections[sx] = _gdSectionColumns.back().get();
+				_gdSectionSizeColumns.push_back(std::make_unique<std::vector<int>>());
+				_gdSectionSizes[sx] = _gdSectionSizeColumns.back().get();
+			}
+			auto& column = *_gdSections[sx];
+			auto& sizes = *_gdSectionSizes[sx];
+			if ((size_t)sy >= column.size())
+			{
+				column.resize(sy + 1, nullptr);
+				sizes.resize(sy + 1, 0);
+			}
+			if (!column[sy])
+			{
+				_gdSectionCells.push_back(std::make_unique<std::vector<GameObject*>>());
+				column[sy] = _gdSectionCells.back().get();
+			}
+			column[sy]->push_back(o);
+			++sizes[sy];
+		}
+}
+
+std::vector<std::vector<std::vector<GameObject*>*>*>& BaseGameLayer::gdSections()
+{
+	buildGdSections();
+	return _gdSections;
+}
+
+std::vector<std::vector<int>*>& BaseGameLayer::gdSectionSizes()
+{
+	buildGdSections();
+	return _gdSectionSizes;
+}
+
+bool BaseGameLayer::shouldExitHackedLevel()
+{
+	int most = 0, used = 0, empty = 0;
+	for (std::vector<int>* sizes : gdSectionSizes())
+		if (sizes)
+			for (const int n : *sizes)
+			{
+				most = std::max(most, n);
+				if (n > 0) ++used;
+				else ++empty;
+			}
+	const int limit = static_cast<float>(empty) / static_cast<float>(used) > 0.9f ? 4000 : 8000;
+	return most > limit;
 }
 
 void BaseGameLayer::extendedResection(GameObject* o)
@@ -4061,7 +4208,7 @@ int BaseGameLayer::objectTypeToGameEvent(int type)
 
 // ---- keyframe animations (3032 keys / 3033 trigger) --------------------------------------------------------------
 
-// playKeyframeAnimation (IDA :451933); groups by refreshKeyframeAnims :428962 (3032s by raw key 373, ordered by key 374). One command per
+// playKeyframeAnimation (:451933); groups by refreshKeyframeAnims :428962 (3032s by raw key 373, ordered by key 374). One command per
 // key-373 value among the animation group's (76) 3032s; target = trigger's 51, else the key's 51. 3033 mods default 0 (545 / 546 -> 521 / 523).
 void BaseGameLayer::addKeyframeAnimation(EffectGameObject* t)
 {
@@ -4142,7 +4289,7 @@ void BaseGameLayer::addKeyframeAnimation(EffectGameObject* t)
 	}
 }
 
-// GJEffectManager::updateEffects case 5 (IDA :486386-486722), by index (a zero-delay key spawn can add commands that
+// GJEffectManager::updateEffects case 5 (:486386-486722), by index (a zero-delay key spawn can add commands that
 // run this same pass). elapsed += dt BEFORE the evaluation. Key spawns fire when eased progress passes 0.95.
 void BaseGameLayer::prepareKeyframes(float dt)
 {
@@ -4974,7 +5121,7 @@ void BaseGameLayer::addRemapTargets(std::set<int>& groups, const std::vector<Gam
 
 void BaseGameLayer::optimizeMoveGroups(const std::vector<GameObject*>& objects)
 {
-	// optimizeMoveGroups (2.2081 0x230a20; 2.206 IDA :452260), first in updateSpecialGroupData: `mains` = groups whose main object is
+	// optimizeMoveGroups (2.2081 0x230a20; 2.206 :452260), first in updateSpecialGroupData: `mains` = groups whose main object is
 	// promoted, `wholes` = groups whose every member is (rotate / scale targets). Key offsets: +0x5c8 51, +0x5cc 71, +0x608 395, +0x624 401, +0x614 538.
 	std::set<int> mains, wholes;
 	for (GameObject* o : objects)

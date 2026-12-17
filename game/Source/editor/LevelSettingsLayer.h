@@ -28,6 +28,10 @@ public:
 	ax::Label* _copy = nullptr;       // +0x258
 	ax::Label* _opacity = nullptr;    // +0x260
 	ax::Label* _blending = nullptr;   // +0x268
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ColorChannelSprite.inc>
+#endif
 };
 ColorChannelSprite* createColorChannelSprite();
 // LevelSettingsLayer::updateColorSprite 0x45acd0

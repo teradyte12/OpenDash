@@ -259,6 +259,10 @@ protected:
 
     static std::string s_etc1AlphaFileSuffix;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/TextureCache.inc>
+#endif
 };
 
 #if AX_ENABLE_CONTEXT_LOSS_RECOVERY

@@ -36,7 +36,7 @@ public:
 
 };
 
-// GD AchievementNotifier (PC 2.2081 0x3ab00, gd-ida-decomp.cpp :21549): shows queued achievement bars one at a time,
+// GD AchievementNotifier (PC 2.2081 0x3ab00, :21549): shows queued achievement bars one at a time,
 // 3.2 s each; a bar moves along with scene switches (ax::Director::s_odWillSwitchToScene = GD's willSwitchToScene).
 class AchievementNotifier : public ax::Node
 {

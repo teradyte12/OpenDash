@@ -700,7 +700,7 @@ void ParticleSystemQuad::updateParticleQuads()
 }
 
 // overriding draw method
-void ParticleSystemQuad::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void ParticleSystemQuad::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
     // quad command
     if (_particleCount > 0)

@@ -1372,6 +1372,11 @@ float SetupTriggerPopup::valueToSlider(int tag, float value)
 	return std::clamp((value - mn) / (mx - mn), 0.f, 1.f);
 }
 
+void SetupTriggerPopup::updateSlider(int tag)
+{
+	if (auto it = _sliders.find(tag); it != _sliders.end()) it->second->setValue(valueToSlider(tag, getValue(tag)));
+}
+
 void SetupTriggerPopup::updateValue(int tag, float value)
 {
 	if (_toggles.count(tag)) updateToggleItem(tag, value != 0.f);

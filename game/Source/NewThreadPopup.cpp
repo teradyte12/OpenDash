@@ -33,7 +33,7 @@ using namespace ax;
 namespace
 {
 // GD colour 0x5d341f (the dark box fill): the 2.209 code writes `mov word [rsp+50], 0x345d; mov byte [rsp+52], 0x1f`,
-// so the ccColor3B bytes are r=0x5d g=0x34 b=0x1f (verified in the binary, init 0xee4e2 / 0xeebe4 / 0xeeed6).
+// so the ccColor3B bytes are r=0x5d g=0x34 b=0x1f (init 0xee4e2 / 0xeebe4 / 0xeeed6).
 const Color32 kBoxColour{0x5d, 0x34, 0x1f, 0xff};
 
 // GD colour 0xf0f0f0 (threadBtn sprites, init 0xee82a / 0xee908).

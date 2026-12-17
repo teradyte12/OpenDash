@@ -97,6 +97,7 @@ The RenderView for win32,linux,macos,wasm
 #endif
 
 #if defined(__EMSCRIPTEN__)
+#    include <emscripten/em_js.h>
 #    include <emscripten/html5.h>
 #endif
 
@@ -1241,6 +1242,8 @@ bool RenderView::isGfxContextReady()
 void RenderView::end()
 {
     _vkSurface = nullptr;
+    // OpenDash: no input after the Director is gone (a mouse move while quitting reached screenToWorld without a view)
+    GLFWEventHandler::setRenderView(nullptr);
 
     if (_mainWindow)
     {
@@ -1390,8 +1393,25 @@ void RenderView::setDefaultIcon() const
 }
 #endif /* AX_ICON_SET_SUPPORT */
 
+#if defined(__EMSCRIPTEN__)
+// the page's cursor (GLFW's web port leaves a CSS-hidden cursor hidden and has no GLFW_CURSOR_HIDDEN): the canvas style
+// and the flags the game's gameplay cursor and hover cursor keep (Module.odHideCursor / odWantLock); shown = unlocked
+EM_JS(void, ax_web_set_cursor_visible, (int visible), {
+    var c = Module.canvas || document.getElementById('canvas');
+    Module.odHideCursor = visible ? 0 : 1;
+    Module.odWantLock = 0;
+    if (!c) return;
+    c.style.cursor = visible ? 'default' : 'none';
+    if (document.pointerLockElement === c && document.exitPointerLock) document.exitPointerLock();
+});
+#endif
+
 void RenderView::setCursorVisible(bool isVisible)
 {
+#if defined(__EMSCRIPTEN__)
+    ax_web_set_cursor_visible(isVisible ? 1 : 0);
+    return;
+#endif
     if (_mainWindow == NULL)
         return;
 
@@ -1914,6 +1934,14 @@ void RenderView::onWebFullscreenCallback(int /*eventType*/, const EmscriptenFull
 }
 
 #endif
+
+// cocos2d's CCEGLView::swapBuffers point (a hook target): OpenDash presents in presentFrame. The body is its own, so
+// identical-code folding never merges it with another function.
+void RenderView::swapBuffers()
+{
+    static volatile unsigned s_calls = 0;
+    s_calls = s_calls + 1;
+}
 
 }  // namespace ax
 

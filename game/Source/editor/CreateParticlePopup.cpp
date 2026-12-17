@@ -142,7 +142,7 @@ namespace
 	};
 	ParticleClipboard s_clipboard;
 
-	// DAT_14090c080: the exe's LCG state update reads (zero-initialised)
+	// DAT_14090c080: GD's LCG state update reads (zero-initialised)
 	uint32_t s_respawnSeed = 0;
 	float respawnRand()
 	{
@@ -173,10 +173,10 @@ namespace
 			return nullptr;
 		}
 
-		void visit(Renderer* renderer, const Mat4& transform, uint32_t flags) override
+		void axVisit(Renderer* renderer, const Mat4& transform, uint32_t flags) override
 		{
 			redraw();
-			LayerColor::visit(renderer, transform, flags);
+			LayerColor::axVisit(renderer, transform, flags);
 		}
 
 		GDParticleSystem* _particle = nullptr;   // +0x228
@@ -257,7 +257,7 @@ namespace
 		bool initPopup(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs, std::string str)
 		{
 			if (!PopupLayer::init()) return false;
-			_shade = 150;
+			setOpacity(150);
 			_updating = true;
 			_noElasticity = true;   // +0x254
 			_ed = dynamic_cast<LevelEditorLayer*>(PlayLayer::getInstance());

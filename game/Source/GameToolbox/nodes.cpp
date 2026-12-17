@@ -5,6 +5,8 @@
 #include "axmol/2d/Transition.h"
 #include "axmol/2d/Sprite.h"
 #include "axmol/2d/Label.h"
+#include "axmol/2d/Layer.h"
+#include "axmol/2d/MenuItem.h"
 #include "AltDirector.h"
 
 #include "getTextureString.h"
@@ -12,7 +14,7 @@
 USING_NS_AX;
 
 
-// cocos2d::CCLabelBMFont::limitLabelWidth (gd-ida-decomp.cpp:816032): from scale 1, shrink to width/w only when
+// cocos2d::CCLabelBMFont::limitLabelWidth (:816032): from scale 1, shrink to width/w only when
 // the text is wider (and the limit > 0), then cap at normalScale and floor at minScale - each only when non-zero.
 void GameToolbox::limitLabelWidth(ax::Label* label, float width, float normalScale, float minScale) {
 	label->setScale(1.f);
@@ -103,4 +105,30 @@ void GameToolbox::addProgressBarFill(Sprite* bar, int percent, Color32 color, in
 	float cut = ((float)percent / 100.f) * w;
 	if (w <= cut) cut = w;
 	fill->setTextureRect(Rect(0.f, 0.f, cut, fill->getTextureRect().size.height));
+}
+
+// GameToolbox::addBackButton (0x6f020)
+void GameToolbox::addBackButton(ax::Layer* parent, ax::MenuItem* menuItem) {
+	auto hint = ax::Sprite::createWithSpriteFrameName("controllerBtn_B_001.png");
+	parent->addChild(hint);
+	const ax::Vec2 world = menuItem->getParent()->convertToWorldSpace(menuItem->getPosition());
+	hint->setPosition(parent->convertToNodeSpace(world) + ax::Vec2(28.f, 10.f));
+	hint->setScale(0.7f);
+}
+
+// GameToolbox::addRThumbScrollButton (0x6f100)
+void GameToolbox::addRThumbScrollButton(ax::Layer* parent) {
+	const ax::Size win = ax::Director::getInstance()->getCanvasSize();
+	auto thumb = ax::Sprite::createWithSpriteFrameName("controllerBtn_RThumb_001.png");
+	parent->addChild(thumb);
+	const float screenRight = ax::Director::getInstance()->getVisibleOrigin().x + ax::Director::getInstance()->getVisibleSize().width;
+	thumb->setPosition({screenRight - 24.f, win.height * 0.5f + 80.f});
+	auto up = ax::Sprite::createWithSpriteFrameName("edit_upBtn_001.png");
+	parent->addChild(up);
+	up->setPosition(thumb->getPosition() + ax::Vec2(0.f, 22.f));
+	up->setScale(0.7f);
+	auto down = ax::Sprite::createWithSpriteFrameName("edit_downBtn_001.png");
+	parent->addChild(down);
+	down->setPosition(thumb->getPosition() + ax::Vec2(0.f, -22.f));
+	down->setScale(0.7f);
 }

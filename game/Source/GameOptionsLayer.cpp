@@ -366,14 +366,14 @@ bool UIPOptionsLayer::initLayer()
 	setOpacity(255);
 
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2(0.f, 0.f));
+	_buttonMenu = menu;   // UIPOptionsLayer::init 0x3ab900: m_buttonMenu stays at the centre
 	_mainLayer->addChild(menu, 10);
 	// ButtonSprite("OK" / "Reset", width 40, goldFont, GJ_button_01 / 05, height 30, scale 0.8) at (W/2 - 40, H - 30) / +80
 	auto okSpr = ButtonSprite::create("OK", 40, 0, 0.8f, true, GameToolbox::getTextureString("goldFont.fnt"),
 									  GameToolbox::getTextureString("GJ_button_01.png"), 30.f);
 	auto ok = MenuItemSpriteExtra::create(okSpr, [this](Node*) { onClose(); });
 	menu->addChild(ok);
-	ok->setPosition(win.x * 0.5f - 40.f, win.y - 30.f);
+	ok->setPosition(menu->convertToNodeSpace({win.x * 0.5f - 40.f, win.y - 30.f}));
 	auto resetSpr = ButtonSprite::create("Reset", 40, 0, 0.8f, true, GameToolbox::getTextureString("goldFont.fnt"),
 										 GameToolbox::getTextureString("GJ_button_05.png"), 30.f);
 	auto reset = MenuItemSpriteExtra::create(resetSpr, [this](Node*) { onReset(); });

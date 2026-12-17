@@ -14,7 +14,7 @@ namespace ax
 	class Scene;
 }
 
-// GD LevelSelectLayer (gd-ida-decomp.cpp:337369; PC init 0x3183f0): a looped BoomScrollLayer of three LevelPages
+// GD LevelSelectLayer (:337369; PC init 0x3183f0): a looped BoomScrollLayer of three LevelPages
 // over 24 objects; scrolling lerps the background / ground colours between pages.
 class LevelSelectLayer : public ax::Layer, public BoomScrollLayerDelegate, public DynamicScrollDelegate
 {
@@ -22,7 +22,7 @@ public:
 	static ax::Scene* scene(int page);
 	static LevelSelectLayer* create(int page);
 	int currentPage() const;   // the page shown, 0..23
-	bool init(int page);
+	OD_HOOKABLE bool init(int page);
 	~LevelSelectLayer() override;
 
 	void onDownload();
@@ -38,7 +38,7 @@ public:
 
 	// BoomScrollLayerDelegate / DynamicScrollDelegate
 	void scrollLayerMoved(ax::Vec2 position) override;
-	void updatePageWithObject(ax::Node* page, GJGameLevel* object) override;
+	void updatePageWithObject(ax::Object* page, ax::Object* object) override;
 
 	float _width = 0.f;                          // +324
 	ax::Sprite* _backgroundSprite = nullptr;     // +328
@@ -50,4 +50,8 @@ public:
 private:
 	std::vector<GJGameLevel*> _extraLevels;      // the Tower / Coming Soon objects this layer owns
 	bool _leaving = false;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelSelectLayer.inc>
+#endif
 };

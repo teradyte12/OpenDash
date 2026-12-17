@@ -337,4 +337,12 @@ Rect RenderView::getSafeAreaRect() const
     return safeAreaRect;
 }
 
+// cocos2d's CCEGLView::swapBuffers point (a hook target): OpenDash presents in presentFrame. The body is its own, so
+// identical-code folding never merges it with another function.
+void RenderView::swapBuffers()
+{
+    static volatile unsigned s_calls = 0;
+    s_calls = s_calls + 1;
+}
+
 }  // namespace ax

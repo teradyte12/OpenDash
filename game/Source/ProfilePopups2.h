@@ -14,7 +14,11 @@ public:
 	// c1..c6 = the six difficulty counts (c1 = the auto icon), c7 = daily, c8 = gauntlet, c9 = map; platformer selects
 	// the "Platformer" title instead of "Classic".
 	static StarInfoPopup* create(int c1, int c2, int c3, int c4, int c5, int c6, int c7, int c8, int c9, bool platformer);
-	bool init(int c1, int c2, int c3, int c4, int c5, int c6, int c7, int c8, int c9, bool platformer);
+	OD_HOOKABLE bool init(int c1, int c2, int c3, int c4, int c5, int c6, int c7, int c8, int c9, bool platformer);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/StarInfoPopup.inc>
+#endif
 };
 
 // GD 2.209 DemonInfoPopup (FLAlertLayer alpha 75, GJ_square02), from ProfilePage::onStatInfo tag 3 (GJUserScore +0x328; its server
@@ -25,5 +29,10 @@ public:
 	static DemonInfoPopup* createFromString(const std::string& info);
 	static DemonInfoPopup* create(int c1, int c2, int c3, int c4, int c5, int c6, int c7, int c8, int c9, int c10,
 		int c11, int c12);
-	bool init(int c1, int c2, int c3, int c4, int c5, int c6, int c7, int c8, int c9, int c10, int c11, int c12);
+	// DemonInfoPopup::init (2.2091 0x55aff0)
+	OD_HOOKABLE bool init(int c1, int c2, int c3, int c4, int c5, int c6, int c7, int c8, int c9, int c10, int c11, int c12);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/DemonInfoPopup.inc>
+#endif
 };

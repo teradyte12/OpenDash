@@ -24,7 +24,7 @@ class MessagesProfilePage : public PopupLayer
 {
 public:
 	static MessagesProfilePage* create(bool sent);
-	bool init(bool sent);
+	OD_HOOKABLE bool init(bool sent);
 	~MessagesProfilePage() override;
 
 	bool isSent() const { return _sent; }
@@ -68,4 +68,8 @@ private:
 	MenuItemSpriteExtra* _prevBtn = nullptr;
 	MenuItemSpriteExtra* _nextBtn = nullptr;
 	MenuItemSpriteExtra* _updateBtn = nullptr;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/MessagesProfilePage.inc>
+#endif
 };

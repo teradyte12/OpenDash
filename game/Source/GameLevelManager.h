@@ -7,6 +7,13 @@
 #include <string>
 #include <vector>
 #include "external/json.hpp"
+#include "axmol/base/Object.h"
+#include "axmol/base/RefPtr.h"
+#include "LevelManagerDelegate.h"
+#include "GDArrayRef.h"
+#ifdef OD_GEODE  // headers the GD API below uses
+#    include <Geode/opendash/mixin/GameLevelManager.pre.inc>
+#endif
 namespace GameToolbox { struct GDNode; }
 
 class GJGameLevel;
@@ -38,11 +45,21 @@ struct GJComment
 	bool hasLevelID = false;             // +0x1c8: key 1 != 0 (GJComment::create 0x270a60)
 	bool commentDeleted = false;         // GD m_commentDeleted: set once the comment's delete was sent (CommentCell)
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJComment.inc>
+#endif
 };
 
-// GJLevelList::create(CCDictionary*) (gd-ida-decomp.cpp:286004-286105), getGJLevelLists.php keys
-struct GJLevelList
+// GJLevelList::create(CCDictionary*) (:286004-286105), getGJLevelLists.php keys
+// A CCObject as in GD (0x271b10): made through makeShared, whose handles hold one reference between them
+struct GJLevelList : public ax::Object
 {
+	static std::shared_ptr<GJLevelList> makeShared()
+	{
+		return std::shared_ptr<GJLevelList>(new GJLevelList(), [](GJLevelList* list) { list->release(); });
+	}
+
 	int listID = 0;              // 1
 	std::string name;            // 2
 	std::string description;     // 3 (base64)
@@ -62,12 +79,17 @@ struct GJLevelList
 	// a created list (My Lists): levelType 2 (+0x248, save key k21), kept in LLM_03. coder = every key as loaded, written back
 	int listType = 0;
 	int folder = 0;              // +0x170 (no save key in encodeWithCoder 0x273d70)
+	int order = 0;               // +0x178 m_listOrder (k83)
 	bool uploaded = false;       // +0x18b k15
 	std::shared_ptr<GameToolbox::GDNode> coder;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJLevelList.inc>
+#endif
 };
 
-// The part of GD's GameLevelManager the online screens use: getOnlineLevels (gd-ida-decomp.cpp:283897) with its 3600 s
+// The part of GD's GameLevelManager the online screens use: getOnlineLevels (:283897) with its 3600 s
 // result cache, downloadLevel, the user-name table and the saved (downloaded) levels.
 namespace GameToolbox { struct GDNode; }
 
@@ -90,6 +112,10 @@ public:
 		std::vector<std::shared_ptr<GJMapPack>> packs;     // search type 9 (getGJMapPacks21)
 		PageInfo page;
 		double time = 0.0;
+		// the reply's "total:offset:count" (storeSearchResult 0x221580 keeps it per key; setupPageInfo hears it)
+		std::string pageInfo;
+		// GD's stored CCArray of `levels` (m_storedLevels): made once, on the first GD API request for it
+		mutable ax::RefPtr<ax::Object> gdLevels;
 	};
 
 	// LevelManagerDelegate (one at a time, like GD's m_levelManagerDelegate)
@@ -100,6 +126,10 @@ public:
 		virtual void loadLevelsFailed(const std::string& key) = 0;
 	};
 	LevelManagerDelegate* _levelManagerDelegate = nullptr;
+	// GD's m_levelManagerDelegate (::LevelManagerDelegate, LevelManagerDelegate.h) shares that one slot: while it is set,
+	// _levelManagerDelegate is _gdLevelManagerBridge, the OpenDash delegate that hands it GD's calls
+	::LevelManagerDelegate* _gdLevelManagerDelegate = nullptr;
+	LevelManagerDelegate* _gdLevelManagerBridge = nullptr;
 
 	struct LevelDownloadDelegate
 	{
@@ -243,7 +273,7 @@ public:
 	// persistence of the saved levels (OnlineLevels.json) and their local management
 	void loadLevelsFromDisk();
 	void saveLevelsToDisk();
-	std::vector<GJGameLevel*> getSavedLevels(bool favouritesOnly, int folder) const;
+	std::vector<GJGameLevel*> getSavedLevelsVector(bool favouritesOnly, int folder) const;
 	// getFolderName 0x224660 / SetFolderPopup::setTextPopupClosed: the names of the saved (+0x3a0) and created (+0x3a8)
 	// level folders. Kept in OpenDash's saved levels file
 	std::string getFolderName(int folder, bool created) const;
@@ -258,14 +288,22 @@ public:
 	std::shared_ptr<GJLevelList> createNewLocalList();
 	class GJSearchObject* _lastBrowserSearch = nullptr;   // +0x4f8 (GD keeps its key), retained
 	bool _newLevelBack = false;                           // +0x540: the next back goes to a plain My Levels
-	// GameLevelManager::deleteLevel (0x21c870), levelType 2: removed from LocalLevelManager's levels
+	// GameLevelManager::deleteLevel (0x21c870): levelType 2 leaves LocalLevelManager, any other the saved online levels
 	void deleteLevel(GJGameLevel* level);
-	void deleteSavedLevel(int levelID);
+	void deleteSavedLevel(int levelID, int dailyID = 0);
+	const std::map<int, GJGameLevel*>& savedLevelMap() const { return _saved; }
+
+	// m_favoriteLists (GLM_22): the online lists saved with a list page's heart, in the order they were saved
+	void saveLevelList(const std::shared_ptr<GJLevelList>& list);                       // 0x22e290
+	OD_HOOKABLE void deleteLevelList(GJLevelList* list);                                // 0x21d120
+	void deleteLevelList(const std::shared_ptr<GJLevelList>& list) { deleteLevelList(list.get()); }
+	std::vector<std::shared_ptr<GJLevelList>> getSavedLevelLists(int folder) const;      // 0x21f120
+	void updateSavedLevelList(const GJLevelList& list);                                 // 0x230a70
 	void moveSavedLevel(int levelID, bool toTop);
 	// PlayLayer: a new best / completion of a saved online level or of a main level
 	void onLevelProgress(GJGameLevel* level);
 
-	// GameLevelManager::getMainLevel (gd-ida-decomp.cpp:261918): cached per id; a cache hit refreshes the static data from
+	// GameLevelManager::getMainLevel (:261918): cached per id; a cache hit refreshes the static data from
 	// LevelTools::getLevel and keeps the progress (persisted in MainLevels.json).
 	GJGameLevel* getMainLevel(int levelID, bool dontGetLevelString);
 	void saveMainLevelsToDisk();
@@ -313,6 +351,7 @@ private:
 	std::set<std::string> _activeLists;
 	std::set<int> _downloading;
 	std::map<int, GJGameLevel*> _saved;
+	std::vector<std::shared_ptr<GJLevelList>> _savedLists;
 	std::map<int, GJGameLevel*> _dailyLevels;   // GLM_10 m_dailyLevels, keyed by the daily id
 	std::set<int> _dailyStateActive;           // the "*_state" downloads in flight
 	bool _contentStatusActive = false;          // "content_status" in flight
@@ -332,4 +371,21 @@ private:
 	CommentResult parseCommentResponse(const std::string& body, int id, bool accountPosts, int commentType);
 	bool postComment(bool accountPost, int levelID, int percent, const std::string& text);
 
+
+	// GD's m_onlineLevels / m_dailyLevels for mods: dictionaries ("%i" of the key) kept in step with _saved / _dailyLevels
+	GDArrayRef _gdOnlineLevels;
+	GDArrayRef _gdDailyLevels;
+	// m_mainLevels ("%i" of the id) / m_favoriteLists ("%i" of the list id), kept in step with _mainLevels / _savedLists
+	GDArrayRef _gdMainLevels;
+	GDArrayRef _gdFavoriteLists;
+	void geodeMainLevelsSync(bool create = false);
+	void geodeFavoriteListsSync(bool create = false);
+	void geodeLevelSet(bool daily, int key, GJGameLevel* level);
+	void geodeLevelRemove(bool daily, int key);
+public:
+	void geodeLevelsSync();
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GameLevelManager.inc>
+#endif
 };

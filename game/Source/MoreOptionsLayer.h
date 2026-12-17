@@ -22,7 +22,7 @@ class MoreOptionsLayer : public ax::LayerColor
 public:
 	static MoreOptionsLayer* create();
 	// GD's MoreOptionsLayer::init (PC 0x373740), public and virtual as GD's
-	bool init() override;
+	OD_HOOKABLE bool init() override;
 	void show();
 	void onClose();
 
@@ -53,4 +53,7 @@ private:
 	MenuItemSpriteExtra* _nextButton = nullptr;
 	GDTextInput* _offsetInput = nullptr;     // "Music Offset (MS)"
 
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/MoreOptionsLayer.inc>
+#endif
 };

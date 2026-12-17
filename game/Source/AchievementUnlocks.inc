@@ -1,5 +1,5 @@
 // GENERATED from GD 2.2091 AchievementManager::addManualAchievements (RVA 0xa6d0): every addAchievement()
-// call, extracted with tools/gdcallargs.py. Columns: id, title, achievedDescription,
+// call. Columns: id, title, achievedDescription,
 // unachievedDescription, unlock key (the "icon" field: "icon_05", "ship_12" ...), limit (0 = none).
 // Order = call order (the "order" counter of addAchievement). Do not hand-edit.
 {"geometry.ach.subzero.level001", "Press Start!", "Completed 'Press Start' in Normal mode", "Complete 'Press Start' in Normal mode", "icon_143", 3},

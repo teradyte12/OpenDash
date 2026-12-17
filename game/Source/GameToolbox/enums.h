@@ -79,4 +79,5 @@ enum class GhostType {
 enum PopTransition : int {
 	kPopTransitionFade = 0,
 	kPopTransitionShop = 1,
+	kPopTransitionMoveInT = 1,   // cocos2d's name of 1
 };

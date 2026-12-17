@@ -23,7 +23,7 @@ ColorAction* ColorAction::create(float duration, SpriteColor* target, ax::Color3
 	return action;
 }
 
-// the copy runs to the source's colour as it is now, every step (gdrender CopyColorAction::update); a missing source
+// the copy runs to the source's colour as it is now, every step (CopyColorAction::update); a missing source
 // keeps the trigger's own end colour
 ax::Color32 ColorAction::copyTargetColor() const
 {

@@ -1,6 +1,7 @@
 #include "ThreadRequestPopup.h"
 
 #include "ButtonSprite.h"
+#include "EmoteSprite.h"
 #include "GDMenu.h"
 #include "MenuItemSpriteExtra.h"
 #include "OnlineUI.h"
@@ -122,15 +123,20 @@ bool ThreadRequestPopup::initLayer(const GJMessageThread& thread)
 	box->setPosition({cx, bodyY});
 	_mainLayer->addChild(box);
 
-	// Body text: TextArea(chatFont, 1, width 290, anchor 0.5, line height 20). DM: thread +0x88 ("Message removed!" when empty); group:
-	// +0x100 ("no description" when empty). TODO(decomp): the Sent: label (thread +0x160 > 0) is not drawn yet.
+	// Body text: TextArea(chatFont, 1, width 290, anchor 0.5, line height 20). DM: thread +0x88 ("(message removed)" when empty);
+	// group: +0x100 ("(no description)" when empty). TODO(decomp): the Sent: label (thread +0x160 > 0) is not drawn yet.
 	{
 		std::string body;
 		if (isDM)
-			body = thread.invitedName.empty() ? "Message removed!" : thread.invitedName;
+			body = thread.invitedName.empty() ? "(message removed)" : thread.invitedName;
 		else
-			body = thread.groupDescription.empty() ? "no description" : thread.groupDescription;
-		auto text = TextArea::create(body, "chatFont.fnt", 1.f, 290.f, {0.5f, 0.5f}, 20.f);
+			body = thread.groupDescription.empty() ? "(no description)" : thread.groupDescription;
+		// 0xfe990: TextArea("", ..., colour tags as typed, maxmessage (DM) / maxcomment emotes), the text fitted to 290 x
+		// (box height - 10), min scale 0.4
+		auto text = TextArea::create("", "chatFont.fnt", 1.f, 290.f, {0.5f, 0.5f}, 20.f, true,
+									 isDM ? EmoteConfig::limits().maxMessage : EmoteConfig::limits().maxComment);
+		text->setGDTextAreaLayout(true);
+		text->fitText(body, 290.f, (isDM ? 110.f : 92.f) - 10.f, 0.4f, 0.f);
 		text->setPosition({cx, bodyY});
 		_mainLayer->addChild(text);
 	}

@@ -29,6 +29,7 @@ THE SOFTWARE.
 
 #pragma once
 
+#include <cfloat>
 #include <vector>
 
 #include "axmol/2d/Action.h"
@@ -103,12 +104,42 @@ public:
         AX_ASSERT(0);
         return nullptr;
     }
+    // cocos2d 2.2's CCActionInterval::reverse, not const: the const one by default
+    ActionInterval* reverse() override { return std::as_const(*this).reverse(); }
 
     ActionInterval* clone() const override
     {
+#ifdef OD_GEODE_HOST
+        return static_cast<ActionInterval*>(odCloneWithZone());
+#else
         AX_ASSERT(0);
         return nullptr;
+#endif
     }
+#ifdef OD_GEODE_HOST
+    /// CCActionInterval::copyWithZone (0x31ff0): CCAction's part, then the duration (0 -> FLT_EPSILON), elapsed 0 and
+    /// first tick, as initWithDuration
+    Object* copyWithZone(CCZone* zone) override
+    {
+        ActionInterval* copy;
+        if (zone && zone->m_pCopyObject)
+        {
+            copy = static_cast<ActionInterval*>(zone->m_pCopyObject);
+            Action::copyWithZone(zone);
+        }
+        else
+        {
+            copy = new ActionInterval();
+            CCZone newZone(copy);
+            Action::copyWithZone(&newZone);
+        }
+        copy->_duration  = _duration == 0.f ? FLT_EPSILON : _duration;
+        copy->_elapsed   = 0.f;
+        copy->_firstTick = true;
+        copy->_done      = false;   // (Axmol's own end flag)
+        return copy;
+    }
+#endif
 
     /** initializes the action */
     bool initWithDuration(float d);
@@ -188,6 +219,10 @@ protected:
 
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(Sequence);
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Sequence.inc>
+#endif
 };
 
 /** @class Repeat
@@ -579,6 +614,10 @@ protected:
 
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(MoveBy);
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/MoveBy.inc>
+#endif
 };
 
 /** @class MoveTo
@@ -631,6 +670,10 @@ protected:
 
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(MoveTo);
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/MoveTo.inc>
+#endif
 };
 
 /** @class SkewTo

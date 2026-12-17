@@ -192,7 +192,7 @@ public:
 
     /**
      */
-    void visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override;
+    void axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags) override;
 
     using Node::addChild;
     void addChild(Node* child, int zOrder, int tag) override;
@@ -206,7 +206,7 @@ public:
     void sortAllChildren() override;
     /**
      */
-    void draw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
+    void axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
     /**
      */
     std::string getDescription() const override;
@@ -272,6 +272,10 @@ protected:
     // So, using std::vector<Sprite*> is slightly faster than using ax::Array for this particular case
     std::vector<Sprite*> _descendants;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/SpriteBatchNode.inc>
+#endif
 };
 
 // end of sprite_nodes group

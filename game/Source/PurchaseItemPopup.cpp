@@ -28,7 +28,7 @@ PurchaseItemPopup* PurchaseItemPopup::create(const GJStoreItem* item)
 	if (!item)
 		return nullptr;
 	auto ret = new (std::nothrow) PurchaseItemPopup();
-	if (ret && ret->init(item))
+	if (ret && ret->init(const_cast<GJStoreItem*>(item)))
 	{
 		ret->autorelease();
 		return ret;
@@ -38,11 +38,11 @@ PurchaseItemPopup* PurchaseItemPopup::create(const GJStoreItem* item)
 }
 
 // 0x3b5040
-bool PurchaseItemPopup::init(const GJStoreItem* item)
+bool PurchaseItemPopup::init(GJStoreItem* item)
 {
 	if (!PopupLayer::init())
 		return false;
-	_shade = 75;   // initWithColor (0, 0, 0, 75)
+	setOpacity(75);   // initWithColor (0, 0, 0, 75)
 	_item = *item;
 
 	const Size win = Director::getInstance()->getCanvasSize();
@@ -99,8 +99,7 @@ bool PurchaseItemPopup::init(const GJStoreItem* item)
 	area->setPosition(cx, cy - 20.f);
 
 	auto menu = GDMenu::create();
-	_buttonMenu = menu;
-	menu->setPosition(Vec2::zero);
+	_buttonMenu = menu;   // PurchaseItemPopup::init 0x3b5040: stays at the centre
 	_mainLayer->addChild(menu, 10);
 	auto cancelSpr = ButtonSprite::create("Cancel", 50, 0, 0.6f, true, GameToolbox::getTextureString("bigFont.fnt"),
 										  GameToolbox::getTextureString("GJ_button_06.png"), 30.f);

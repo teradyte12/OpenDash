@@ -20,6 +20,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#ifdef OD_GEODE_HOST
+#include "../../../geode/sdk/loader/include/Geode/opendash/cocos/CCArray.hpp"   // GD's CCArray (loadValues)
+#endif
 
 using namespace ax;
 
@@ -66,7 +69,8 @@ namespace
 GJRotationControl* GJRotationControl::create(EditorUI* delegate)
 {
 	auto* r = new GJRotationControl();
-	if (r->initControl(delegate))
+	r->_delegate = delegate;
+	if (r->init())
 	{
 		r->autorelease();
 		return r;
@@ -75,10 +79,9 @@ GJRotationControl* GJRotationControl::create(EditorUI* delegate)
 	return nullptr;
 }
 
-bool GJRotationControl::initControl(EditorUI* delegate)
+bool GJRotationControl::init()
 {
 	if (!Layer::init()) return false;
-	_delegate = delegate;
 	setIgnoreAnchorPointForPosition(true);
 	setAnchorPoint(Vec2(0.f, 0.f));
 
@@ -245,7 +248,8 @@ void GJRotationControl::finishTouch()
 GJScaleControl* GJScaleControl::create(EditorUI* delegate)
 {
 	auto* r = new GJScaleControl();
-	if (r->initControl(delegate))
+	r->_delegate = delegate;
+	if (r->init())
 	{
 		r->autorelease();
 		return r;
@@ -269,10 +273,9 @@ GDTextInput* GJScaleControl::makeInput(Vec2 pos, int tag, MenuItemSpriteExtra** 
 	return in;
 }
 
-bool GJScaleControl::initControl(EditorUI* delegate)
+bool GJScaleControl::init()
 {
 	if (!Layer::init()) return false;
-	_delegate = delegate;
 	setIgnoreAnchorPointForPosition(true);
 	setAnchorPoint(Vec2(0.f, 0.f));
 
@@ -382,7 +385,51 @@ void GJScaleControl::finishTouch()
 	}
 }
 
+// OpenDash's calls: GD's arguments are built (the selection's drawn nodes, the states of the selection) and the
+// states written back to EditorUI's
 void GJScaleControl::loadValues(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs)
+{
+	std::unordered_map<int, GJBaseTransformState> states;
+	for (auto* o : objs)
+		states[o->uniqueID()] = _delegate->transformState(o->uniqueID());
+#ifdef OD_GEODE_HOST
+	bool nodes = !obj || obj->main();
+	for (auto* o : objs)
+		nodes = nodes && o->main();
+	if (nodes)
+	{
+		auto array = cocos2d::CCArray::create();
+		for (auto* o : objs)
+			array->addObject(o->main());
+		loadValues(obj ? obj->main() : nullptr, array, states);
+	}
+	else
+		loadValuesFor(obj, objs, states);
+#else
+	loadValuesFor(obj, objs, states);
+#endif
+	for (auto& [uid, st] : states)
+		_delegate->transformState(uid) = st;
+}
+
+void GJScaleControl::loadValues(GameObject* object, ax::Object* objects,
+	std::unordered_map<int, GJBaseTransformState>& editorStates)
+{
+	auto* layer = static_cast<LevelEditorLayer*>(_delegate->getParent());
+	std::vector<EditorObjectEntry*> objs;
+#ifdef OD_GEODE_HOST
+	if (objects)
+		for (ax::Object* o : *static_cast<cocos2d::CCArray*>(objects))
+			if (auto* entry = layer->entryForNode(static_cast<GameObject*>(o)))
+				objs.push_back(entry);
+#else
+	(void)objects;
+#endif
+	loadValuesFor(object ? layer->entryForNode(object) : nullptr, objs, editorStates);
+}
+
+void GJScaleControl::loadValuesFor(EditorObjectEntry* obj, const std::vector<EditorObjectEntry*>& objs,
+	std::unordered_map<int, GJBaseTransformState>& states)
 {
 	const float none = -1.f, mixed = -2.f;
 	_flag = true;
@@ -402,7 +449,7 @@ void GJScaleControl::loadValues(EditorObjectEntry* obj, const std::vector<Editor
 		float fx = none, fy = none;
 		for (auto* o : objs)
 		{
-			auto& st = _delegate->transformState(o->uniqueID());
+			auto& st = states[o->uniqueID()];
 			const float a = o->gd->f<float>(0x488) / o->gd->f<float>(0x528);
 			const float b = o->gd->f<float>(0x48c) / o->gd->f<float>(0x52c);
 			float nx = a, ny = b;
@@ -417,7 +464,7 @@ void GJScaleControl::loadValues(EditorObjectEntry* obj, const std::vector<Editor
 		vy = fy == mixed ? 1.f : fy;
 		for (auto* o : objs)
 		{
-			auto& st = _delegate->transformState(o->uniqueID());
+			auto& st = states[o->uniqueID()];
 			st.pos = o->getPosition();
 			st.scaleX = o->gd->f<float>(0x488) / o->gd->f<float>(0x528);
 			st.scaleY = o->gd->f<float>(0x48c) / o->gd->f<float>(0x52c);
@@ -491,7 +538,7 @@ bool GJScaleControl::ccTouchBegan(PointerEvent* e)
 	return false;
 }
 
-void GJScaleControl::ccTouchMoved(PointerEvent* e)
+void GJScaleControl::ccTouchMoved(PointerEvent* e, Event*)
 {
 	if (_activeMenu)
 	{

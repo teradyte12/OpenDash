@@ -46,6 +46,19 @@ struct EditorObjectEntry
 };
 using EdObj = EditorObjectEntry;
 
+// LevelTools' speed-object timeline (2.2091) over editor objects (editor/EditorPlayback.cpp)
+namespace gdtiming
+{
+float timeForPos(ax::Vec2 pos, const std::vector<EdObj*>& objects, int speed, int order, int channel, bool songTriggers,
+				 bool platformer, bool ignoreWarp, bool ignoreRotate, int id);                       // 0x466cc0
+ax::Vec2 posForTimeInternal(float t, const std::vector<EdObj*>& objects, int speed, bool platformer, bool ignoreMinorAxis,
+							bool ignoreWarp, int& rotateChannel);                                       // 0x4676d0
+float timeWarp();    // dword_1408FE4F8: the last time warp either walked
+bool vertical();     // byte_1409097DF: the direction either ended in
+int objectDirection(EdObj* e);                          // GameObject::getObjectDirection 0x299560
+void sortChannelOrderObjects(std::vector<EdObj*>& objects);   // LevelTools::sortChannelOrderObjects 0x468200
+}
+
 // GD's GameObjectCopy (create 0x409e20, resetObject 0x409f20): an object's transform for a Transform undo
 struct EditorObjectCopy
 {
@@ -78,7 +91,7 @@ public:
 	// GD's create(level) = create(level, 0)
 	bool init(GJGameLevel* level);
 	// LevelEditorLayer::init (2.2091 0x3ed8e0)
-	bool init(GJGameLevel* level, bool noUI);
+	OD_HOOKABLE bool init(GJGameLevel* level, bool noUI);
 
 	static ax::Scene* scene(GJGameLevel* level);
 	static LevelEditorLayer* create(GJGameLevel* level);
@@ -94,6 +107,8 @@ public:
 	void onExit() override;
 	void updateGame(float delta) override;
 	void destroyPlayer(PlayerObject* player, GameObject* object) override;
+	// LevelEditorLayer::playerTookDamage (2.2091 0x4008b0): a hazard hit the playtest's player (destroyPlayer, unless gv 0009)
+	OD_HOOKABLE void playerTookDamage(PlayerObject* player);
 	void playerCrashed(PlayerObject* player, GameObject* object) override;
 	void showCompleteText() override;
 	bool debugDrawEnabled() override;                 // vtable +0x488: +0x3888 (gv 0045)
@@ -151,10 +166,15 @@ public:
 	// GD's last object x (getLastObjectX 0x3fd290): the furthest object's x
 	float getLastObjectX();
 	float levelTime(int* lengthKey = nullptr);
-	float timeAtX(float x);                           // timeForPos (the level speed and the speed portals before x)
 	int songIDCount();
 	std::string songIDString();                       // getSongIDs 0x3f3600
 	std::string sfxIDString();                        // getSFXIDs 0x3f4040
+	// 0x3f39e0: the (sound ID, custom SFX ID >= 0) pairs of the SFX triggers with a sound, ordered, each once
+	std::vector<std::pair<int, int>> sfxIDPairs();
+	// the level's custom SFX names (LevelSettingsObject +0x288, kA59): (custom id, sfx id) -> name
+	std::map<std::pair<int, int>, std::string> levelSFXNames() const;
+	// 0x3f3c30 (saveLevel): the names of the level's custom SFX into kA59
+	void updateLevelCustomSFX();
 	void updateLevelFont(int index);                  // 0x3fd9c0
 	void levelSettingsUpdated();                      // 0x3ef860
 	void setGroundArt(int id, int line);              // GJBaseGameLayer::createGroundLayer with the line
@@ -166,10 +186,53 @@ public:
 	void removeAllObjectsOfType(int id);              // 0x3f22f0
 	void drawGridLines(LevelEditorLayer* ed, float x0, float y0, float x1, float y1, float top);   // DrawGridLayer::draw
 	void loadTimeMarkers();                           // DrawGridLayer::loadTimeMarkers 0x40a3a0
-	float xForTime(float time);
-	void startEditorMusic(float time);
-	void stopEditorMusic();                           // (EditorUI::onPlayback's stop: GJBaseGameLayer::pauseAudio + stopAllEffects)
-	float editorMusicElapsed() const;                 // FMODAudioEngine::getMusicTimeMS from where it started
+	// the music button's timeline (editor/EditorPlayback.cpp): LevelTools over DrawGridLayer's speed objects
+	std::vector<EdObj*> _gridSpeedObjects;            // DrawGridLayer +0x250 m_speedObjects (tryUpdateSpeedObject)
+	bool _updateSpeedObjects = false;                 // DrawGridLayer +0x279
+	float _gridMusicTime = 0.f;                       // DrawGridLayer +0x1f0
+	float _gridPlaybackTime = 0.f;                    // +0x1f4
+	float _gridOldPlaybackTime = 0.f;                 // +0x1f8
+	int _rotateChannel = 0;                           // GJBaseGameLayer +0x340 (posForTimeInternal's channel)
+	int _playbackOrder = 0;                           // +0x3cb8: the highest order reached
+	void sortSpeedObjects();                          // DrawGridLayer::sortSpeedObjects -> LevelTools::sortSpeedObjects 0x468480
+	float editorTimeForPos(ax::Vec2 pos, int order, int channel, bool songTriggers, bool ignoreWarp, bool ignoreRotate, int id);
+	ax::Vec2 editorPosForTime(float t, bool ignoreMinorAxis, bool ignoreWarp);
+	void updatePlaybackClock(float dt);               // DrawGridLayer::update 0x40a690
+	void updatePlaybackLine();                        // DrawGridLayer::draw's music line position
+	// the editor's trigger walk and audio replay (editor/EditorAudio.cpp)
+	struct SongChannelState { EdObj* trigger1 = nullptr; double startTime = 0.0; EdObj* trigger2 = nullptr; double prepareTime = 0.0; };
+	struct SFXFade { double start = 0.0, duration = 0.0; float target = 0.f, from = 0.f; bool active = false; };   // SFXStateContainer
+	struct SFXTriggerState                            // 0xa8 bytes
+	{
+		EdObj* obj = nullptr;                         // +0x0
+		int instanceID = 0;                           // +0x8
+		double startTime = 0.0, playPosition = 0.0, positionTime = 0.0, lastUpdateTime = 0.0;   // +0x10 .. +0x28
+		float speed = 1.f, groupSpeed = 1.f, volume = 1.f, length = 0.f;                       // +0x30 .. +0x3c
+		int index = 0;                                // +0x40
+		bool processed = false, loop = false;         // +0x44 / +0x45
+		SFXFade speedFade, groupSpeedFade, volumeFade;   // +0x48 / +0x68 / +0x88
+	};
+	std::map<int, SongChannelState> _songChannelStates;                          // +0x7b8
+	std::map<int, std::vector<std::pair<EdObj*, double>>> _songTriggerStates;   // +0x7f8
+	std::vector<SFXTriggerState> _sfxTriggerStates;   // +0x838
+	bool _mainSongStopped = false;                    // +0x850
+	bool _queueAudioTriggers = false;                 // +0x8a7
+	std::vector<EdObj*> _queuedAudioTriggers;         // +0x8a8
+	bool _inAudioReplay = false;                      // +0x3865
+	bool _previewPlaying = false;                     // +0x3d30
+	bool _processAudioTriggers = false;               // +0x3d31
+	int _previewChannel = 0;                          // GJBaseGameLayer +0x33c (the walk's current channel)
+	std::vector<EdObj*> _spawnOrderObjects;           // +0x39f0 (addSpecial: +0x4ed objects)
+	void updateGameObjects();                         // 0x3fa960
+	bool activateTriggerEffect(EdObj* o, double cur, double play, double bound, bool active);   // 0x3fb900
+	void activatedAudioTrigger(EdObj* o);             // 0x4006f0
+	void activatedAudioTrigger(EdObj* o, float t);    // GJBaseGameLayer 0x34cf80
+	void processActivatedAudioTriggers(float levelTime);   // 0x34da60
+	void processQueuedAudioTriggers();                // 0x345a70
+	void clearAudioTriggerQueues();                   // (+0x7b8, +0x7f8, +0x838 emptied)
+	void stopPlaybackAudio();                         // onPlayback's stop: the music group, its maps, stopAllEffects
+	bool editorMusicPlaying();                        // FMODAudioEngine::isMusicPlaying(0)
+	int editorMusicTimeMS();                          // FMODAudioEngine::getMusicTimeMS 0x650d0
 	void fileGridObject(EdObj* obj, bool add);
 	void setEditorBackgroundVisible(bool visible);    // +0x10e0
 	bool portalBandMode() const;                      // the player's ship / ball / bird / dart / robot-free tests of draw
@@ -233,6 +296,7 @@ public:
 	bool _ignoreDamage = false;                       // +0x8a2 (gv 0009)
 	bool _showHitboxes = false;                       // +0x3888 (gv 0045)
 	bool _previewMode = false;                        // +0x3a69 (gv 0036)
+	bool _editorLDM = false;                          // +0x3599 (gv 0209)
 	bool _drawTriggerBoxes = false;                   // +0x3940 (gv 0044)
 	bool _smoothFix = false;                          // +0x3951 (gv 0102, read once by init)
 	bool _previewParticles = false;                   // +0x394c (gv 0117)
@@ -315,7 +379,7 @@ public:
 	void postUpdate(float dt) override;
 	// the player path (unless gv 0152 "Hide Path"): green / cyan 0.5-wide segments that touch the view
 	void updateVisibility(float dt) override;
-	void visit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
+	void axVisit(ax::Renderer* renderer, const ax::Mat4& parentTransform, uint32_t parentFlags) override;
 	// 0x3ffb00 / 0x3ffcb0 (the playtest button of a running / paused playtest)
 	void onPausePlaytest();
 	void onResumePlaytest();
@@ -369,4 +433,8 @@ private:
 	// (clamped to the grid), y likewise; f(obj) per object, stop when it returns true
 	template <class F> void scanSections(ax::Vec2 pos, F&& f);
 	int rnd1000();                                       // (int)((float)rand() / 32767 * 1000)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelEditorLayer.inc>
+#endif
 };

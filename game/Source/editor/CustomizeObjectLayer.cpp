@@ -125,7 +125,7 @@ namespace
 		bool initLayer(EdObj* obj, const std::vector<EdObj*>& objs)
 		{
 			if (!PopupLayer::init()) return false;
-			_shade = 200;
+			setOpacity(200);
 			_noElasticity = true;
 			_ed = dynamic_cast<LevelEditorLayer*>(PlayLayer::getInstance());
 			if (obj) _obj = obj;

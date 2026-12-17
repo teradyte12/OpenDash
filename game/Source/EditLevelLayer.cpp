@@ -8,7 +8,6 @@
 #include "AlertLayer.h"
 #include "DeathTrackerPopup.h"
 #include "EmoteSprite.h"
-#include "EmoteText.h"
 #include "GDMenu.h"
 #include "GDTextInput.h"
 #include "GJGameLevel.h"
@@ -54,7 +53,7 @@ namespace
 	std::string decodeDescription(const std::string& b64) { return GameLevelManager::decodeDescription(b64); }
 	std::string encodeDescription(const std::string& raw) { return GameLevelManager::encodeDescription(raw); }
 
-	// GameToolbox::alignItemsHorisontally (IDA 2.206 :42056): the items' scaled widths plus `gap` between them,
+	// GameToolbox::alignItemsHorisontally (:42056): the items' scaled widths plus `gap` between them,
 	// centred on 0, each at (x, 0) + offset
 	void alignItemsHorisontally(const std::vector<Node*>& items, float gap, Vec2 offset)
 	{
@@ -205,8 +204,8 @@ bool EditLevelLayer::init(GJGameLevel* level)
 	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
 	const std::string goldFont = GameToolbox::getTextureString("goldFont.fnt");
 
-	// background: GJ_gradientBG at (-5, -5), window + 10, tinted (0, 102, 255); the plain name (there is no -uhd file)
-	if (auto bg = Sprite::create("GJ_gradientBG.png"))
+	// background: GJ_gradientBG at (-5, -5), window + 10, tinted (0, 102, 255)
+	if (auto bg = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png")))
 	{
 		bg->setAnchorPoint({0.f, 0.f});
 		addChild(bg, -2);
@@ -277,9 +276,8 @@ bool EditLevelLayer::init(GJGameLevel* level)
 	_descInput->setCharLimit(EmoteConfig::limits().maxComment * 17 + 180);   // (+0x260)
 	_descInput->setEmoteLimit(EmoteConfig::limits().maxComment);              // (FUN_1400553e0)
 	// TextArea::create("", "chatFont.fnt", 1, 346.5, (0.5, 0.5), 20, disableColor true, 0) -> addTextArea; +0x29c = 54
-	if (auto area = EmoteText::create("", "chatFont.fnt", 1.f, 346.5f, {0.5f, 0.5f}, 20.f))
+	if (auto area = TextArea::create("", "chatFont.fnt", 1.f, 346.5f, {0.5f, 0.5f}, 20.f, true, 0))
 	{
-		area->setDisableColor(true);
 		area->setGDTextAreaLayout(true);
 		_descInput->addTextArea(area);
 	}
@@ -310,7 +308,7 @@ bool EditLevelLayer::init(GJGameLevel* level)
 	{
 		auto menu = GDMenu::create();
 		addChild(menu);
-		auto edit = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_editBtn_001.png"), [this](Node*) { onEdit(); });
+		auto edit = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_editBtn_001.png"), [this](Node* sender) { onEdit(sender); });
 		auto play = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_playBtn2_001.png"), [this](Node*) { onPlay(); });
 		auto share = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_shareBtn_001.png"), [this](Node*) { onShare(); });
 		menu->addChild(edit);
@@ -322,10 +320,12 @@ bool EditLevelLayer::init(GJGameLevel* level)
 
 	setupLevelInfo();
 
+	// one menu (init 0x1784a0) holds the right column and the left column
+	auto actionsMenu = GDMenu::create();
+	addChild(actionsMenu);
 	// right: delete (top-right), move to top / bottom (edit_leftBtn 0.9, rotated 90 / -90, size mult 1.1), folder
 	{
-		auto menu = GDMenu::create();
-		addChild(menu);
+		auto menu = actionsMenu;
 		auto del = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_deleteBtn_001.png"), [this](Node*) { confirmDelete(); });
 		menu->addChild(del);
 		del->setPosition(menu->convertToNodeSpace({sR - 30.f, sT - 30.f}));
@@ -361,8 +361,7 @@ bool EditLevelLayer::init(GJGameLevel* level)
 	// left column, 34 apart, centred on h/2: creator settings, clone (scaled to the settings button's width),
 	// [platformer: leaderboard], export, [classic: death tracker], level options
 	{
-		auto menu = GDMenu::create();
-		addChild(menu);
+		auto menu = actionsMenu;
 		std::vector<MenuItemSpriteExtra*> items;
 		auto config = Sprite::createWithSpriteFrameName("sideBtn_config_001.png");
 		items.push_back(MenuItemSpriteExtra::create(config, [this](Node*) {
@@ -539,7 +538,7 @@ void EditLevelLayer::verifyLevelName()
 }
 
 // EditLevelLayer::onEdit (0x17b800): the editor, sceneEnum 3
-void EditLevelLayer::onEdit()
+void EditLevelLayer::onEdit(ax::Object*)
 {
 	if (_leaving) return;
 	closeTextInputs();
@@ -555,13 +554,13 @@ void EditLevelLayer::onEdit()
 // The "Load Save" branch is not ported: GD asks "There is a <cg>saved</c> <cy>checkpoint</c> for this level..." when the level
 // holds a saved platformer checkpoint (+0x660, save key k128: PlayLayer's whole CheckpointObject serialized and
 // compressed on quit, 0x517f10 / 0x5302f0), which OpenDash's in-memory checkpoints cannot write or load.
-void EditLevelLayer::onPlay()
+void EditLevelLayer::onPlay(ax::Object*)
 {
 	if (_leaving) return;
 	closeTextInputs();
 	_leaving = true;
 	AudioEngine::stopAll();
-	GameToolbox::playEffect("playSound_01.ogg", 0.3f);
+	GameManager::fmodPlayEffect("playSound_01.ogg", 1.f, 0.f, 0.3f);
 	verifyLevelName();
 	LocalLevelManager::sharedState()->save();
 	GJGameLevel* level = _level;
@@ -572,7 +571,7 @@ void EditLevelLayer::onPlay()
 }
 
 // EditLevelLayer::onShare (0x17b9b0): OpenDash does not upload; GD's own refusals first
-void EditLevelLayer::onShare()
+void EditLevelLayer::onShare(ax::Object*)
 {
 	closeTextInputs();
 	if (_level->_levelString.empty())
@@ -600,7 +599,7 @@ void EditLevelLayer::confirmDelete()
 	alert->show();
 }
 
-void EditLevelLayer::confirmClone()
+void EditLevelLayer::confirmClone(ax::Object*)
 {
 	closeTextInputs();
 	auto alert = AlertLayer::create("Clone Level", "Create a <cl>copy</c> of this <cg>level</c>?", "NO", "YES", 300.f, nullptr, nullptr);
@@ -633,6 +632,7 @@ void EditLevelLayer::confirmMoveToTop()
 		if (it == v.end()) return;
 		v.erase(it);
 		v.insert(v.begin(), _level);
+		llm->geodeSync();
 		llm->updateLevelOrder();
 		llm->save();
 	});
@@ -652,6 +652,7 @@ void EditLevelLayer::confirmMoveToBottom()
 		if (it == v.end()) return;
 		v.erase(it);
 		v.push_back(_level);
+		llm->geodeSync();
 		llm->updateLevelOrder();
 		llm->save();
 	});
@@ -682,7 +683,7 @@ void EditLevelLayer::onExport()
 }
 
 // EditLevelLayer::onBack (0x17cdf0): the last browser search; My Levels after New (+0x540) or without one
-void EditLevelLayer::onBack()
+void EditLevelLayer::onBack(ax::Object*)
 {
 	if (_leaving) return;
 	closeTextInputs();

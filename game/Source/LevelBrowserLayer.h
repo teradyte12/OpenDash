@@ -5,6 +5,7 @@
 
 #include "axmol/2d/Layer.h"
 #include "GameLevelManager.h"
+#include "SetIDPopup.h"
 
 class GJSearchObject;
 class LoadingCircle;
@@ -12,6 +13,7 @@ class MenuItemSpriteExtra;
 class GJGameLevel;
 class GJSelectionStrip;
 class LevelCell;
+class GDMenu;
 
 namespace ax
 {
@@ -22,14 +24,15 @@ namespace ax
 	namespace ui { class ListView; }
 }
 
-// GD LevelBrowserLayer (init gd-ida-decomp.cpp:257561-258434) for online level searches
-class LevelBrowserLayer : public ax::Layer, public GameLevelManager::LevelManagerDelegate {
+// GD LevelBrowserLayer (init :257561-258434) for online level searches
+class LevelBrowserLayer : public ax::Layer, public GameLevelManager::LevelManagerDelegate, public SetIDPopupDelegate {
 public:
 	static ax::Scene* scene(GJSearchObject* search);
 	static LevelBrowserLayer* create(GJSearchObject* search);
-	// LevelListLayer (gd-ida-decomp.cpp:723688-724427): one list's levels (search type 25, str = list id)
+	// LevelListLayer::scene (0x42b070): one list's page (search type 25 on the list id, 26 on a created list's levels)
 	static LevelBrowserLayer* createForList(const std::shared_ptr<GJLevelList>& list);
-	bool init(GJSearchObject* search);
+	OD_HOOKABLE bool init(GJSearchObject* search);
+	bool initBrowser(GJSearchObject* search);
 	~LevelBrowserLayer() override;
 
 	void onEnter() override;
@@ -48,13 +51,29 @@ public:
 	static bool isSafeType(int type) { return (type >= 21 && type <= 23) || (type >= 32 && type <= 34); }
 	// LevelBrowserLayer::cellPerformedAction (0x3eab00), the safe's two: 9 = a locked row's key button, 10 = its chest
 	void cellPerformedAction(LevelCell* cell, int action);
+	// LevelBrowserLayer::setupLevelBrowser (2.2091 0x3e5440) on GD's CCArray (the page's levels, or the users of a user
+	// search; nullptr for anything else and for no result): Geode builds make the array and call it, it builds the list
+	OD_HOOKABLE void setupLevelBrowserGD(ax::Object* levels);
+
+	// public as in GD: loadPage (0x3e4290); onGoToPage (0x3e64d0): SetIDPopup tag 3 with this as its delegate;
+	// setIDPopupClosed (0x3e66b0): tag 4 = the folder, any other = the page
+	OD_HOOKABLE void loadPage(GJSearchObject* search);
+	OD_HOOKABLE void onGoToPage(ax::Object* sender);
+	OD_HOOKABLE void setIDPopupClosed(SetIDPopup* popup, int value) override;
 
 private:
-	void loadPage(GJSearchObject* search);
 	void setupLevelBrowser(const GameLevelManager::StoredResult* result);
-	void setupListHeader();
-	void onGoToPage();
+	void setupLevelBrowserImpl(const GameLevelManager::StoredResult* result);
+	const GameLevelManager::StoredResult* _setupResult = nullptr;   // what setupLevelBrowserGD builds the list from
+	bool initList();                  // LevelListLayer::init (0x42b2b0)
+	void updateStatsArt();            // LevelListLayer::updateStatsArt (0x42cf30)
+	void updateListSideButtons();     // LevelListLayer::updateSideButtons (0x42fa60)
+	// LevelListLayer::updateResultArray (0x42eef0) -> GJLevelList::getListLevelsArray (0x272e00): the list's levels in
+	// its order, each the saved level, else the loaded one, else a placeholder named by its id
+	std::vector<GJGameLevel*> listLevels(const GameLevelManager::StoredResult* result);
 	void onGoToFolder();   // 0x3e65f0 -> setIDPopupClosed 0x3e66b0, tag 4
+	void goToPage(int value);
+	void goToFolder(int value);
 	void onGoToLastPage();   // 0x3e6450
 	void onSearch();         // 0x3e8e50 -> setTextPopupClosed 0x3e9100
 	void onClearSearch();    // 0x3e8db0
@@ -64,6 +83,13 @@ private:
 	void onSelectAll();      // 0x3ea130
 	void onDeleteSelected(); // 0x3e9560 -> FLAlert_Clicked tag 5 -> 0x3e9e30
 	void onExportSelected(); // 0x3e9700 + 0x3e97c0
+	void onDeleteAll();
+	void onRemoveAllFavorites();
+	void onSavedMode();
+	void onFavorites();
+	void onSaved();
+	void openSavedScreen(int type);
+	std::vector<GJGameLevel*> savedLevelsMatchingSearch(bool favorites) const;
 	int selectedCount() const;   // 0x3ea240
 	void updateSelection();      // 0x3ea210: LevelSelectionChangedNotification
 	void setupPageInfo(const GameLevelManager::PageInfo& info);
@@ -95,6 +121,7 @@ private:
 	int _lastPage = 0;                                // +0x2e8
 	ax::Label* _pageLabel = nullptr;
 	ax::Label* _folderLabel = nullptr;   // +0x2b8
+	MenuItemSpriteExtra* _folderBtn = nullptr;   // +0x2c0
 	ax::Label* _countLabel = nullptr;
 	ax::Node* _noInternet = nullptr;
 	int _total = 0, _offset = 0, _count = 0;
@@ -105,4 +132,20 @@ private:
 	bool _restoreScroll = false;                  // +0x308 (FUN_1403eb550): the next list starts at
 	float _restoreScrollY = 0.f;                  //   the old list's scroll position
 	GJGameLevel* _recallLevel = nullptr;          // +0x100 of the delegate part (a1[35]): the level being unlocked
+	bool _listPage = false;                       // +0x2fc: the list page (no page arrows, count or page button)
+	int _listHeight = 0;                          // +0x300: the table's height when above 0 (else 220)
+	float _listYOffset = 0.f;                     // +0x304: added to the table's y
+	bool _cached = false;                         // loadPage keeps the table while it loads
+	GDMenu* _listMenu = nullptr;                  // LevelListLayer m_buttonMenu
+	MenuItemSpriteExtra* _likeBtn = nullptr;      // m_likeButton
+	ax::Sprite* _listDiffSprite = nullptr;        // m_diffSprite
+	ax::Sprite* _listFeatureSprite = nullptr;     // m_featureSprite
+	std::vector<ax::Node*> _statsNodes;           // m_objects: what updateStatsArt adds
+	bool _listExited = false;                     // m_exited
+	// getListLevelsArray's placeholders (a level neither saved nor loaded: only its id), kept while the page lives
+	std::vector<std::unique_ptr<GJGameLevel>> _placeholderLevels;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelBrowserLayer.inc>
+#endif
 };

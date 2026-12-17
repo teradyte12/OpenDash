@@ -119,19 +119,19 @@ void TransitionScene::sceneOrder()
     _isInSceneOnTop = true;
 }
 
-void TransitionScene::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void TransitionScene::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
-    Scene::draw(renderer, transform, flags);
+    Scene::axDraw(renderer, transform, flags);
 
     if (_isInSceneOnTop)
     {
-        _outScene->visit(renderer, transform, flags);
-        _inScene->visit(renderer, transform, flags);
+        _outScene->axVisit(renderer, transform, flags);
+        _inScene->axVisit(renderer, transform, flags);
     }
     else
     {
-        _inScene->visit(renderer, transform, flags);
-        _outScene->visit(renderer, transform, flags);
+        _inScene->axVisit(renderer, transform, flags);
+        _outScene->axVisit(renderer, transform, flags);
     }
 }
 
@@ -1115,7 +1115,7 @@ TransitionCrossFade* TransitionCrossFade::create(float t, Scene* scene)
     return nullptr;
 }
 
-void TransitionCrossFade::draw(Renderer* /*renderer*/, const Mat4& /*transform*/, uint32_t /*flags*/)
+void TransitionCrossFade::axDraw(Renderer* /*renderer*/, const Mat4& /*transform*/, uint32_t /*flags*/)
 {
     // override draw since both scenes (textures) are rendered in 1 scene
 }
@@ -1249,19 +1249,19 @@ void TransitionTurnOffTiles::onExit()
     TransitionScene::onExit();
 }
 
-void TransitionTurnOffTiles::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void TransitionTurnOffTiles::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
-    Scene::draw(renderer, transform, flags);
+    Scene::axDraw(renderer, transform, flags);
 
     if (_isInSceneOnTop)
     {
-        _outSceneProxy->visit(renderer, transform, flags);
-        _inScene->visit(renderer, transform, flags);
+        _outSceneProxy->axVisit(renderer, transform, flags);
+        _inScene->axVisit(renderer, transform, flags);
     }
     else
     {
-        _inScene->visit(renderer, transform, flags);
-        _outSceneProxy->visit(renderer, transform, flags);
+        _inScene->axVisit(renderer, transform, flags);
+        _outSceneProxy->axVisit(renderer, transform, flags);
     }
 }
 
@@ -1317,10 +1317,10 @@ void TransitionSplitCols::switchTargetToInscene()
     _gridProxy->setTarget(_inScene);
 }
 
-void TransitionSplitCols::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void TransitionSplitCols::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
-    Scene::draw(renderer, transform, flags);
-    _gridProxy->visit(renderer, transform, flags);
+    Scene::axDraw(renderer, transform, flags);
+    _gridProxy->axVisit(renderer, transform, flags);
 }
 
 void TransitionSplitCols::onExit()
@@ -1420,19 +1420,19 @@ void TransitionFadeTR::onExit()
     TransitionScene::onExit();
 }
 
-void TransitionFadeTR::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void TransitionFadeTR::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
-    Scene::draw(renderer, transform, flags);
+    Scene::axDraw(renderer, transform, flags);
 
     if (_isInSceneOnTop)
     {
-        _outSceneProxy->visit(renderer, transform, flags);
-        _inScene->visit(renderer, transform, flags);
+        _outSceneProxy->axVisit(renderer, transform, flags);
+        _inScene->axVisit(renderer, transform, flags);
     }
     else
     {
-        _inScene->visit(renderer, transform, flags);
-        _outSceneProxy->visit(renderer, transform, flags);
+        _inScene->axVisit(renderer, transform, flags);
+        _outSceneProxy->axVisit(renderer, transform, flags);
     }
 }
 

@@ -304,7 +304,7 @@ void PlatformerControlsPopup::onTouch(ax::Node* sender)
 	TouchControlEditLayer::create(false, _draft)->show();
 }
 
-// PlatformerControlsPopup::onInfo (0xcfa040): FLAlertLayer 400 wide with the info text from the binary
+// PlatformerControlsPopup::onInfo (0xcfa040): FLAlertLayer 400 wide with the info text
 void PlatformerControlsPopup::onInfo(ax::Node* sender)
 {
 	static const char* kInfo =

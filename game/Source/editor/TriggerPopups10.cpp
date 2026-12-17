@@ -1,5 +1,4 @@
-// GD 2.2091's SetupShaderEffectPopup 0x5df9d0: the shader triggers 2904-2924, one setup method per id (generated from the exe by
-// tools/gd_popup_gen.py --rva, the rest by hand from out/editor/SetupShaderEffectPopup.cpp).
+// GD 2.2091's SetupShaderEffectPopup 0x5df9d0: the shader triggers 2904-2924, one setup method per id.
 #include "ObjectEditPopups.h"
 
 #include <algorithm>

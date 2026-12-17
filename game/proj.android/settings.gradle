@@ -1,7 +1,7 @@
 import java.nio.file.Paths
 
 // Axmol v3 layout (ported from axmol-v3/templates/common/proj.android).
-// AX_ROOT must point at the v3 engine (OpenDash/axmol-v3); build_android.ps1 sets it per-process.
+// AX_ROOT must point at the v3 engine; build.sh / build.ps1 set it per process.
 def folder = new File("${settingsDir}/../axmol")
 if (folder.exists()) {
     System.setProperty("AX_ROOT", folder.path)

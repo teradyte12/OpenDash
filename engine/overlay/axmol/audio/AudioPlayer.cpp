@@ -44,6 +44,8 @@ extern bool __axmolAudioSessionInterrupted;
 namespace ax
 {
 
+extern float g_odMasterPitch;   // AudioEngineImpl.cpp
+
 namespace
 {
 unsigned int __playerIdIndex = 0;
@@ -196,7 +198,7 @@ bool AudioPlayer::play2d()
 
         alSourcei(_alSource, AL_BUFFER, 0);
         CHECK_AL_ERROR_DEBUG();
-        alSourcef(_alSource, AL_PITCH, _pitch > 0.f ? _pitch : 1.0f);   // OpenDash: keep a pitch set before the play (GD SFX speed)
+        alSourcef(_alSource, AL_PITCH, (_pitch > 0.f ? _pitch : 1.0f) * g_odMasterPitch);   // OpenDash: keep a pitch set before the play (GD SFX speed), times the master pitch
         CHECK_AL_ERROR_DEBUG();
         alSourcef(_alSource, AL_GAIN, _volume);
         CHECK_AL_ERROR_DEBUG();
@@ -343,7 +345,7 @@ bool AudioPlayer::play3d()
 
         alSourcei(_alSource, AL_BUFFER, 0);
         CHECK_AL_ERROR_DEBUG();
-        alSourcef(_alSource, AL_PITCH, _pitch > 0.f ? _pitch : 1.0f);   // OpenDash: keep a pitch set before the play (GD SFX speed)
+        alSourcef(_alSource, AL_PITCH, (_pitch > 0.f ? _pitch : 1.0f) * g_odMasterPitch);   // OpenDash: keep a pitch set before the play (GD SFX speed), times the master pitch
         CHECK_AL_ERROR_DEBUG();
         alSourcef(_alSource, AL_GAIN, _volume);
         CHECK_AL_ERROR_DEBUG();

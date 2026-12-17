@@ -1,5 +1,5 @@
-#include "jukebox/JBHooks.h"
 #include "LevelCell.h"
+#include "GameToolbox/conv.h"
 
 #include <cmath>
 #include <fmt/format.h>
@@ -40,8 +40,27 @@ USING_NS_AX;
 
 LevelCell* LevelCell::create(GJGameLevel* level, float width, float height)
 {
-	auto ret = new (std::nothrow) LevelCell();
+	auto ret = new (std::nothrow) LevelCell(" ", width, height);
 	if (ret && ret->init(level, width, height))
+	{
+		ret->autorelease();
+		return ret;
+	}
+	AX_SAFE_DELETE(ret);
+	return nullptr;
+}
+
+// CustomListView::getCellHeight (0x145920): 50 for list types 26 / 29 / 37
+LevelCell* LevelCell::createCompact(GJGameLevel* level, float width, int listPosition, bool picker)
+{
+	auto ret = new (std::nothrow) LevelCell(" ", width, 50.f);
+	if (!ret)
+		return nullptr;
+	ret->_compactView = true;
+	ret->_compactNoIndex = picker;
+	ret->_pickerMode = picker;
+	ret->_listPosition = listPosition;
+	if (ret->init(level, width, 50.f))
 	{
 		ret->autorelease();
 		return ret;
@@ -52,20 +71,7 @@ LevelCell* LevelCell::create(GJGameLevel* level, float width, float height)
 
 std::string LevelCell::intToShortString(int value)
 {
-	std::string out;
-	if (value < 0)
-	{
-		out = "-";
-		value = -value;
-	}
-	if (value < 1000)
-		return out + std::to_string(value);
-	const float v = (float)value;
-	if (value < 10000)
-		return out + fmt::sprintf("%g", (double)(std::floor(v / 100.f) / 10.f)) + "K";
-	if (value < 1000000)
-		return out + fmt::sprintf("%g", (double)std::floor(v / 1000.f)) + "K";
-	return out + fmt::sprintf("%g", (double)(std::floor(v / 100000.f) / 10.f)) + "M";
+	return GameToolbox::intToShortString(value, false);
 }
 
 int LevelCell::getBaseCurrency(int stars)
@@ -75,16 +81,41 @@ int LevelCell::getBaseCurrency(int stars)
 }
 
 // updateBGColor (:132132-132164): odd rows (194,114,62), even rows (161,88,44)
+// 0x148990
+LevelCell::LevelCell(char const* identifier, float width, float height) : TableViewCell(identifier, width, height) {}
+
 LevelCell::~LevelCell()
 {
 	if (_songListener)
 		MusicDownloadManager::getInstance()->removeListener(this);
+	AX_SAFE_RELEASE(_separators);
+}
+
+void LevelCell::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+{
+	TableViewCell::axDraw(renderer, transform, flags);
+	if (_noSeparators)
+		return;
+	if (!_separators)
+	{
+		_separators = DrawNode::create();
+		_separators->retain();
+	}
+	const float w = m_width, h = m_height;
+	const Color lineColor(Color32(0, 0, 0, 75));
+	float px = 1.f;   // one framebuffer pixel in points (glLineWidth is in pixels)
+	if (auto view = Director::getInstance()->getRenderView()) px = 1.f / std::max(0.01f, view->getScaleY());
+	_separators->clear();
+	_separators->drawLine({1.f, h}, {w - 1.f, h}, lineColor, px, DrawNode::EndType::Butt, DrawNode::EndType::Butt);
+	_separators->drawLine({1.f, 0.f}, {w - 1.f, 0.f}, lineColor, px, DrawNode::EndType::Butt, DrawNode::EndType::Butt);
+	_separators->setGlobalZOrder(getGlobalZOrder());
+	_separators->axDraw(renderer, transform, flags);
 }
 
 void LevelCell::updateBGColor(int row)
 {
-	_bgColor->setColor((row & 1) ? Color32(194, 114, 62) : Color32(161, 88, 44));
-	_bgColor->setOpacity(255);
+	m_backgroundLayer->setColor((row & 1) ? Color32(194, 114, 62) : Color32(161, 88, 44));
+	m_backgroundLayer->setOpacity(255);
 }
 
 // GJDifficultySprite::updateFeatureStateFromLevel (:508874-508905) + updateFeatureState (:508781)
@@ -97,35 +128,25 @@ static const char* featureCoinFrame(GJGameLevel* level)
 	return "GJ_epicCoin3_001.png";
 }
 
-// GJGameLevel::getAverageDifficulty (:269886) / demonIconForDifficulty (:273127)
+// loadCustomLevelCell (2.2091 0x149120): the rating, a demon's icon instead
 static int difficultyIndex(GJGameLevel* level)
 {
 	if (level->_demon)
-	{
-		switch (level->_demonDifficulty)
-		{
-		case 3: return 7;
-		case 4: return 8;
-		case 5: return 9;
-		case 6: return 10;
-		default: return 6;
-		}
-	}
-	if (level->_difficultyDenominator <= 0)
-		return 0;
-	return (int)std::lround((double)level->_difficultyNumerator / (double)level->_difficultyDenominator);
+		return GJGameLevel::demonIconForDifficulty(level->_demonDifficulty);
+	return level->getAverageDifficulty();
 }
 
 // LevelCell::loadLocalLevelCell (2.2091 0x14c7f0): a created level's row in My Levels - name, "Rev. N", View, then
 // length / song / status in a row along the bottom
-void LevelCell::loadLocalLevelCell(Node* menu)
+void LevelCell::loadLocalLevelCell()
 {
-	GJGameLevel* level = _level;
-	const float w = getContentSize().width, h = getContentSize().height;
+	GJGameLevel* level = m_level;
+	Node* menu = _mainMenu;
+	const float w = m_width, h = m_height;
 	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
 
 	auto name = Label::createWithBMFont(bigFont, level->_levelName);
-	_layer->addChild(name);
+	m_mainLayer->addChild(name);
 	name->setAnchorPoint({0.f, 0.5f});
 	name->setScale(1.f);
 	name->setPosition({12.f, h * 0.5f + 14.f});
@@ -137,7 +158,7 @@ void LevelCell::loadLocalLevelCell(Node* menu)
 	if (rev > 0)
 	{
 		auto revLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), fmt::format("Rev. {}", rev));
-		_layer->addChild(revLabel);
+		m_mainLayer->addChild(revLabel);
 		revLabel->setAnchorPoint({0.f, 0.f});
 		revLabel->setScale(0.4f);
 		const float s = name->getScale();
@@ -146,18 +167,18 @@ void LevelCell::loadLocalLevelCell(Node* menu)
 	}
 
 	auto btnSprite = ButtonSprite::create("View", 50, 0, 0.6f, false, bigFont, GameToolbox::getTextureString("GJ_button_01.png"), 30.f);
-	auto viewBtn = OnlineUI::item(btnSprite, [level](Node*) { CreatorDestinations::editLevel(level); });   // onClick
+	auto viewBtn = OnlineUI::item(btnSprite, [this](Node* n) { onClick(n); });
 	// m_sizeMult 1.5, 1 when the level has a check box beside it (+0x34c)
 	viewBtn->setSizeMult(level->_selectable ? 1.f : 1.5f);
 	menu->addChild(viewBtn);
-	viewBtn->setPosition({(w - btnSprite->getContentSize().width * 0.5f) - 9.f, h * 0.5f});
-	addSelectToggle(menu, viewBtn->getPosition());
+	_point = {(w - btnSprite->getContentSize().width * 0.5f) - 9.f, h * 0.5f};
+	viewBtn->setPosition(_point - menu->getPosition());
 
 	// length, song, status: icon (scale 0.7), label 9 px right (anchor (0, 0.5), scale min(limit / width, 0.4)), the
 	// next icon 17 px after the label
 	auto addLabel = [&](Sprite* icon, const std::string& text, float limit) {
 		auto l = Label::createWithBMFont(bigFont, text);
-		_layer->addChild(l);
+		m_mainLayer->addChild(l);
 		l->setAnchorPoint({0.f, 0.5f});
 		l->setPosition(icon->getPosition() + Vec2(9.f, 0.f));
 		l->setScale(std::min(limit / l->getContentSize().width, 0.4f));
@@ -165,7 +186,7 @@ void LevelCell::loadLocalLevelCell(Node* menu)
 	};
 	auto addIcon = [&](const char* frame, Vec2 pos) {
 		auto s = Sprite::createWithSpriteFrameName(frame);
-		_layer->addChild(s);
+		m_mainLayer->addChild(s);
 		s->setPosition(pos);
 		s->setScale(0.7f);
 		return s;
@@ -206,16 +227,16 @@ GJGameLevel* LevelCell::safeLevelCopy(GJGameLevel* level)
 // over 0.3 s with a one-shot particle burst
 void LevelCell::playUnlockEffect()
 {
-	if (!_button || !_layer) return;
+	if (!_button || !m_mainLayer) return;
 	Node* image = _button->getSprite();
 	if (!image) return;
 	const Vec2 world = _button->getParent()->convertToWorldSpace(_button->getPosition());
 	image->retain();
 	image->removeFromParentAndCleanup(false);
-	loadFromLevel(_level);
-	_layer->addChild(image, 10);
+	loadFromLevel(m_level);
+	m_mainLayer->addChild(image, 10);
 	image->release();
-	image->setPosition(_layer->convertToNodeSpace(world));
+	image->setPosition(m_mainLayer->convertToNodeSpace(world));
 	image->runAction(Sequence::create(ScaleBy::create(0.3f, 1.4f), RemoveSelf::create(), nullptr));
 	if (auto* bs = dynamic_cast<ButtonSprite*>(image))
 	{
@@ -228,7 +249,7 @@ void LevelCell::playUnlockEffect()
 		".16a0.1a0.51a0.12a0a0a0a0a0a0a0a2a1a1a0a0a166a0a0a0a0a0a0a0a0a1a1a0a0a0a0");
 	if (!ps) return;
 	ps->setAutoRemoveOnFinish(true);
-	_layer->addChild(ps, 9);
+	m_mainLayer->addChild(ps, 9);
 	const Size is = image->getContentSize();
 	ps->setPosVar({is.width * 0.5f + 5.f, is.height * 0.5f + 5.f});
 	ps->resetSystem();
@@ -248,12 +269,12 @@ static int safePercent(GJGameLevel* level)
 
 void LevelCell::addSelectToggle(Node* menu, const Vec2& buttonPos)
 {
-	if (!_level->_selectable) return;
+	if (!m_level->_selectable || _compactView) return;
 	auto on = Sprite::createWithSpriteFrameName("GJ_checkOn_001.png");
 	auto off = Sprite::createWithSpriteFrameName("GJ_checkOff_001.png");
 	on->setScale(0.6f);
 	off->setScale(0.6f);
-	GJGameLevel* level = _level;
+	GJGameLevel* level = m_level;
 	auto toggler = MenuItemToggler::create(off, on, [level](MenuItemToggler*) {
 		level->_selected = !level->_selected;
 		Director::getInstance()->getEventDispatcher()->dispatchCustomEvent("LevelSelectionChangedNotification");
@@ -261,13 +282,13 @@ void LevelCell::addSelectToggle(Node* menu, const Vec2& buttonPos)
 	toggler->toggle(level->_selected);
 	toggler->setSizeMult(1.2f);
 	menu->addChild(toggler);
-	toggler->setPosition(buttonPos + Vec2(-50.f, 0.f));
+	toggler->setPosition(buttonPos + Vec2(-50.f, 0.f) - menu->getPosition());
 	_toggler = toggler;
 }
 
 bool LevelCell::init(GJGameLevel* level, float width, float height)
 {
-	if (!Widget::init())
+	if (!Layer::init())
 		return false;
 	setContentSize({width, height});
 	loadFromLevel(level);
@@ -277,54 +298,70 @@ bool LevelCell::init(GJGameLevel* level, float width, float height)
 // LevelCell::loadFromLevel (2.2091 0x148a80): builds (or rebuilds - FUN_140148d30 after a safe level is unlocked) the row
 void LevelCell::loadFromLevel(GJGameLevel* level)
 {
-	// TableViewCell::TableViewCell (2.2091 0x89ab0): m_backgroundLayer = CCLayerColor ccc4(0,0,0,0), fully transparent;
-	// only a list's updateBGColor makes it brown (DailyLevelNode never calls it). A rebuild keeps the old row colour.
-	Color32 bgColor(0, 0, 0, 0);
-	if (_bgColor)
-	{
-		bgColor = _bgColor->getColor();
-		bgColor.a = _bgColor->getOpacity();
-	}
-	removeAllChildren();
+	// the row's own nodes go; m_backgroundLayer (the row colour) stays
+	m_mainLayer->removeAllChildrenWithCleanup(true);
 	if (_songListener)   // (its label is gone with the old row)
 	{
 		MusicDownloadManager::getInstance()->removeListener(this);
 		_songListener = false;
 	}
-	_bgColor = nullptr;
-	_layer = nullptr;
 	_toggler = nullptr;
 	_button = nullptr;
-	_separators = nullptr;
-	_level = level;
-	const float w = getContentSize().width, h = getContentSize().height;
-	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
+	m_level = level;
 
-	_bgColor = LayerColor::create(bgColor, w, h);
-	addChild(_bgColor, -1);
-	_layer = Layer::create();
-	addChild(_layer);
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
-	_layer->addChild(menu, 3);
+	_mainMenu = menu;
+	m_mainLayer->addChild(menu, 3);   // LevelCell::loadFromLevel 0x148a80: m_mainMenu stays at the centre
 
 	if (level->_levelType == 2)
-	{
-		loadLocalLevelCell(menu);
-		return;
-	}
+		loadLocalLevelCell();
+	else
+		loadCustomLevelCell();
+	if (!_compactView)
+		addSelectToggle(_mainMenu, _point);
+}
+
+// LevelCell::loadCustomLevelCell (2.2091 0x149120): an online level's row
+void LevelCell::loadCustomLevelCell()
+{
+	GJGameLevel* level = m_level;
+	Node* menu = _mainMenu;
+	const float w = m_width, h = m_height;
+	const std::string bigFont = GameToolbox::getTextureString("bigFont.fnt");
 
 	const int stars = level->_stars;
 	const int coins = std::min(level->_coins, 3);
 	const bool isDaily = level->_dailyNumber > 0;
 
-	// level name (:131148-131177)
+	// a compact row (2.2091 0x149120): the list position at (16, h / 2), the row shifted right 15 (left 5 without it)
+	float indexShift = 0.f;
+	if (_compactView)
+	{
+		indexShift = _compactNoIndex ? -5.f : 15.f;
+		if (!_compactNoIndex)
+		{
+			auto index = Label::createWithBMFont(bigFont, fmt::format("{}", _listPosition));
+			m_mainLayer->addChild(index);
+			GameToolbox::limitLabelWidth(index, 20.f, 0.45f, 0.f);
+			index->setPosition({16.f, h * 0.5f});
+		}
+	}
+
+	// level name (:131148-131177; compact: (shift + 50, h / 2 + 16), at most 120 wide / 0.5)
 	auto nameLabel = Label::createWithBMFont(bigFont, level->_levelName);
+	m_mainLayer->addChild(nameLabel);
 	nameLabel->setAnchorPoint({0.f, 0.5f});
 	nameLabel->setScale(1.f);
-	nameLabel->setPosition({50.f, h * 0.5f + 30.f});
-	GameToolbox::limitLabelWidth(nameLabel, 190.f, 0.8f, 0.f);
-	_layer->addChild(nameLabel);
+	if (_compactView)
+	{
+		nameLabel->setPosition({indexShift + 50.f, h * 0.5f + 16.f});
+		GameToolbox::limitLabelWidth(nameLabel, 120.f, 0.5f, 0.f);
+	}
+	else
+	{
+		nameLabel->setPosition({50.f, h * 0.5f + 30.f});
+		GameToolbox::limitLabelWidth(nameLabel, 190.f, 0.8f, 0.f);
+	}
 	const Vec2 namePos = nameLabel->getPosition();
 	const float nameW = nameLabel->getContentSize().width * nameLabel->getScale();
 
@@ -341,6 +378,8 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 		caption = "Get It", frame = "GJ_button_02.png";
 	else
 		caption = "NA", frame = "GJ_button_04.png";
+	if (_pickerMode)
+		caption = "Use", frame = "GJ_button_01.png";
 
 	// The safe's levels (2.2091 loadCustomLevelCell 0x149120): +0x584 (key 65) = daily / weekly / event id. Locked = neither "dstar_" completed
 	// nor unlocked with keys (GS_33, FUN_1402e7080); weekly / event unlocked, star-completed, chest not taken (0x2e68b0) shows the chest
@@ -356,7 +395,7 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 	// play button (:131223-131286; 2.2091 0x149c99-0x14a2d6 for the safe's two)
 	Node* btnSprite;
 	float dailyShift = 0.f;
-	bool completed = level->_normalPercent >= 100.f;
+	bool completed = false;
 	int btnTag = 0;
 	float btnWidth = -1.f;   // (the chest: the item is sized 66 x 30 and the position uses that width)
 	if (isDaily)
@@ -365,6 +404,7 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 		s->setScale(0.7f);
 		btnSprite = s;
 		dailyShift = 18.f;
+		completed = level->_orbCompletion >= 100;
 	}
 	else if (safeLocked)
 	{
@@ -409,27 +449,11 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 	}
 	else
 	{
-		btnSprite = ButtonSprite::create(caption, 50, 0, 0.6f, true, bigFont, GameToolbox::getTextureString(frame), 30.f);
-		// a safe level: completed = its "dstar_" key (FUN_1402e7190)
-		if (safeID > 0) completed = GameStatsManager::hasCompletedDailyStarKey(safeID);
+		btnSprite = ButtonSprite::create(caption, _compactView ? 40 : 50, 0, 0.6f, true, bigFont, GameToolbox::getTextureString(frame), 30.f);
+		// completed: GameStatsManager::hasCompletedLevel, or a safe level's "dstar_" key (FUN_1402e7190)
+		completed = safeID > 0 ? GameStatsManager::hasCompletedDailyStarKey(safeID) : GameStatsManager::hasCompletedLevel(level);
 	}
-	auto playBtn = OnlineUI::item(btnSprite, [this, level, btnTag](Node*) {
-		// onClick (:126885-126922; 2.2091 0x14d200)
-		if (level->_gameVersion > 22)
-		{
-			AlertLayer::create("Unavailable", "Please update your application to download this level.", "Close", nullptr)->show();
-			return;
-		}
-		// tags 5 / 6 -> the list's delegate, cellPerformedAction(cell, listType, 9 / 10)
-		if (btnTag == 5 || btnTag == 6)
-		{
-			if (_cellAction) _cellAction(this, btnTag == 5 ? 9 : 10);
-			return;
-		}
-		// a safe level opens as its daily (FUN_140148cc0)
-		GJGameLevel* page = level->_safeDailyID > 0 ? safeLevelCopy(level) : level;
-		Director::getInstance()->pushScene(TransitionFade::create(0.5f, LevelInfoLayer::scene(page)));
-	});
+	auto playBtn = OnlineUI::item(btnSprite, [this](Node* n) { onClick(n); });
 	playBtn->setSizeMult(isDaily ? 1.f : 1.4f);
 	playBtn->setTag(btnTag);
 	_button = playBtn;
@@ -439,21 +463,25 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 		playBtn->setContentSize({btnWidth, 30.f});
 		btnSprite->setPosition({btnWidth * 0.5f, 15.f});
 	}
-	const float bw = btnWidth > 0.f ? btnWidth : btnSprite->getContentSize().width * btnSprite->getScale();
-	playBtn->setPosition({(w - bw * 0.5f) - 9.f + dailyShift, h * 0.5f});
-	addSelectToggle(menu, playBtn->getPosition());
+	// (0x149d70: the sprite's unscaled content width)
+	const float bw = btnWidth > 0.f ? btnWidth : btnSprite->getContentSize().width;
+	_point = {(w - bw * 0.5f) - 9.f + dailyShift, h * 0.5f};
+	playBtn->setPosition(_point - menu->getPosition());
 
 	// creator (:131380-131433)
 	int accountID = level->_accountID;
-	auto creatorLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), "By " + level->_levelCreator);
-	GameToolbox::limitLabelWidth(creatorLabel, 140.f, 0.7f, 0.f);
+	// compact: no "By ", at most 80 wide / 0.45, 5 right of the name
+	auto creatorLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"),
+		(_compactView ? "" : "By ") + level->_levelCreator);
+	GameToolbox::limitLabelWidth(creatorLabel, _compactView ? 80.f : 140.f, _compactView ? 0.45f : 0.7f, 0.f);
 	const float creatorW = creatorLabel->getContentSize().width * creatorLabel->getScale();
-	const Vec2 creatorPos{namePos.x + creatorW * 0.5f + 2.f, namePos.y - 22.f};
+	const Vec2 creatorPos = _compactView ? Vec2(namePos.x + nameW + creatorW * 0.5f + 5.f, namePos.y)
+										 : Vec2(namePos.x + creatorW * 0.5f + 2.f, namePos.y - 22.f);
 	auto creatorBtn = OnlineUI::item(creatorLabel, [accountID](Node*) {
 		if (accountID > 0) ProfilePage::create(accountID, false)->show();   // onViewProfile (:126938)
 	});
 	menu->addChild(creatorBtn);
-	creatorBtn->setPosition(creatorPos);
+	creatorBtn->setPosition(creatorPos - menu->getPosition());
 	if (accountID == 0)
 	{
 		creatorLabel->setColor({90, 255, 255});
@@ -471,16 +499,36 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 	}
 	else
 		songName = LevelTools::getAudioTitle(level->_officialSongID);
-	// Jukebox (hooks/level_cell.cpp): the active NONG's name
-	if (auto nongName = jukebox::nongSongNameForLevel(level))
+	// SongInfoObject +0x1b0 (the server's key 11, or the music library's type): 1 NCS, 2 Chompo; its logo before the name,
+	// which moves right and narrows
+	// (compact: (name x + 1, h / 2 - 1), at most 150 wide / 0.36)
+	Vec2 songPos = _compactView ? Vec2(namePos.x + 1.f, h * 0.5f - 1.f) : Vec2(namePos.x + 2.f, h * 0.5f - 12.f);
+	float songWidth = _compactView ? 150.f : 195.f;
+	const float songScale = _compactView ? 0.36f : 0.45f;
+	if (const SongInfo* lib = level->_songID != 0 ? MusicDownloadManager::getInstance()->getSongInfoObject(level->_songID) : nullptr;
+		lib && (lib->isLibrary ? lib->libraryType : lib->nongType) > 0)
 	{
-		songName = *nongName;
-		songMissing = false;
+		const int libType = lib->isLibrary ? lib->libraryType : lib->nongType;
+		auto logo = Sprite::createWithSpriteFrameName(libType == 2 ? "chompo_small_001.png" : "ncs_small_001.png");
+		m_mainLayer->addChild(logo);
+		Vec2 logoPos = songPos + Vec2(14.f, -1.f);
+		if (libType == 2)
+		{
+			logoPos += Vec2(3.f, -0.5f);
+			songPos.x += 40.f;
+			songWidth -= 20.f;
+		}
+		else
+		{
+			songPos.x += 34.f;
+			songWidth -= 15.f;
+		}
+		logo->setPosition(logoPos);
 	}
 	auto songLabel = Label::createWithBMFont(bigFont, songName);
 	songLabel->setAnchorPoint({0.f, 0.5f});
-	songLabel->setPosition({namePos.x + 2.f, h * 0.5f - 12.f});
-	GameToolbox::limitLabelWidth(songLabel, 195.f, 0.45f, 0.f);
+	songLabel->setPosition(songPos);
+	GameToolbox::limitLabelWidth(songLabel, songWidth, songScale, 0.f);
 	// GD shows "Unknown" when MusicDownloadManager has no SongInfoObject (getSongName :270058); a saved level without
 	// one fetches the info here, once
 	if (songMissing && level->_songID > 0)
@@ -488,29 +536,37 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 		const int songID = level->_songID;
 		_songListener = true;
 		auto mdm = MusicDownloadManager::getInstance();
-		mdm->addListener(this, {.infoLoaded = [songLabel, songID](const SongInfo& info) {
+		mdm->addListener(this, {.infoLoaded = [songLabel, songID, songWidth, songScale](const SongInfo& info) {
 			if (info.songID != songID)
 				return;
 			auto shown = MusicDownloadManager::getInstance()->getSongInfoObject(songID);
 			songLabel->setString(shown ? shown->songName : info.songName);
 			songLabel->setScale(1.f);
-			GameToolbox::limitLabelWidth(songLabel, 195.f, 0.45f, 0.f);
+			GameToolbox::limitLabelWidth(songLabel, songWidth, songScale, 0.f);
 		}});
 		mdm->getSongInfo(songID, false);
 	}
 	songLabel->setColor(level->_songID <= 0 ? Color32(40, 210, 255) : Color32(255, 130, 255));
-	_layer->addChild(songLabel);
+	m_mainLayer->addChild(songLabel);
 
 	// difficulty node + face (:131491-131553)
 	const int diff = difficultyIndex(level);
 	auto diffNode = Node::create();
-	_layer->addChild(diffNode, 2);
+	m_mainLayer->addChild(diffNode, 2);
 	diffNode->setPosition({26.f, h * 0.5f});
+	// compact: scale 0.7, 18 right (2 left without the index) and 1 up; the coins are not under it
+	if (_compactView)
+	{
+		diffNode->setScale(0.7f);
+		diffNode->setPosition(diffNode->getPosition() + Vec2(_compactNoIndex ? -2.f : 18.f, 1.f));
+	}
+	const bool coinsBelow = coins > 0 && !_compactView;
 	float vy = 0.f;
-	if (stars > 0) vy += coins > 0 ? 14.f : 5.f;
-	else vy += coins > 0 ? 5.f : 0.f;
+	if (stars > 0) vy += coinsBelow ? 14.f : 5.f;
+	else vy += coinsBelow ? 5.f : 0.f;
 	if (isDaily) vy += 10.f;
-	auto face = Sprite::createWithSpriteFrameName(level->_auto ? std::string("difficulty_auto_btn_001.png") : fmt::format("difficulty_{:02}_btn_001.png", diff));
+	const std::string faceFrame = level->_auto ? std::string("difficulty_auto_btn_001.png") : fmt::format("difficulty_{:02}_btn_001.png", diff);
+	auto face = createDifficultyFace ? createDifficultyFace(faceFrame.c_str()) : Sprite::createWithSpriteFrameName(faceFrame);
 	diffNode->addChild(face, 3);
 	face->setPosition({0.f, vy});
 	if (const char* coinFrame = featureCoinFrame(level))
@@ -544,9 +600,20 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 		else if (i == 1) x = coins == 2 ? 5.f : 0.f;
 		else x = 10.f;
 		auto coin = Sprite::createWithSpriteFrameName("usercoin_small01_001.png");
-		diffNode->addChild(coin);
-		const float y = isDaily ? vy - 60.f : stars > 0 ? vy - 45.5f : vy - 31.5f;
-		coin->setPosition({x, y});
+		if (_compactView)
+		{
+			// compact: in the row at 0.7, 18 after the song name
+			m_mainLayer->addChild(coin);
+			coin->setScale(0.7f);
+			const float songRight = songLabel->getContentSize().width * songLabel->getScale() + 18.f;
+			coin->setPosition(songLabel->getPosition() + Vec2(coin->getScale() * x + songRight, 0.f));
+		}
+		else
+		{
+			diffNode->addChild(coin);
+			const float y = isDaily ? vy - 60.f : stars > 0 ? vy - 45.5f : vy - 31.5f;
+			coin->setPosition({x, y});
+		}
 		// :131683-131691: collected = a user coin or a pending one (unverified level), by getCoinKey(i + 1)
 		const std::string coinKey = level->getCoinKey(i + 1);
 		const bool hasCoin = GameStatsManager::hasUserCoin(coinKey) || GameStatsManager::hasPendingUserCoin(coinKey);
@@ -556,24 +623,25 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 			coin->setColor({165, 165, 165});
 	}
 
-	// stat row (:131742-131937)
-	const float iconScale = 0.6f, textScale = 0.4f;
-	const float gap = stars > 0 ? 18.f : 25.f;
+	// stat row (:131742-131937; compact: icons 0.4, labels 0.3, gaps 0.8x, the row at y 8.5)
+	const float iconScale = _compactView ? 0.4f : 0.6f, textScale = _compactView ? 0.3f : 0.4f;
+	const float statY = _compactView ? 8.5f : 14.f;
+	const float gap = (stars > 0 ? 18.f : 25.f) * (_compactView ? 0.8f : 1.f);
 	auto timeIcon = Sprite::createWithSpriteFrameName("GJ_timeIcon_001.png");
-	_layer->addChild(timeIcon);
-	timeIcon->setPosition({namePos.x + 9.f, 14.f});
+	m_mainLayer->addChild(timeIcon);
+	timeIcon->setPosition({namePos.x + (_compactView ? 6.f : 9.f), statY});
 	timeIcon->setScale(iconScale);
 	auto dlIcon = Sprite::createWithSpriteFrameName("GJ_downloadsIcon_001.png");
-	_layer->addChild(dlIcon);
+	m_mainLayer->addChild(dlIcon);
 	dlIcon->setScale(iconScale);
 	auto likeIcon = Sprite::createWithSpriteFrameName(level->_likes < 0 ? "GJ_dislikesIcon_001.png" : "GJ_likesIcon_001.png");
-	_layer->addChild(likeIcon);
+	m_mainLayer->addChild(likeIcon);
 	likeIcon->setScale(iconScale);
 
 	static const char* kLen[6] = {"Tiny", "Short", "Medium", "Long", "XL", "Plat."};
 	auto lenLabel = Label::createWithBMFont(bigFont, (level->_length >= 0 && level->_length <= 5) ? kLen[level->_length] : "XL");
 	lenLabel->setAnchorPoint({0.f, 0.5f});
-	_layer->addChild(lenLabel);
+	m_mainLayer->addChild(lenLabel);
 	lenLabel->setPosition(timeIcon->getPosition() + Vec2(10.f, 0.f));
 	lenLabel->setScale(textScale);
 	GameToolbox::limitLabelWidth(lenLabel, 50.f, textScale, 0.f);
@@ -581,7 +649,7 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 	dlIcon->setPosition({lenLabel->getPositionX() + lenLabel->getContentSize().width * lenLabel->getScale() + gap, timeIcon->getPositionY()});
 	auto dlLabel = Label::createWithBMFont(bigFont, intToShortString(level->_downloads));
 	dlLabel->setAnchorPoint({0.f, 0.5f});
-	_layer->addChild(dlLabel);
+	m_mainLayer->addChild(dlLabel);
 	dlLabel->setPosition(dlIcon->getPosition() + Vec2(9.f, 0.f));
 	dlLabel->setScale(textScale);
 	GameToolbox::limitLabelWidth(dlLabel, 45.f, textScale, 0.f);
@@ -589,15 +657,17 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 	likeIcon->setPosition({dlLabel->getPositionX() + dlLabel->getContentSize().width * dlLabel->getScale() + gap, timeIcon->getPositionY()});
 	auto likeLabel = Label::createWithBMFont(bigFont, intToShortString(level->_likes));
 	likeLabel->setAnchorPoint({0.f, 0.5f});
-	_layer->addChild(likeLabel);
+	m_mainLayer->addChild(likeLabel);
 	likeLabel->setPosition(likeIcon->getPosition() + Vec2(10.f, 0.f));
 	likeLabel->setScale(textScale);
 	GameToolbox::limitLabelWidth(likeLabel, 45.f, textScale, 0.f);
+	// the right edge of the last stat label
+	float statRight = likeLabel->getPositionX() + likeLabel->getContentSize().width * likeLabel->getScale();
 
 	if (stars > 1)
 	{
 		auto orb = Sprite::createWithSpriteFrameName("currencyOrbIcon_001.png");
-		_layer->addChild(orb);
+		m_mainLayer->addChild(orb);
 		orb->setScale(iconScale);
 		orb->setPosition({likeLabel->getPositionX() + likeLabel->getContentSize().width * likeLabel->getScale() + gap, timeIcon->getPositionY()});
 		// :131887-131900: getBaseCurrencyForLevel + (int)(base / 4), getAwardedCurrencyForLevel (the paid-% dict)
@@ -606,63 +676,101 @@ void LevelCell::loadFromLevel(GJGameLevel* level)
 		const int awarded = GameStatsManager::getAwardedCurrencyForLevel(level);
 		auto orbLabel = Label::createWithBMFont(bigFont, total <= awarded ? fmt::format("{}", total) : fmt::format("{}/{}", awarded, total));
 		orbLabel->setAnchorPoint({0.f, 0.5f});
-		_layer->addChild(orbLabel);
+		m_mainLayer->addChild(orbLabel);
 		orbLabel->setPosition(orb->getPosition() + Vec2(10.f, 0.f));
 		orbLabel->setScale(textScale);
 		GameToolbox::limitLabelWidth(orbLabel, 45.f, textScale, 0.f);
-		// 2.2091 loadCustomLevelCell 0x149120 (IDA LevelCell.cpp:1956-2085, v423): a safe level unlocked with keys, or not
+		// 2.2091 loadCustomLevelCell 0x149120 (v423): a safe level unlocked with keys, or not
 		// star-completed, greys an unfinished count (150, 150, 150); a full count is (100, 255, 255)
 		const bool safeGrey = safeID > 0 && (GameStatsManager::isInGS33(safeID) || !GameStatsManager::hasCompletedDailyStarKey(safeID));
 		if (safeGrey && total > awarded) orbLabel->setColor({150, 150, 150});
 		else if (total == awarded) orbLabel->setColor({100, 255, 255});
+		statRight = orbLabel->getPositionX() + orbLabel->getContentSize().width * orbLabel->getScale();
 	}
 	likeIcon->setPosition(likeIcon->getPosition() + Vec2(0.f, 1.f));
 
-	// percent / completed (:131938-131997)
-	const Vec2 pctPos{namePos.x + nameW + 10.f, namePos.y - 1.f};
+	// percent / completed (:131938-131997). Compact: centred under the list position at (16, 10), or without the index
+	// left-aligned 6 before the stat row's end gap
+	Vec2 pctPos{namePos.x + nameW + 10.f, namePos.y - 1.f};
+	const bool pctLeft = !_compactView || _compactNoIndex;
+	if (_compactView)
+		pctPos = _compactNoIndex ? Vec2(statRight + gap - 6.f, statY + 1.f) : Vec2(16.f, 10.f);
 	if (completed)
 	{
 		auto check = Sprite::createWithSpriteFrameName("GJ_completesIcon_001.png");
-		_layer->addChild(check);
-		check->setAnchorPoint({0.f, 0.5f});
+		if (pctLeft) check->setAnchorPoint({0.f, 0.5f});
+		m_mainLayer->addChild(check);
 		check->setPosition(pctPos);
-		check->setScale(0.8f);
+		check->setScale(_compactView ? 0.5f : 0.8f);
 	}
 	else if (const int pctValue = safeID > 0 ? safePercent(level) : (int)level->_normalPercent; pctValue != 0)
 	{
 		auto pct = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), fmt::format("{}%", pctValue));
-		_layer->addChild(pct, 10);
-		pct->setScale(0.6f);
-		pct->setAnchorPoint({0.f, 0.5f});
-		pct->setPosition(pctPos);
+		m_mainLayer->addChild(pct, 10);
+		pct->setScale(_compactView ? 0.4f : 0.6f);
+		if (pctLeft) pct->setAnchorPoint({0.f, 0.5f});
+		pct->setPosition(pctPos + Vec2(_compactView ? 1.f : 0.f, 0.f));
 	}
 
-	// collaboration / high object icons (:132007-132036)
-	Vec2 badge{creatorPos.x + creatorW * 0.5f + 6.f, creatorPos.y - 1.f};
+	// collaboration / high object icons (:132007-132036; compact at 0.8)
+	const float badgeScale = _compactView ? 0.8f : 1.f;
+	Vec2 badge{creatorPos.x + creatorW * 0.5f + badgeScale * 6.f, creatorPos.y - 1.f};
 	if (level->_copiedID != 0)
 	{
 		auto collab = Sprite::createWithSpriteFrameName("collaborationIcon_001.png");
 		collab->setAnchorPoint({0.f, 0.5f});
-		_layer->addChild(collab);
+		m_mainLayer->addChild(collab);
 		collab->setPosition(badge);
+		collab->setScale(badgeScale);
 		badge.x += 15.f;
 	}
 	if (level->_objects > 40000)
 	{
 		auto high = Sprite::createWithSpriteFrameName("highObjectIcon_001.png");
 		high->setAnchorPoint({0.f, 0.5f});
-		_layer->addChild(high, 10);
+		m_mainLayer->addChild(high, 10);
 		high->setPosition(badge);
+		high->setScale(badgeScale);
 	}
+}
 
-	// draw (:129281-129306): 2 px black (alpha 75) lines along the top and bottom edges
-	auto lines = DrawNode::create();
-	const Color lineColor(Color32(0, 0, 0, 75));
-	float px = 1.f;   // one framebuffer pixel in points (glLineWidth is in pixels)
-	if (auto view = Director::getInstance()->getRenderView()) px = 1.f / std::max(0.01f, view->getScaleY());
-	lines->drawLine({1.f, h}, {w - 1.f, h}, lineColor, px, DrawNode::EndType::Butt, DrawNode::EndType::Butt);
-	lines->drawLine({1.f, 0.f}, {w - 1.f, 0.f}, lineColor, px, DrawNode::EndType::Butt, DrawNode::EndType::Butt);
-	addChild(lines, 5);
-	_separators = lines;
-
+// LevelCell::onClick (0x14d200): the row's button (its tag: 5 / 6 the safe's key / chest). GameLevelManager::gotoLevelPage
+// opens a created level (levelType 2) in EditLevelLayer.
+void LevelCell::onClick(ax::Object* sender)
+{
+	GJGameLevel* level = m_level;
+	const int btnTag = sender ? static_cast<Node*>(sender)->getTag() : 0;
+	if (_pickerMode)
+	{
+		if (_cellAction) _cellAction(this, 1);
+		return;
+	}
+	// list type 29 (a level list being edited): the row's up / down / flip / delete buttons (tags 1-4) send actions
+	// 3 / 4 / 5 / 2 to the list's delegate
+	if (static_cast<int>(m_listType) == 29 && btnTag != 0)
+	{
+		static constexpr int kActions[] = {3, 4, 5, 2};
+		if (btnTag < 1 || btnTag > 4) return;
+		if (_cellAction) _cellAction(this, kActions[btnTag - 1]);
+		return;
+	}
+	if (level->_gameVersion > 22)
+	{
+		AlertLayer::create("Unavailable", "Please update your application to download this level.", "Close", nullptr)->show();
+		return;
+	}
+	// tags 5 / 6 -> the list's delegate, cellPerformedAction(cell, listType, 9 / 10)
+	if (btnTag == 5 || btnTag == 6)
+	{
+		if (_cellAction) _cellAction(this, btnTag == 5 ? 9 : 10);
+		return;
+	}
+	if (level->_levelType == 2)
+	{
+		CreatorDestinations::editLevel(level);
+		return;
+	}
+	// a safe level opens as its daily (FUN_140148cc0)
+	GJGameLevel* page = level->_safeDailyID > 0 ? safeLevelCopy(level) : level;
+	Director::getInstance()->pushScene(TransitionFade::create(0.5f, LevelInfoLayer::scene(page)));
 }

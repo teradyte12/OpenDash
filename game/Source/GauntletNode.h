@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "axmol/2d/Layer.h"
+#include "GJMapPack.h"
 
 // One gauntlet as the server lists it (getGJGauntlets21.php, GJMapPack::create 2.209 0x268940): key 1 id, 2 name,
 // 3 colour string, 4/5/6 ints, 7 the "," separated level ids
@@ -36,10 +37,19 @@ public:
 
 	int gauntletID() const { return _pack.id; }
 
+	// GauntletNode::generateNode (2.2091 0x301280)
+	OD_HOOKABLE void generateNode();
+
 private:
 	bool init(const GauntletPack& pack);
-	void generateNode();
 
 	GauntletPack _pack;
 	bool _locked = false;   // +0x160
+	ax::Node* _gauntletInfoNode = nullptr;   // m_gauntletInfoNode (+0x140)
+	ax::Node* _rewardNode = nullptr;         // m_rewardNode (+0x148)
+	GJMapPack _gauntletPack;                 // m_gauntlet: the pack's id and levels
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GauntletNode.inc>
+#endif
 };

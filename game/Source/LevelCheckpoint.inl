@@ -81,7 +81,11 @@ struct CheckpointAccess
 		if (p->_currentGamemode != s.f._currentGamemode) p->setGamemode(s.f._currentGamemode);
 		p->toggleMini(s.f._mini, true);
 		p->flipGravity(s.f.m_bGravityFlipped, true);
+		const GhostType ghost = p->_ghostType;
 		load(s.f, *p);
+		// PlayerObject::loadFromCheckpoint (0x5007b0): toggleGhostEffect(the checkpoint's m_ghostType)
+		p->_ghostType = ghost;
+		p->toggleGhostEffect(s.f._ghostType);
 		p->setPosition(s.pos);
 		p->setRotation(s.rotation);
 		p->stopActionByTag(PlayerObject::kMiniScaleTag);
@@ -271,7 +275,7 @@ struct CheckpointAccess
 	};
 };
 
-struct LevelCheckpoint
+struct LevelCheckpoint : CheckpointObject
 {
 	int commandIndex = 0;                 // CheckpointObject +0x1258 m_commandIndex
 	ax::RefPtr<ax::Sprite> physical;      // +0xe58 m_physicalCheckpointObject: checkpoint_01_001 (+ its glow)
@@ -293,13 +297,23 @@ struct LevelCheckpoint
 	std::vector<CheckpointAccess::ComboSnap> combos;
 	std::vector<GameObject*> lazyRejoin;
 	std::vector<std::pair<GameObject*, GDBeastSprite::AnimState>> beasts;
-	std::vector<double> songTimes;        // (audio state: the level song's position, practice music sync)
-	float songTime = -1.f;
-	~LevelCheckpoint()
+	PlayLayer::AudioGameState audio;      // GJGameState's audio part
+	GDAudio::State audioState;            // +0xae0 m_audioState (FMODAudioEngine::saveAudioState)
+	~LevelCheckpoint() override
 	{
 		for (GroupCommandObject* g : commands) g->release();
 	}
 };
+
+CheckpointObject* CheckpointObject::create()
+{
+	auto* c = new LevelCheckpoint();
+	c->init();
+	c->autorelease();
+	return c;
+}
+int CheckpointObject::savedCurrentProgress() const { return static_cast<const LevelCheckpoint*>(this)->pl._currentProgress; }
+int CheckpointObject::savedCommandIndex() const { return static_cast<const LevelCheckpoint*>(this)->commandIndex; }
 
 // per level: every object's level-start record (the stored objects are the ones that differ from it)
 struct PlayLayer::CkptTest
@@ -316,8 +330,7 @@ struct PlayLayer::CkptTest
 void PlayLayer::freeCheckpoints()
 {
 	removePendingCheckpoint();
-	for (LevelCheckpoint* c : _checkpoints) destroyCheckpoint(c);
-	_checkpoints.clear();
+	while (!_checkpoints.empty()) destroyCheckpoint(_checkpoints.takeFront());
 	for (auto& [uid, sc] : _startPosCheckpoints) destroyCheckpoint(sc.first);   // (StartPos.inl's per-start-pos cache)
 	_startPosCheckpoints.clear();
 	if (_ckptTest)
@@ -327,12 +340,13 @@ void PlayLayer::freeCheckpoints()
 	}
 }
 
-void PlayLayer::destroyCheckpoint(LevelCheckpoint* c)
+void PlayLayer::destroyCheckpoint(CheckpointObject* co)
 {
-	if (!c) return;
+	if (!co) return;
+	auto* c = static_cast<LevelCheckpoint*>(co);
 	if (c->glow && c->glow->getParent()) c->glow->removeFromParent();
 	if (c->physical && c->physical->getParent()) c->physical->removeFromParent();
-	delete c;
+	c->release();
 }
 
 // the level-start record of every object (resetLevel, before the reset-time triggers)
@@ -359,7 +373,7 @@ void PlayLayer::captureCheckpointBase()
 	d.baseValid = true;
 }
 
-LevelCheckpoint* PlayLayer::createCheckpoint()
+CheckpointObject* PlayLayer::createCheckpoint()
 {
 	if (!_ckptTest) _ckptTest = new CkptTest();
 	CkptTest& d = *_ckptTest;
@@ -368,7 +382,7 @@ LevelCheckpoint* PlayLayer::createCheckpoint()
 		d.effect.resize(_pObjects.size());
 		for (size_t i = 0; i < _pObjects.size(); i++) d.effect[i] = _pObjects[i] ? dynamic_cast<EffectGameObject*>(_pObjects[i]) : nullptr;
 	}
-	auto* c = new LevelCheckpoint();
+	auto* c = static_cast<LevelCheckpoint*>(CheckpointObject::create());
 	// (a rigid member's pose is not its combination's to copy: written out, then saved like any object)
 	if (_lazyOn)
 		for (auto& cp : _lazyCombos)
@@ -485,7 +499,8 @@ LevelCheckpoint* PlayLayer::createCheckpoint()
 		c->lazyRejoin = _lazyRejoin;
 	}
 	for (GameObject* o : d.beasts) c->beasts.push_back({o, static_cast<GDBeastSprite*>(o->_beast)->animState()});
-	if (_songAudioID != -1) c->songTime = AudioEngine::getCurrentTime(_songAudioID);
+	c->audio = _ags;
+	_fa.saveAudioState(c->audioState);   // createCheckpoint 0x5141a0
 	// the checkpoint object: checkpoint_01_001 at player 1 (mid-flip: its unflipped position +0xa90)
 	auto* spr = Sprite::createWithSpriteFrameName("checkpoint_01_001.png");
 	if (spr)
@@ -503,9 +518,10 @@ LevelCheckpoint* PlayLayer::createCheckpoint()
 }
 
 // PlayLayer::storeCheckpoint (0x3b74a0): appended and added to the level (addToSection); more than 50 drop the oldest
-void PlayLayer::storeCheckpoint(LevelCheckpoint* c)
+void PlayLayer::storeCheckpoint(CheckpointObject* co)
 {
-	if (!c) return;
+	if (!co) return;
+	auto* c = static_cast<LevelCheckpoint*>(co);
 	_checkpoints.push_back(c);
 	if (c->physical && _objectLayer && !c->physical->getParent())
 	{
@@ -517,14 +533,14 @@ void PlayLayer::storeCheckpoint(LevelCheckpoint* c)
 }
 
 // PlayLayer::markCheckpoint (0x3b7570): never while player 1 is dead; in a platformer level only the newest one shows
-LevelCheckpoint* PlayLayer::markCheckpoint()
+CheckpointObject* PlayLayer::markCheckpoint()
 {
 	if (_player1->isDead()) return nullptr;
-	LevelCheckpoint* c = createCheckpoint();
+	CheckpointObject* c = createCheckpoint();
 	storeCheckpoint(c);
 	if (isPlatformer() && _isPracticeMode && _checkpoints.size() > 1)
 	{
-		LevelCheckpoint* prev = _checkpoints[_checkpoints.size() - 2];
+		auto* prev = static_cast<LevelCheckpoint*>(_checkpoints[_checkpoints.size() - 2]);
 		if (prev->physical) prev->physical->setVisible(false);
 		if (prev->glow) prev->glow->setVisible(false);
 	}
@@ -537,13 +553,11 @@ LevelCheckpoint* PlayLayer::markCheckpoint()
 void PlayLayer::removeCheckpoint(bool first)
 {
 	if (_checkpoints.empty()) return;
-	LevelCheckpoint* c = first ? _checkpoints.front() : _checkpoints.back();
-	if (first) _checkpoints.erase(_checkpoints.begin());
-	else _checkpoints.pop_back();
+	CheckpointObject* c = first ? _checkpoints.takeFront() : _checkpoints.takeBack();
 	destroyCheckpoint(c);
 	if (!first && isPlatformer() && _isPracticeMode && !_checkpoints.empty())
 	{
-		LevelCheckpoint* last = _checkpoints.back();
+		auto* last = static_cast<LevelCheckpoint*>(_checkpoints.back());
 		if (last->physical) last->physical->setVisible(true);
 		if (last->glow) last->glow->setVisible(true);
 		last->commandIndex = _commandIndex;
@@ -563,9 +577,10 @@ void PlayLayer::removePendingCheckpoint()
 }
 
 // PlayLayer::loadFromCheckpoint (0x3b7640), after resetLevel's reset of the level: the checkpoint's state back on top
-void PlayLayer::loadFromCheckpoint(LevelCheckpoint* c)
+void PlayLayer::loadFromCheckpoint(CheckpointObject* co)
 {
-	if (!c) return;
+	if (!co) return;
+	auto* c = static_cast<LevelCheckpoint*>(co);
 	_areaListsOk = false;   // (the area lists come back from the checkpoint: their next reset stays serial)
 	CkptTest& d = *_ckptTest;
 
@@ -775,9 +790,22 @@ void PlayLayer::loadFromCheckpoint(LevelCheckpoint* c)
 	_camLockDelta = lockDelta;
 	_camCentrePrev = centrePrev;
 	_camCentreHave = centreHave;
+
+	// --- the audio (loadFromCheckpoint 0x516820): the effect channels where they were, the songs rebuilt from the
+	// activated Song / Song Edit triggers at the restored level time, heard after the resume frames
+	_ags = c->audio;
+	if (practiceAudioGate())
+	{
+		if (isPlatformer()) _fa.pauseMusicNotDontReset();
+		else pauseAudio();
+		_fa.loadAudioState(c->audioState);
+		processActivatedAudioTriggers((float)_levelTime);
+		_musicPrepared = false;
+		_resumeAudioPending = true;
+	}
 }
 
-int PlayLayer::checkpointCommandIndex(const LevelCheckpoint* c) { return c ? c->commandIndex : 0; }
+int PlayLayer::checkpointCommandIndex(const CheckpointObject* c) { return c ? c->savedCommandIndex() : 0; }
 
 // PlayLayer::toggleMusicInPractice (0x3b2900): the level's song plays in practice with Practice Music Sync, or in an
 // editor level with gv 0125
@@ -792,13 +820,9 @@ void PlayLayer::toggleMusicInPractice()
 void PlayLayer::startPracticeMusic()
 {
 	stopPracticeMusic();
-	if (_songAudioID != -1)
-	{
-		AudioEngine::stop(_songAudioID);
-		_songAudioID = -1;
-	}
+	_fa.stopAllMusic(true);   // startPracticeMusic 0x51a0d0: the music group stops, its maps go
+	_songAudioID = -1;
 	_musicRunning = false;
-	_songResumePending = false;
 	std::string path = "StayInsideMe.mp3";
 	if (const int id = GameManager::getInstance()->_practiceSongID; id > 0)
 	{
@@ -844,7 +868,7 @@ void PlayLayer::processCheckpoints()
 	// a platformer Checkpoint object touched this update (+0x3a68): with gv 0146 "Disable Checkpoints" none is placed
 	GameObject* obj = _activatedCheckpoint;
 	if (!obj) return;
-	LevelCheckpoint* c = GameManager::getInstance()->getGameVariable("0146") ? nullptr : markCheckpoint();
+	auto* c = static_cast<LevelCheckpoint*>(GameManager::getInstance()->getGameVariable("0146") ? nullptr : markCheckpoint());
 	if (c)
 	{
 		// the respawn point: the object (vfunc +0x4a8), the player with key 138, or key 71's group's main object
@@ -870,8 +894,9 @@ void PlayLayer::processCheckpoints()
 }
 
 // resetLevel (:404092) onto a platformer Checkpoint object's checkpoint: its respawn group (key 448), the object as source
-void PlayLayer::spawnCheckpointRespawn(LevelCheckpoint* c)
+void PlayLayer::spawnCheckpointRespawn(CheckpointObject* co)
 {
+	auto* c = static_cast<LevelCheckpoint*>(co);
 	if (!c || c->respawnID <= 0) return;
 	GameObject* src = nullptr;
 	for (GameObject* o : _pObjects)
@@ -941,17 +966,20 @@ static bool gdGreenDebugDraw(int id)
 	}
 }
 
+void PlayLayer::createDebugDraw()
+{
+	if (_debugDraw) return;
+	_debugDraw = ax::DrawNode::create();
+	_objectLayer->addChild(_debugDraw, kDeathFxLocalZ + 1000);
+	_debugDraw->setVisible(_gdDebugDraw);
+	// PlayLayer::init (2.209 :357285-357290): the trail's node is a child of the debug node
+	_trailDraw = ax::DrawNode::create();
+	_debugDraw->addChild(_trailDraw);
+}
+
 void PlayLayer::updateDebugDraw()
 {
-	if (!_debugDraw)
-	{
-		_debugDraw = ax::DrawNode::create();
-		_objectLayer->addChild(_debugDraw, kDeathFxLocalZ + 1000);
-		_debugDraw->setVisible(_gdDebugDraw);
-		// PlayLayer::init (2.209 :357285-357290): the trail's node is a child of the debug node
-		_trailDraw = ax::DrawNode::create();
-		_debugDraw->addChild(_trailDraw);
-	}
+	createDebugDraw();
 	_debugDraw->clear();
 	const ax::Color blue(0.f, 0.25f, 1.f, 1.f), red(1.f, 0.f, 0.f, 1.f), green(0.f, 1.f, 0.f, 1.f), cyan(0.f, 1.f, 1.f, 1.f),
 		magenta(1.f, 0.f, 1.f, 1.f), yellow(1.f, 1.f, 0.f, 1.f), yellowHalf(1.f, 1.f, 0.f, 0.5f);

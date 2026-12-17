@@ -31,6 +31,9 @@ THE SOFTWARE.
 #include "axmol/base/Config.h"
 
 #include <atomic>
+#ifdef OD_GEODE  // names the Geode mixin of the class below uses
+#    include <Geode/opendash/axmixin/AxmolPre.hpp>
+#endif
 
 #define AX_OBJECT_LEAK_DETECTION 0
 
@@ -74,6 +77,16 @@ inline void joinIfMainShallow()
 }  // namespace odrt
 
 class Object;
+
+#ifdef OD_GEODE_HOST
+/// cocos2d 2.2's CCZone: the object a copyWithZone fills (a subclass passes the copy it made down to its bases)
+class CCZone
+{
+public:
+    CCZone(Object* object = nullptr) : m_pCopyObject(object) {}
+    Object* m_pCopyObject;
+};
+#endif
 
 /**
  * Interface that defines how to clone an Object.
@@ -199,6 +212,13 @@ public:
      * @lua NA
      */
     virtual ~Object();
+#ifdef OD_GEODE_HOST
+    /// CCObject::update (what scheduleUpdateForTarget calls on any object)
+    virtual void update(float) {}
+    /// CCCopying::copyWithZone: a new retained copy (zone null) or the zone's object filled in; nothing here (cocos2d
+    /// asserts), the classes that copy override it
+    virtual Object* copyWithZone(CCZone*) { return nullptr; }
+#endif
 
     /// OpenDash: what release() does at a count of 0 (odrt::flushDeferred runs it for a deferred object)
     void odDestroy();
@@ -252,6 +272,10 @@ private:
     template <typename _Uty>
     friend class WeakPtr;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Object.inc>
+#endif
 };
 
 class Node;

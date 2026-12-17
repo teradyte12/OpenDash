@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "GDArrayRef.h"
 #include "PopupLayer.h"
 
 class ChallengesPage;
@@ -18,12 +19,24 @@ namespace ax
 
 // GJChallengeItem (2.209 create 0x2f6fc0, createFromString 0x2f6d50, encodeWithCoder 0x2f7140). Offsets: type +0x38, progress +0x3c/+0x40
 // (cur/start), reward +0x48/+0x4c, goal +0x54/+0x58, id +0x60, completed +0x64 ("claimable"), slot +0x68, name +0x70; value = cur - start.
-struct GJChallengeItem
+// A CCObject as in GD (GJChallengeItem::create 0x2f9900): made through makeShared, whose handles hold one reference
+struct GJChallengeItem : public ax::Object
 {
+	// GD's seed values (SeedValueRSV): value + seed, seed, value
+	struct SeedValue
+	{
+		int sum = 0, seed = 0, value = 0;
+		int get() const { return sum - seed; }
+		void set(int v, int s) { sum = v + s; seed = s; value = v; }
+	};
+
+	static std::shared_ptr<GJChallengeItem> makeShared()
+	{
+		return std::shared_ptr<GJChallengeItem>(new GJChallengeItem(), [](GJChallengeItem* item) { item->release(); });
+	}
+
 	int type = 0;
-	int progressCur = 0, progressStart = 0;
-	int rewardCur = 0, rewardStart = 0;
-	int goalCur = 0, goalStart = 0;
+	SeedValue count, reward, goal;
 	int id = 0;
 	bool completed = false;
 	int slot = 0;
@@ -34,8 +47,18 @@ struct GJChallengeItem
 	// GJChallengeItem::createFromString (0x2f6d50): "id,type,goal,reward,name" split on ','
 	static std::shared_ptr<GJChallengeItem> createFromString(const std::string& str);
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJChallengeItem.inc>
+#endif
 };
 using ChallengeItemPtr = std::shared_ptr<GJChallengeItem>;
+
+// GameStatsManager::getChallenge / getQueuedChallenge / getSecondaryQueuedChallenge (0x2e5830 / 0x2e5910 / 0x2e59f0):
+// the quest of a slot (1-3), nullptr when there is none
+GJChallengeItem* getStoredChallenge(int slot);
+GJChallengeItem* getStoredQueuedChallenge(int slot);
+GJChallengeItem* getStoredSecondaryQueuedChallenge(int slot);
 
 // ChallengeNode (2.209 init 0x9f2c0, onClaimReward 0xa03d0): one quest row (panel 300x70, name, collect text,
 // reward icon, progress bar, "%i / %i" and the reward) or an empty placeholder with the timer.
@@ -49,10 +72,12 @@ public:
 	// ChallengeNode +0x150: the claim button's position inside the node (menu position from init)
 	ax::Vec2 getClaimPosition() const { return _claimPos; }
 
+	// ChallengeNode::init (2.2091 0x9f430)
+	OD_HOOKABLE bool init(GJChallengeItem* item, ChallengesPage* page, bool isNew);
+
 private:
 	friend class ChallengesPage;
 
-	bool init(ChallengeItemPtr item, ChallengesPage* page, bool isNew);
 	void onClaimReward(MenuItemSpriteExtra* sender);
 
 	ChallengeItemPtr _item;
@@ -61,6 +86,10 @@ private:
 	ax::Label* _timerLabel = nullptr;  // +0x158 (placeholder "00:00:00")
 	bool _placeholder = false;         // +0x160
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ChallengeNode.inc>
+#endif
 };
 
 // ChallengesPage (2.209 init 0x9d7f0): the "Quests" popup: three quest slots, the dots for queued quests and the refresh
@@ -81,14 +110,15 @@ public:
 	static double challengeTime();
 
 	// GD's virtual init / non-virtual createChallengeNode (2.2081 0x85350 / 0x860e0)
-	bool init();
-	ChallengeNode* createChallengeNode(int slot, bool animate, float delay, bool isNew);
+	OD_HOOKABLE bool init();
+	OD_HOOKABLE ChallengeNode* createChallengeNode(int slot, bool animate, float delay, bool isNew);
+	// ChallengesPage::updateTimers (2.209 0x9ea40), public as in GD
+	OD_HOOKABLE void updateTimers(float = 0.f);
 
 private:
 	friend class ChallengeNode;
 
 	void onClose();
-	void updateTimers(float = 0.f);
 	void updateDots();
 	void tryGetChallenges();
 	void challengeStatusFinished();
@@ -108,4 +138,10 @@ private:
 	bool _timerDisabled = false;                 // +0x2c9
 	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
 
+	GDArrayRef _gdDots;            // the GD API's m_dots: _dots + what mods add
+	GDArrayRef _gdChallengeNodes;  // the GD API's m_challengeNodes: _nodes + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ChallengesPage.inc>
+#endif
 };

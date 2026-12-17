@@ -24,7 +24,7 @@ class CharacterColorPage : public PopupLayer
 public:
 	static CharacterColorPage* create();
 	// CharacterColorPage::init (2.2081 0x87f80)
-	bool init();
+	OD_HOOKABLE bool init();
 
 	// CharacterColorDelegate::playerColorChanged (GJGarageLayer +336), called from onClose
 	std::function<void()> _onColorChanged;
@@ -35,9 +35,13 @@ public:
 private:
 	void onClose();
 	void onMode(int mode);
-	void onPlayerColor(MenuItemSpriteExtra* item);
+public:   // public as in GD
+	OD_HOOKABLE void onPlayerColor(MenuItemSpriteExtra* item);
+private:
 	void toggleShip(MenuItemSpriteExtra* item);
-	void toggleGlow();
+public:
+	OD_HOOKABLE void toggleGlow(ax::Object* sender = nullptr);
+private:
 	void toggleGlowItems(bool visible);
 	void updateColorMode(int mode);
 	void updateIconColors();
@@ -58,4 +62,8 @@ private:
 	MenuItemToggler* _glowToggler = nullptr;     // m_glowToggler
 	ax::Label* _glowLabel = nullptr;             // m_glowLabel
 	bool _closing = false;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CharacterColorPage.inc>
+#endif
 };

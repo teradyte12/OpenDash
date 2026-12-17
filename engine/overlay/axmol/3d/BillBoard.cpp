@@ -93,7 +93,7 @@ BillBoard* BillBoard::create(Mode mode)
     return nullptr;
 }
 
-void BillBoard::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
+void BillBoard::axVisit(Renderer* renderer, const Mat4& parentTransform, uint32_t parentFlags)
 {
     // quick return if not visible. children won't be drawn.
     if (!_visible)
@@ -133,20 +133,20 @@ void BillBoard::visit(Renderer* renderer, const Mat4& parentTransform, uint32_t 
             auto node = _children.at(i);
 
             if (node && node->getLocalZOrder() < 0)
-                node->visit(renderer, _modelViewTransform, flags);
+                node->axVisit(renderer, _modelViewTransform, flags);
             else
                 break;
         }
         // self draw
         if (visibleByCamera)
-            this->draw(renderer, _modelViewTransform, flags);
+            this->axDraw(renderer, _modelViewTransform, flags);
 
         for (auto it = _children.cbegin() + i, itCend = _children.cend(); it != itCend; ++it)
-            (*it)->visit(renderer, _modelViewTransform, flags);
+            (*it)->axVisit(renderer, _modelViewTransform, flags);
     }
     else if (visibleByCamera)
     {
-        this->draw(renderer, _modelViewTransform, flags);
+        this->axDraw(renderer, _modelViewTransform, flags);
     }
 
     _director->popMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_MODELVIEW);
@@ -234,7 +234,7 @@ bool BillBoard::calculateBillboardTransform()
     return false;
 }
 
-void BillBoard::draw(Renderer* renderer, const Mat4& /*transform*/, uint32_t flags)
+void BillBoard::axDraw(Renderer* renderer, const Mat4& /*transform*/, uint32_t flags)
 {
     // FIXME: frustum culling here
     flags |= Node::FLAGS_RENDER_AS_3D;

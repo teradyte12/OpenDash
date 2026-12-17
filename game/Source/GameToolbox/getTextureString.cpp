@@ -1,12 +1,9 @@
 #include "getTextureString.h"
-#include "GameManager.h"
+#include <axmol/platform/FileUtils.h>
 
-// "a.png" -> "a-hd.png" / "a-uhd.png" by the texture quality; Low uses the plain files
+// "a.png" -> the file CCFileUtils::fullPathForFilename (libcocos2d 0x70a20) picks: search path by search path, the
+// content scale's suffix ("-uhd" at 4, "-hd" at 2, none at 1) down to the plain name, the first that exists
 std::string GameToolbox::getTextureString(std::string texture)
 {
-	GameManager* gm = GameManager::getInstance();
-	if (gm->isLow()) return texture;
-	if (const size_t dot = texture.find('.'); dot != std::string::npos)
-		texture.insert(dot, gm->isHigh() ? "-uhd" : "-hd");
-	return texture;
+	return ax::FileUtils::getInstance()->odQualityFilename(texture);
 }

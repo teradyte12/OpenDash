@@ -6,6 +6,7 @@
 #include "axmol/2d/Layer.h"
 #include "axmol/2d/Sprite.h"
 #include "axmol/base/Vector.h"
+#include "GDArrayRef.h"
 
 namespace ax
 {
@@ -13,7 +14,7 @@ namespace ax
 	class ParticleSystemQuad;
 }
 
-// GD CurrencySprite (gd-ida-decomp.cpp:537465-538600; PC init 0xa33e0). CurrencySpriteType: 1 orb (default), 2 star, 3 diamond,
+// GD CurrencySprite (:537465-538600; PC init 0xa33e0). CurrencySpriteType: 1 orb (default), 2 star, 3 diamond,
 // 9 demon key, 15 moon. Shard types 4-8 / 10-14 are NOT ported (create returns nullptr).
 class CurrencySprite : public ax::Sprite
 {
@@ -52,7 +53,7 @@ public:
 	bool init(int orbs, int stars, int moons, int diamonds, int special1Type, int special1Count, int special2Type,
 			  int special2Count, ax::Vec2 start, int rewardType, float yOffset, float time);
 	~CurrencyRewardLayer() override;
-	void update(float dt) override;
+	OD_HOOKABLE void update(float dt) override;   // 0x13c9e0
 
 	// CurrencyRewardDelegate::currencyWillExit (+316 m_delegate)
 	std::function<void(CurrencyRewardLayer*)> _delegate;
@@ -90,4 +91,10 @@ private:
 	int _counterCount = 0;                        // +472
 	int _rewardType = 0;                          // +476
 	int _special1Type = 0, _special2Type = 0;     // the special labels' tags
+
+	GDArrayRef _gdObjects;   // the GD API's m_objects: _objects + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CurrencyRewardLayer.inc>
+#endif
 };

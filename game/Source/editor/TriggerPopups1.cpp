@@ -1,4 +1,4 @@
-// GD 2.2091's trigger popups, first batch: every value from the class's init in the exe.
+// GD 2.2091's trigger popups, first batch: each from its class's init.
 #include "ObjectEditPopups.h"
 
 #include <string>

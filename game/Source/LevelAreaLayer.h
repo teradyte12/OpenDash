@@ -18,7 +18,7 @@ public:
 	// 0x3dd570
 	static ax::Scene* scene();
 	static LevelAreaLayer* create();
-	bool init() override;
+	OD_HOOKABLE bool init() override;
 	void onExit() override;
 
 	// 0x3deb90. fireType 2 = Fire_02 frames; colorType 1 = blue set; nodes gets fire, back fire, shine, front shine
@@ -42,4 +42,8 @@ private:
 	bool _enteringTower = false;             // +0x1b0
 	bool _exiting = false;                   // onExit unloads TowerSheet
 	bool _keypadEnabled = true;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LevelAreaLayer.inc>
+#endif
 };

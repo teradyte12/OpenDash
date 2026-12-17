@@ -734,6 +734,35 @@ void AudioEngineImpl::setVolume(AUDIO_ID audioID, float volume)
     }
 }
 
+// OpenDash: a pitch factor on every voice (the master channel group's pitch of GD's FMOD API, set by the mod loader's
+// FMOD layer); a voice plays at its own pitch times it
+float g_odMasterPitch = 1.f;
+
+void odSetMasterPitch(float pitch)
+{
+    if (pitch == g_odMasterPitch)
+        return;
+    g_odMasterPitch = pitch;
+    if (s_instance)
+        s_instance->applyMasterPitch();
+}
+
+void AudioEngineImpl::applyMasterPitch()
+{
+    std::unique_lock<std::recursive_mutex> lck(_threadMutex);
+    for (const auto& e : _audioPlayers)
+    {
+        AudioPlayer* player = e.second;
+        if (player->_ready)
+            alSourcef(player->_alSource, AL_PITCH, (player->_pitch > 0.f ? player->_pitch : 1.0f) * g_odMasterPitch);
+    }
+}
+
+float odMasterPitch()
+{
+    return g_odMasterPitch;
+}
+
 void AudioEngineImpl::setPitch(AUDIO_ID audioID, float pitch)
 {
     std::unique_lock<std::recursive_mutex> lck(_threadMutex);
@@ -748,7 +777,7 @@ void AudioEngineImpl::setPitch(AUDIO_ID audioID, float pitch)
 
     if (player->_ready)
     {
-        alSourcef(player->_alSource, AL_PITCH, pitch);
+        alSourcef(player->_alSource, AL_PITCH, pitch * g_odMasterPitch);
 
         auto error = alGetError();
         if (error != AL_NO_ERROR)

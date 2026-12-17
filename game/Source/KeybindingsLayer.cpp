@@ -410,7 +410,7 @@ KeybindingsSettingsPopup* KeybindingsSettingsPopup::create(KeybindingsLayer* own
 
 // KeybindingsSettingsPopup::init (2.209 0x3d63c0): GJ_square01 panel 260 x (3 * 38 + 66 = 180), title "Keybind Settings" (goldFont 0.7),
 // three buttons (130 wide, 0.7 scale, 28 tall, 38 apart, first at h/2 - 62), close button top-left (GJ_closeBtn_001 sizeMult 1.5)
-void KeybindingsSettingsPopup::setup()
+void KeybindingsSettingsPopup::setupPopupContent()
 {
 	const Vec2 win = Director::getInstance()->getVisibleSize();
 	const float cx = win.x * 0.5f;
@@ -552,7 +552,7 @@ void KeybindCapturePopup::open(KeybindingsLayer* delegate, int action, int key)
 
 // KeybindCapturePopup::init (2.209 0x44a180, keyboard variant = kind 0, 300 x 240): GJ_square07 panel with tinted GJ_square06 frame,
 // "Edit Keybind" title, action name (blue), picked key (goldFont 0.9), conflict hint (orange), "Press Keys...", Set / Remove buttons.
-void KeybindCapturePopup::setup()
+void KeybindCapturePopup::setupPopupContent()
 {
 	const Vec2 win = Director::getInstance()->getVisibleSize();
 	const float cx = win.x * 0.5f;

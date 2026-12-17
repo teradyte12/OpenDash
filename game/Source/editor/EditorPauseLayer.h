@@ -13,7 +13,8 @@ class EditorPauseLayer : public PopupLayer, public VolumeChangeDelegate
 {
 public:
 	static EditorPauseLayer* create(LevelEditorLayer* layer);
-	bool init(LevelEditorLayer* layer);
+	OD_HOOKABLE bool init(LevelEditorLayer* layer);
+	OD_HOOKABLE virtual void customSetup();   // 0x181550 (GD: virtual, run by CCBlockLayer::init)
 	~EditorPauseLayer() override;
 	void show(Transitions t = kNone) override;
 	void onKeyBack() override { onResume(); }   // keyBackClicked 0x1833f0
@@ -33,4 +34,8 @@ public:
 	Slider* _musicSlider = nullptr;             // +0x268
 	Slider* _sfxSlider = nullptr;               // +0x270
 	Slider* _editorSfxSlider = nullptr;         // +0x278
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/EditorPauseLayer.inc>
+#endif
 };

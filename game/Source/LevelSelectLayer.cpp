@@ -1,4 +1,3 @@
-#include "jukebox/JBHooks.h"
 #include "WindowLayout.h"
 #include "LevelSelectLayer.h"
 
@@ -31,7 +30,7 @@
 
 USING_NS_AX;
 
-// getPageCount (gd-ida-decomp.cpp:338272): 22 main levels + The Tower + Coming Soon
+// getPageCount (:338272): 22 main levels + The Tower + Coming Soon
 static constexpr int kPageCount = 24;
 
 // GroundLayer follows GJGroundLayer: its origin IS the top surface (positionGround(y) = setPosition(0, y), :382580)
@@ -67,11 +66,10 @@ LevelSelectLayer::~LevelSelectLayer()
 		delete l;
 }
 
-// LevelSelectLayer::init (gd-ida-decomp.cpp:339067)
+// LevelSelectLayer::init (:339067)
 bool LevelSelectLayer::init(int page)
 {
-	jukebox::TitleOverrideGuard titleGuard;   // Jukebox: the level select builds with the original track titles
-	if (!ax::Node::init())
+	if (!ax::Layer::init())
 		return false;
 
 	// the Master Emblem unlocks the secret door's spot (UGV "6")
@@ -86,7 +84,7 @@ bool LevelSelectLayer::init(int page)
 	const float sT = OnlineUI::screenTop(), sB = OnlineUI::screenBottom();
 
 	// GJ_gradientBG: anchor (0,0), (W+10)/w x (H+10)/h at (-5,-5), z -2, colour (40,125,255)
-	_backgroundSprite = Sprite::create("GJ_gradientBG.png");
+	_backgroundSprite = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	_backgroundSprite->setAnchorPoint(Vec2(0.f, 0.f));
 	addChild(_backgroundSprite, -2);
 	_backgroundSprite->setScaleX((win.x + 10.f) / _backgroundSprite->getContentSize().width);
@@ -261,7 +259,7 @@ void LevelSelectLayer::keyDown(KeyboardEvent::KeyCode key)
 	}
 }
 
-// LevelSelectLayer::colorForPage (gd-ida-decomp.cpp:338333): page 0 = colour 5, 1..8 = 7, 8, 9, 10, 11, 1, 3, 4,
+// LevelSelectLayer::colorForPage (:338333): page 0 = colour 5, 1..8 = 7, 8, 9, 10, 11, 1, 3, 4,
 // multiples of 22 (The Tower) = (37,44,52), others repeat every 9 pages
 Color32 LevelSelectLayer::colorForPage(int page)
 {
@@ -342,9 +340,10 @@ void LevelSelectLayer::scrollLayerMoved(Vec2 position)
 
 // LevelSelectLayer::updatePageWithObject (:340608): the first Coming Soon page after more than 60 scrolls without
 // secret04 gets the secret coin
-void LevelSelectLayer::updatePageWithObject(Node* page, GJGameLevel* object)
+void LevelSelectLayer::updatePageWithObject(Object* pageObject, Object* levelObject)
 {
-	auto levelPage = dynamic_cast<LevelPage*>(page);
+	auto levelPage = dynamic_cast<LevelPage*>(pageObject);
+	auto object = dynamic_cast<GJGameLevel*>(levelObject);
 	if (!levelPage || !object)
 		return;
 	levelPage->updateDynamicPage(object);

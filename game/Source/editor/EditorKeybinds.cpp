@@ -586,10 +586,10 @@ void EditorUI::onTargetIDChange(int delta)
 
 // EditorUI::scrollWheel (0x1c50b0): ctrl zooms in 0.1 steps about the screen centre, else the wheel feeds a momentum (+0x6ac / +0x6b0,
 // x GameManager +0x474 "Scroll") that 0x1c5260 spends. CCEGLView::onGLFWMouseScrollCallback (libcocos2d 0x7a550): y = wheel up ? -12 : 12.
-void EditorUI::scrollWheel(float y, float x)
+bool EditorUI::scrollWheel(float y, float x)
 {
 	LevelEditorLayer& L = *_editorLayer;
-	if (L.playbackMode() == 1) return;
+	if (L.playbackMode() == 1) return false;
 	if (_ctrlDown)
 	{
 		const float step = 0.1f;
@@ -599,7 +599,7 @@ void EditorUI::scrollWheel(float y, float x)
 		if (10.f <= v) v = 10.f;
 		if (v <= step) v = step;
 		updateZoom(v);
-		return;
+		return true;
 	}
 	const float k = GameManager::getInstance()->_scrollSensitivity;
 	_scrollX += k * x;
@@ -609,6 +609,7 @@ void EditorUI::scrollWheel(float y, float x)
 		_scrolling = true;
 		schedule([this](float dt) { updateScroll(dt); }, "odEditorScroll");
 	}
+	return true;
 }
 
 // FUN_1401c5260

@@ -1,4 +1,5 @@
 #pragma once
+#include "axmol/2d/Layer.h"
 #include "axmol/scene/Scene.h"
 #include "axmol/base/KeyboardEvent.h"
 #include "DialogLayer.h"
@@ -14,14 +15,16 @@ namespace ax
 }
 
 // GD 2.209 CreatorLayer (init 0x134180): the Create hub with 15 buttons, the vault lock, the treasure-room door and the
-// back arrow. +0x1b8 .. +0x1d8: the badge-carrying button sprites.
-class CreatorLayer : public ax::Scene, public DialogDelegate {
+// back arrow. +0x1b8 .. +0x1d8: the badge-carrying button sprites. A layer in the scene scene() makes, as in GD.
+class CreatorLayer : public ax::Layer, public DialogDelegate {
 public:
 	static ax::Scene* scene();
 	static CreatorLayer* create();
-	bool init() override;
+	OD_HOOKABLE bool init() override;
 	void onEnter() override;
 	~CreatorLayer() override;
+	// CreatorLayer::sceneWillResume (2.2091 0x1397e0), run by onEnter (the first entry and every return to the scene)
+	OD_HOOKABLE void sceneWillResume();
 
 	// (GD's signature)
 	void onSecretVault(ax::Object* sender = nullptr);
@@ -50,4 +53,8 @@ private:
 	int _versusCounter = 0;                   // +0x1e4 (onMultiplayer dialog cycle; 0 in GD's create)
 	int _vaultCounter = -1;                   // +0x1e0 (onSecretVault dialog cycle)
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CreatorLayer.inc>
+#endif
 };

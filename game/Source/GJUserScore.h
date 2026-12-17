@@ -2,9 +2,20 @@
 #include <string>
 #include <string_view>
 
+#include "axmol/base/Object.h"
+
 class GJUserScore;
 
-class GJUserScore { 
+// GD's GJUserScore is a CCNode: it goes into CCArrays (the user lists / user search a Geode mod receives). OpenDash keeps
+// it by value or in a shared_ptr, so a copy is a new object (count 1) and an assignment keeps the target's count.
+class GJUserScoreObject : public ax::Object {
+public:
+	GJUserScoreObject() = default;
+	GJUserScoreObject(const GJUserScoreObject&) : ax::Object() {}
+	GJUserScoreObject& operator=(const GJUserScoreObject&) { return *this; }
+};
+
+class GJUserScore : public GJUserScoreObject {
 public:
 	std::string _userName;
 	int _userID = 0;
@@ -77,6 +88,13 @@ public:
 	bool _isFollowing = false;
 	bool _unk70 = false;
 	bool _unkMuted = false;   // GD +0x31a: set on the entries of the muted list (getUserList type 4)
+	// +0x180 m_scoreType: createAndGetScores (0x21ec40) stores its list kind: 0 leaderboard, 1 Creators leaderboard,
+	// 2 user search, 3 level leaderboard
+	int _scoreType = 0;
+	// +0x3a8 m_levelMode: 1 on a platformer level leaderboard's entries (LevelLeaderboard::setupLeaderboard 0x42aa2c)
+	int _levelMode = 0;
+	// +0x3b0 m_leaderboardStat: the requested stat (onGetLeaderboardScoresCompleted 0x2384c0, not for Creators)
+	int _leaderboardStat = 0;
 
 	// GJUserScore::create(CCDictionary*) (GD 2.209 RVA 0x2699d0): GD's defaults (init 0x26b8f0: icon 1, color2 3, rest 0).
 	// createWithResponse parses "key:value:..." (empty values absent, as a missing key = "" in GD); nullptr for "-1".
@@ -84,4 +102,8 @@ public:
 	static GJUserScore *create();
 	// GJUserScore::isCurrentUser (RVA 0x26b940): logged in with this accountID, or logged out with this udid.
 	bool isCurrentUser() const;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJUserScore.inc>
+#endif
 };

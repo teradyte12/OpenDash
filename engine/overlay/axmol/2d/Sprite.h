@@ -413,12 +413,12 @@ public:
     void setScale(float scale) override;
     void setPositionZ(float positionZ) override;
     void setAnchorPoint(const Vec2& anchor) override;
-    void setContentSize(const Vec2& size) override;
+    void setContentSize(const Size& size) override;
 
     void setIgnoreAnchorPointForPosition(bool value) override;
 
     void setVisible(bool bVisible) override;
-    void draw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
+    void axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags) override;
     void setOpacityModifyRGB(bool modify) override;
     bool isOpacityModifyRGB() const override;
     /// @}
@@ -684,6 +684,8 @@ public:
     // memory (~600k sprites in big levels); a texture change moves to another shared state, setting one ends sharing.
     static bool s_odShareScope;
     static void odClearSharedProgramStates();
+    // the shared ProgramState of (builtin program type, texture), made on first use (LayerColor shares them too)
+    static rhi::ProgramState* odSharedProgramState(uint32_t type, Texture2D* texture);
 
     void setAutoUpdatePS(bool bVal) { _autoUpdatePS = bVal; }
 
@@ -784,6 +786,29 @@ protected:
 
     // image is flipped
     bool _flippedX = false;  /// Whether the sprite is flipped horizontally or not
+#ifdef OD_GEODE_HOST
+public:
+    // CCSprite::m_bDontDraw: draw() skips the sprite (0x8eb40)
+    bool _odDontDraw = false;
+    // CCSprite::m_sQuad for Geode mods: _quad in cocos2d 2.2's layout (ccV3F_C4B_T2F_Quad: per corner position, colour,
+    // tex coords; tl bl tr br). odGdQuad() hands out a copy made from _quad; what was changed in it goes back into _quad
+    // (odGdQuadFlush: before the sprite draws and before the next copy), field by field, so _quad's own later changes
+    // to the other fields stay
+    struct OdGdVertex
+    {
+        Vec3 vertices;
+        Color32 colors;
+        Tex2F texCoords;
+    };
+    struct OdGdQuad
+    {
+        OdGdVertex tl, bl, tr, br;
+    };
+    OdGdQuad& odGdQuad();
+    void odGdQuadFlush();
+    OdGdQuad* _odGdQuad = nullptr;   // (the copy handed out, then the copy as made: 2 quads)
+protected:
+#endif
     bool _flippedY = false;  /// Whether the sprite is flipped vertically or not
 
     bool _insideBounds = true;  /// whether or not the sprite was inside bounds the previous frame
@@ -802,6 +827,10 @@ protected:
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(Sprite);
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Sprite.inc>
+#endif
 };
 
 // end of sprite_nodes group

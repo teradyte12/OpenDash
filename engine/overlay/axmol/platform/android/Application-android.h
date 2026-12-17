@@ -83,6 +83,10 @@ public:
 protected:
     void postBoundaryTaskSignal() override;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Application.inc>
+#endif
 };
 
 }  // namespace ax

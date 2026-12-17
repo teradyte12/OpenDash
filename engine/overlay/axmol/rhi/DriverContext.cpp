@@ -133,7 +133,7 @@ void DriverContext::makeCurrentDriver()
                 _currentShaderProfile = 100;
                 break;
             case DriverType::WebGPU:
-                _currentShaderLang    = axslc::SHADER_LANG_SPIRV;   // (the SPIR-V target's payload is WGSL text: tools/axslc_wgsl.py)
+                _currentShaderLang    = axslc::SHADER_LANG_SPIRV;   // (the SPIR-V target's payload is WGSL text: AXSLCC.cmake)
                 _currentShaderProfile = 100;
                 break;
             case DriverType::Metal:

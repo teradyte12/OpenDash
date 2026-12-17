@@ -184,6 +184,12 @@ void Menu::addChild(Node* child, int zOrder, std::string_view name)
 void Menu::onEnter()
 {
     Node::onEnter();
+#ifdef OD_GEODE_HOST
+    // inside a layer on GD's touch dispatcher (Geode): GD's targeted delegate there (CCMenu::registerWithTouchDispatcher,
+    // kCCMenuHandlerPriority -128, swallowing) instead of Axmol's listener
+    if (s_geodeAdoptTouch && _pointerListener && s_geodeAdoptTouch(this, -128, true, false))
+        _pointerListener->setEnabled(false);
+#endif
 }
 
 
@@ -226,6 +232,14 @@ void Menu::onExit()
         _selectedWithCamera = nullptr;
         _state              = Menu::State::WAITING;
     }
+
+#ifdef OD_GEODE_HOST
+    if (s_geodeReleaseTouch && _pointerListener && !_pointerListener->isEnabled())
+    {
+        s_geodeReleaseTouch(this);
+        _pointerListener->setEnabled(true);
+    }
+#endif
 
     Node::onExit();
 }

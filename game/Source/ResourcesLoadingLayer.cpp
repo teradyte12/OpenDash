@@ -1,6 +1,9 @@
 #include "ResourcesLoadingLayer.h"
 #include "GameManager.h"
 #include "LoadingLayer.h"
+#ifdef OPENDASH_GEODE
+#include <OpenDashGeode.h>
+#endif
 #include "GameToolbox/log.h"
 
 #include <axmol/scene/Scene.h>
@@ -55,7 +58,14 @@ void ResourcesLoadingLayer::continueToLoading()
 	// Geometry Dash for Android lacks some of the desktop version's art
 	Sprite::setEmptyWhenMissing(true);
 #endif
-	scheduleOnce([](float) { Director::getInstance()->replaceScene(LoadingLayer::scene()); }, 0.0f, "od_resources_ready");
+	scheduleOnce([](float) {
+#ifdef OPENDASH_GEODE
+		// Geode's entry, where GD has it: before the first LoadingLayer exists and with GD's resources on the search
+		// path. A mod never sees this scene (the switch below takes effect before the frame is drawn).
+		opendash::geode::loadMods();
+#endif
+		Director::getInstance()->replaceScene(LoadingLayer::scene(false));
+	}, 0.0f, "od_resources_ready");
 }
 
 void ResourcesLoadingLayer::showStatus(const std::string& text)

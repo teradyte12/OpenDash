@@ -147,8 +147,13 @@ static std::string iconKey(int id, int t)
 	return p + std::to_string(id);
 }
 
-bool GJGarage::isIconUnlocked(int id, int t)
+bool GJGarage::isIconUnlocked(int id, int t) { return GameManager::getInstance()->isIconUnlocked(id, t); }
+
+bool GJGarage::isColorUnlocked(int id, int unlockType) { return GameManager::getInstance()->isColorUnlocked(id, unlockType); }
+
+bool GameManager::isIconUnlocked(int id, int t)
 {
+	using namespace GJGarage;
 	if (!showLocks())
 		return true;
 	// OpenDash option gv 9002 "Unlock All Icons" (Settings > Other): every icon, death effect, ship fire, special and item
@@ -161,8 +166,9 @@ bool GJGarage::isIconUnlocked(int id, int t)
 	return GameStatsManager::isItemUnlocked(iconTypeToUnlockType(t), id);
 }
 
-bool GJGarage::isColorUnlocked(int id, int unlockType)
+bool GameManager::isColorUnlocked(int id, int unlockType)
 {
+	using namespace GJGarage;
 	if (!showLocks())
 		return true;
 	// OpenDash option gv 9003 "Unlock All Colors" (Settings > Other): every primary / secondary / glow colour
@@ -218,7 +224,7 @@ void GJGarage::loadIcon(int id, int t)
 	const std::string probe = parts ? fmt::format("{}_{:02d}_01_001.png", prefix, id) : fmt::format("{}_{:02d}_001.png", prefix, id);
 	if (cache->findFrame(probe))
 		return;
-	cache->addSpriteFramesWithFile(GameToolbox::getTextureString(fmt::format("{}_{:02d}.plist", prefix, id)));
+	cache->addSpriteFramesWithFile(fmt::format("icons/{}_{:02d}.plist", prefix, id).c_str());
 }
 
 // ---- GJItemIcon ----
@@ -271,8 +277,10 @@ Color32 GJItemIcon::unlockedColorForType(int type)
 // the tinted player_special_01 swatch; the rest are frame sprites (items 6-15 are GJPathSprite in GD: not ported here).
 bool GJItemIcon::init(int unlockType, int itemID, Color32 color1, Color32 color2, bool dark, bool, bool noLabel)
 {
-	if (!Node::init())
+	// 0x383530: CCSprite::init (Axmol's sprite would stretch its empty quad to the content size)
+	if (!Sprite::init())
 		return false;
+	setStretchEnabled(false);
 	_itemID = itemID;
 	_unlockType = unlockType;
 	setContentSize(Size(30.f, 30.f));
@@ -408,7 +416,7 @@ void GJItemIcon::toggleEnabledState(bool enabled)
 // GJItemIcon::setOpacity (:336667): itself, the icon and the icon's children
 void GJItemIcon::setOpacity(uint8_t opacity)
 {
-	Node::setOpacity(opacity);
+	Sprite::setOpacity(opacity);
 	if (!_player)
 		return;
 	_player->setOpacity(opacity);

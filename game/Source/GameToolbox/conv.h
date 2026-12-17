@@ -1,6 +1,7 @@
 #pragma once
 #include "axmol/2d/DrawNode.h"
 #include "axmol/base/Types.h"
+#include "axmol/platform/PlatformMacros.h"
 #include "enums.h"
 #include <string>
 #include <string_view>
@@ -16,6 +17,11 @@ const char* getNameGamemode(IconType mode);
 // Leading number of a string, 0 when it has none (no whitespace skipping, no '+'); an int out of range gives 0.
 float stof(const std::string_view str);
 int stoi(const std::string_view str);
+// GameToolbox::intToShortString (0x73ff0): 1.2K / 123K / 1.2M; `decimal` keeps one decimal up to 999.9K (GD's own
+// callers pass false)
+OD_HOOKABLE std::string intToShortString(int value, bool decimal);
+// GameToolbox::getTimeString (2.2091 0x6ff30)
+std::string getTimeString(int seconds, bool shortForm);
 // Splits on one character. Empty tokens are kept, but a separator at the very end adds none and "" gives no tokens.
 std::vector<std::string> splitByDelim(const std::string& s, char delim);
 std::vector<std::string_view> splitByDelimStringView(std::string_view str, char delim);

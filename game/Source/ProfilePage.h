@@ -4,6 +4,7 @@
 #include "GJUserScore.h"
 #include "GJSocialManager.h"
 #include "GameLevelManager.h"
+#include "GDArrayRef.h"
 
 #include <vector>
 
@@ -33,7 +34,7 @@ public:
 	// ProfilePage::create(int accountID, bool ownProfile): ownProfile = the logged-in account's own page
 	static ProfilePage* create(int accountID, bool ownProfile);
 
-	bool init(int accountID, bool ownProfile);   // GD ProfilePage::init (2.2081 0x3be840)
+	OD_HOOKABLE bool init(int accountID, bool ownProfile);   // GD ProfilePage::init (2.2091 0x5508f0)
 
 	int accountID() const { return _accountID; }
 	bool isOwnProfile() const { return _ownProfile; }
@@ -51,7 +52,7 @@ public:
 	void onInfo(ax::Node* sender);
 
 	// GD ProfilePage::loadPageFromUserInfo; the page's score is _userScore (GD's m_score), set by the caller
-	void loadPageFromUserInfo(GJUserScore* userScore);
+	OD_HOOKABLE void loadPageFromUserInfo(GJUserScore* userScore);   // 0x552b60
 
 	// GJSocialManager::UserInfoDelegate (ProfilePage::getUserInfoFinished 0x5554b0)
 	void getUserInfoFinished(GJUserScore* user) override;
@@ -129,6 +130,7 @@ private:
 	ax::Sprite* _followTxt = nullptr;      // GJ_followTxt_001, created only when not following at init
 	std::vector<ax::Node*> _actionItems;   // the friend / message / block / report buttons (GD m_buttons +0x348)
 	std::vector<ax::Node*> _pageNodes;     // everything loadPageFromUserInfo adds (GD +0x348, cleared on reload)
+	GDArrayRef _gdButtons;                 // the GD API's m_buttons: _pageNodes, _actionItems + what mods add
 	MenuItemSpriteExtra* _prevBtn = nullptr;   // +0x2a0 comment arrows
 	MenuItemSpriteExtra* _nextBtn = nullptr;
 	ax::Node* _postsList = nullptr;        // GJCommentListLayer (+0x328)
@@ -137,4 +139,8 @@ private:
 	int _total = 0, _offset = 0, _count = 0;   // page info (total / offset / count)
 	MenuItemSpriteExtra* _nameCopyBtn = nullptr;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ProfilePage.inc>
+#endif
 };

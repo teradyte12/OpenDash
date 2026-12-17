@@ -325,6 +325,7 @@ float PlayLayer::timeForPos(Vec2 pos, int order, int channel, bool withSong, int
 void PlayLayer::loadUpToPosition(float x, int order, int channel)
 {
 	_startPosSongTime = 0.f;   // resetSongTriggerValues: the song time
+	_ags.proximity.clear();
 	_levelTime = 0.0;   // m_levelTime (2.2081 :139684): counted up to the start position below and kept afterwards
 	const float t = timeForPos(Vec2(x, 0.f), order, channel, false, 0);
 	float steps = 216000.f, tmax = 3600.f;
@@ -445,7 +446,9 @@ void PlayLayer::loadStartPosObject()
 	_player1->doReversePlayer(false);
 	_player1->_isSideways = false;
 	_player1->updatePlayerArt();
+	_loadingStartPosition = true;   // +0x3864: the audio triggers met are only recorded
 	loadUpToPosition(_player1->getPositionX(), s.targetOrder, s.targetChannel);
+	_loadingStartPosition = false;
 	_cf[120] = _cf[121] = 0.f;   // (+0x240)
 	gdStopTween(12);
 	gdStopTween(13);

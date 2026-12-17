@@ -28,6 +28,8 @@ THE SOFTWARE.
 ****************************************************************************/
 
 #include <stdarg.h>
+#include <algorithm>
+#include <cstring>
 #include "axmol/2d/Layer.h"
 #include "axmol/base/ScriptSupport.h"
 #include "axmol/base/Utils.h"
@@ -45,6 +47,11 @@ THE SOFTWARE.
 #include "axmol/rhi/Buffer.h"
 #include "axmol/renderer/Shaders.h"
 #include "axmol/rhi/ProgramState.h"
+#include "axmol/renderer/ProgramManager.h"
+#include "axmol/renderer/TextureCache.h"
+#include "axmol/renderer/Texture2D.h"
+#include "axmol/renderer/VertexLayoutManager.h"
+#include "axmol/scene/Camera.h"
 
 namespace ax
 {
@@ -61,6 +68,23 @@ bool Layer::init()
 {
     return Node::init() && initLayer();
 }
+
+#ifdef OD_GEODE_HOST
+void Layer::onEnter()
+{
+    Node::onEnter();
+}
+
+void Layer::onEnterTransitionDidFinish()
+{
+    Node::onEnterTransitionDidFinish();
+}
+
+void Layer::onExit()
+{
+    Node::onExit();
+}
+#endif
 
 /// LayerColor
 LayerColor::LayerColor() {}
@@ -109,22 +133,60 @@ bool LayerColor::init()
     return initWithColor(Color32(0, 0, 0, 0), s.width, s.height);
 }
 
+LayerColor::~LayerColor()
+{
+    AX_SAFE_RELEASE(_texture);
+#ifdef OD_GEODE_HOST
+    delete[] _odGdSquare;
+#endif
+}
+
 bool LayerColor::initWithColor(const Color32& color, float w, float h)
 {
-    if (Sprite::init())
+    if (!Node::init())
+        return false;
+
+    // white corners, the white texture with its blend (Sprite::updateBlendFunc) and program (Sprite::setTexture)
+    memset(&_quad, 0, sizeof(_quad));
+    _quad.bl.color = Color32::white;
+    _quad.br.color = Color32::white;
+    _quad.tl.color = Color32::white;
+    _quad.tr.color = Color32::white;
+    _polyInfo.setQuad(&_quad);
+
+    Texture2D* texture = _director->getTextureCache()->getWhiteTexture();
+    const bool firstTexture = !_texture;
+    if (_texture != texture)
     {
-        // Anchor behavior same with Layer
-        _ignoreAnchorPointForPosition = true;
-        setAnchorPoint(Vec2(0.5f, 0.5f));
-
-        const Rect defaultRect{0.f, 0.f, 2.f, 2.f};
-        setTextureRect(defaultRect, false, defaultRect.size);
-        setContentSize(Size(w, h));
-        setColor(color);
-
-        return true;
+        AX_SAFE_RETAIN(texture);
+        AX_SAFE_RELEASE(_texture);
+        _texture = texture;
     }
-    return false;
+    _odCmd.blendDesc().blendEnabled = true;
+    if (!_texture->hasPremultipliedAlpha())
+    {
+        _blendFunc = BlendFunc::ALPHA_NON_PREMULTIPLIED;
+        setOpacityModifyRGB(false);
+    }
+    else
+    {
+        _blendFunc = BlendFunc::ALPHA_PREMULTIPLIED;
+        setOpacityModifyRGB(true);
+    }
+    if (firstTexture &&
+        (!_programState || _programState->getProgram()->getProgramType() < rhi::ProgramType::CUSTOM_PROGRAM))
+        setProgramState(ProgramManager::chooseSpriteProgramType(_texture->getPixelFormat()));
+    else
+        updateProgramStateTexture(_texture);
+
+    // Anchor behavior same with Layer
+    _ignoreAnchorPointForPosition = true;
+    setAnchorPoint(Vec2(0.5f, 0.5f));
+
+    setContentSize(Size(w, h));
+    setColor(color);
+
+    return true;
 }
 
 bool LayerColor::initWithColor(const Color32& color)
@@ -147,6 +209,242 @@ void LayerColor::changeHeight(float h)
 {
     this->setContentSize(Size(_contentSize.width, h));
 }
+
+void LayerColor::setContentSize(const Size& size)
+{
+    Node::setContentSize(size);
+    updateQuad();
+}
+
+void LayerColor::updateQuad()
+{
+    // Sprite::updateStretchFactor + updatePoly (QUAD, stretched) for the rect (0, 0, 2, 2) of untrimmed size 2 x 2
+    const Rect rect{0.f, 0.f, 2.f, 2.f};
+    const Vec2 originalSize{2.f, 2.f};
+    const Vec2 stretch(std::max(0.0f, _contentSize.width / originalSize.width),
+                       std::max(0.0f, _contentSize.height / originalSize.height));
+    const Rect copyRect(0, 0, rect.size.width * stretch.x, rect.size.height * stretch.y);
+
+    // Sprite::setTextureCoords (nothing before the texture is set)
+    if (_texture)
+    {
+        const auto rectInPixels = AX_RECT_POINTS_TO_PIXELS(rect);
+        const float atlasWidth  = (float)_texture->getPixelsWide();
+        const float atlasHeight = (float)_texture->getPixelsHigh();
+#if AX_FIX_ARTIFACTS_BY_STRECHING_TEXEL
+        const float left   = (2 * rectInPixels.origin.x + 1) / (2 * atlasWidth);
+        const float right  = left + (rectInPixels.size.width * 2 - 2) / (2 * atlasWidth);
+        const float top    = (2 * rectInPixels.origin.y + 1) / (2 * atlasHeight);
+        const float bottom = top + (rectInPixels.size.height * 2 - 2) / (2 * atlasHeight);
+#else
+        const float left   = rectInPixels.origin.x / atlasWidth;
+        const float right  = (rectInPixels.origin.x + rectInPixels.size.width) / atlasWidth;
+        const float top    = rectInPixels.origin.y / atlasHeight;
+        const float bottom = (rectInPixels.origin.y + rectInPixels.size.height) / atlasHeight;
+#endif
+        _quad.bl.texCoord.u = left;
+        _quad.bl.texCoord.v = bottom;
+        _quad.br.texCoord.u = right;
+        _quad.br.texCoord.v = bottom;
+        _quad.tl.texCoord.u = left;
+        _quad.tl.texCoord.v = top;
+        _quad.tr.texCoord.u = right;
+        _quad.tr.texCoord.v = top;
+    }
+
+    // Sprite::setVertexCoords
+    const float offsetX = ((originalSize.width - rect.size.width) / 2) * stretch.x;
+    const float offsetY = ((originalSize.height - rect.size.height) / 2) * stretch.y;
+    const float x1      = 0.0f + offsetX + copyRect.origin.x;
+    const float y1      = 0.0f + offsetY + copyRect.origin.y;
+    const float x2      = x1 + copyRect.size.width;
+    const float y2      = y1 + copyRect.size.height;
+    _quad.bl.position.set(x1, y1, 0.0f);
+    _quad.br.position.set(x2, y1, 0.0f);
+    _quad.tl.position.set(x1, y2, 0.0f);
+    _quad.tr.position.set(x2, y2, 0.0f);
+    _polyInfo.setQuad(&_quad);
+    odNotify(0);
+}
+
+// Sprite::updateColor: every corner the displayed colour (premultiplied while opacityModifyRGB is on)
+void LayerColor::updateColor()
+{
+    Color color(_displayedColor);
+    if (_opacityModifyRGB)
+        color.premultiplyAlpha();
+    const Color32 color32{color};
+    _quad.bl.color = _quad.tl.color = _quad.br.color = _quad.tr.color = color32;
+}
+
+void LayerColor::setOpacityModifyRGB(bool modify)
+{
+    if (_opacityModifyRGB != modify)
+    {
+        _opacityModifyRGB = modify;
+        updateColor();
+    }
+}
+
+bool LayerColor::isOpacityModifyRGB() const
+{
+    return _opacityModifyRGB;
+}
+
+void LayerColor::sortAllChildren()
+{
+    if (_reorderChildDirty)
+    {
+        sortNodes(_children);
+        _reorderChildDirty = false;
+    }
+}
+
+void LayerColor::setProgramState(uint32_t type)
+{
+    if (_odSharePS && _texture && type < rhi::ProgramType::CUSTOM_PROGRAM)
+    {
+        setProgramState(Sprite::odSharedProgramState(type, _texture), false);
+        return;
+    }
+    setProgramStateWithRegistry(type, _texture);
+}
+
+bool LayerColor::setProgramState(rhi::ProgramState* programState, bool ownPS /* = false*/)
+{
+    odNotify(1);
+    AXASSERT(programState, "argument should not be nullptr");
+    if (Node::setProgramState(programState, ownPS))
+    {
+        _mvpMatrixLocation = _programState->getUniformLocation(rhi::Uniform::MVP_MATRIX);
+        Object::assign(_vertexLayout, axvlm->getBuiltinVertexLayout(VertexLayoutKind::Sprite));
+        _odCmd.setWeakPSVL(_programState, _vertexLayout);
+        updateProgramStateTexture(_texture);
+        setMVPMatrixUniform();
+        return true;
+    }
+    return false;
+}
+
+void LayerColor::setMVPMatrixUniform()
+{
+    const auto& projectionMat = _director->getMatrix(MATRIX_STACK_TYPE::MATRIX_STACK_PROJECTION);
+    if (_programState && _mvpMatrixLocation)
+        _programState->setUniform(_mvpMatrixLocation, projectionMat.m, sizeof(projectionMat.m));
+}
+
+// Sprite::axDraw: the quad as one triangles command
+void LayerColor::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+{
+#ifdef OD_GEODE_HOST
+    odGdSquareFlush();
+#endif
+    if (_texture == nullptr || _texture->getRHITexture() == nullptr)
+        return;
+
+    setMVPMatrixUniform();
+
+#if AX_USE_CULLING
+    auto visitingCamera = Camera::getVisitingCamera();
+    auto defaultCamera  = Camera::getDefaultCamera();
+    if (visitingCamera == nullptr)
+        _insideBounds = true;
+    else if (visitingCamera == defaultCamera)
+        _insideBounds = ((flags & FLAGS_TRANSFORM_DIRTY) || visitingCamera->isViewProjectionUpdated())
+                            ? renderer->checkVisibility(transform, _contentSize)
+                            : _insideBounds;
+    else
+        _insideBounds = renderer->checkVisibility(transform, _contentSize);
+
+    if (_insideBounds)
+#endif
+    {
+        _odCmd.init(_globalZOrder, _texture, _blendFunc, _polyInfo.triangles, transform, flags);
+        renderer->addCommand(&_odCmd);
+    }
+}
+
+#ifdef OD_GEODE_HOST
+// CCLayerColor::updateColor (0x530a0): every corner the displayed colour and opacity / 255
+bool LayerColor::odGdSquareColors(Color* out) const
+{
+    const Color c(_displayedColor.r / 255.f, _displayedColor.g / 255.f, _displayedColor.b / 255.f,
+                  _displayedColor.a / 255.f);
+    for (int i = 0; i < 4; i++)
+        out[i] = c;
+    return true;
+}
+
+LayerColor::OdGdSquare& LayerColor::odGdSquare()
+{
+    const bool first = !_odGdSquare;
+    if (first)
+        _odGdSquare = new OdGdSquare[3]();
+    else
+        odGdSquareFlush();
+    // what GD's setContentSize (0x52990: [1].x, [2].y and [3] follow the size, [0] stays at the origin) and updateColor
+    // write; a value they did not rewrite since the last copy keeps what was set in the copy, as GD's array does
+    OdGdSquare gen;
+    gen.vertices[0] = Vec2(0.f, 0.f);
+    gen.vertices[1] = Vec2(_contentSize.width, 0.f);
+    gen.vertices[2] = Vec2(0.f, _contentSize.height);
+    gen.vertices[3] = Vec2(_contentSize.width, _contentSize.height);
+    const bool colors = odGdSquareColors(gen.colors);
+    if (!colors)
+        memcpy(gen.colors, _odGdSquare[2].colors, sizeof(gen.colors));
+    auto& sq         = _odGdSquare[0];
+    const auto& last = _odGdSquare[2];
+    if (first)
+        sq = gen;
+    else
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            if (gen.vertices[i].x != last.vertices[i].x)
+                sq.vertices[i].x = gen.vertices[i].x;
+            if (gen.vertices[i].y != last.vertices[i].y)
+                sq.vertices[i].y = gen.vertices[i].y;
+        }
+        if (memcmp(gen.colors, last.colors, sizeof(gen.colors)) != 0)
+            memcpy(sq.colors, gen.colors, sizeof(gen.colors));
+    }
+    _odGdSquare[2] = gen;
+    _odGdSquare[1] = sq;
+    return sq;
+}
+
+void LayerColor::odGdSquareFlush()
+{
+    if (!_odGdSquare)
+        return;
+    // GD's corner order (0, 0), (w, 0), (0, h), (w, h) = the quad's bl, br, tl, tr
+    V3F_T2F_C4B* corners[4] = {&_quad.bl, &_quad.br, &_quad.tl, &_quad.tr};
+    bool changed            = false;
+    for (int i = 0; i < 4; i++)
+    {
+        const auto& now  = _odGdSquare[0];
+        const auto& made = _odGdSquare[1];
+        if (memcmp(&now.vertices[i], &made.vertices[i], sizeof(Vec2)) != 0)
+        {
+            corners[i]->position.x = now.vertices[i].x;
+            corners[i]->position.y = now.vertices[i].y;
+            changed                = true;
+        }
+        if (memcmp(&now.colors[i], &made.colors[i], sizeof(Color)) != 0)
+        {
+            // (the quad holds the colour as Sprite::updateColor makes it)
+            Color c = now.colors[i];
+            if (_opacityModifyRGB)
+                c.premultiplyAlpha();
+            corners[i]->color = Color32{c};
+            changed           = true;
+        }
+    }
+    _odGdSquare[1] = _odGdSquare[0];
+    if (changed)
+        odNotify(0);
+}
+#endif
 
 //
 // LayerGradient
@@ -256,18 +554,33 @@ void LayerGradient::updateColor()
     _quad.tr.color.g = (E.g + (S.g - E.g) * ((c - u.x - u.y) / (2.0f * c))) * 255;
     _quad.tr.color.b = (E.b + (S.b - E.b) * ((c - u.x - u.y) / (2.0f * c))) * 255;
     _quad.tr.color.a = (E.a + (S.a - E.a) * ((c - u.x - u.y) / (2.0f * c))) * 255;
-
-    // renders using batch node
-    if (_renderMode == RenderMode::QUAD_BATCHNODE)
-    {
-        if (_atlasIndex != INDEX_NOT_INITIALIZED)
-            _textureAtlas->updateQuad(_quad, _atlasIndex);
-        else
-            // no need to set it recursively
-            // update dirty_, don't update recursiveDirty_
-            setDirty(true);
-    }
 }
+
+#ifdef OD_GEODE_HOST
+// CCLayerGradient::updateColor (0x53180): u = the vector / its length (x sqrt 2 / (|u.x| + |u.y|) when compressed); each
+// corner E + (S - E) x t, t = (c + u.x + u.y) / 2c, (c - u.x + u.y) / 2c, (c + u.x - u.y) / 2c, (c - u.x - u.y) / 2c
+// (c = sqrt 2); with a zero vector it writes nothing
+bool LayerGradient::odGdSquareColors(Color* out) const
+{
+    const float h = _alongVector.getLength();
+    if (h == 0.f)
+        return false;
+    const float c = sqrtf(2.0f);
+    Vec2 u(_alongVector.x / h, _alongVector.y / h);
+    if (_compressedInterpolation)
+        u = u * ((1.f / (fabsf(u.y) + fabsf(u.x))) * c);
+    const float opacity = _displayedColor.a / 255.f;
+    const float sr = _displayedColor.r / 255.f, sg = _displayedColor.g / 255.f, sb = _displayedColor.b / 255.f;
+    const float sa = (_startColor.a * opacity) / 255.f;
+    const float er = _endColor.r / 255.f, eg = _endColor.g / 255.f, eb = _endColor.b / 255.f;
+    const float ea = (_endColor.a * opacity) / 255.f;
+    const float c2 = c + c;
+    const float t[4] = {((u.x + c) + u.y) / c2, ((c - u.x) + u.y) / c2, ((u.x + c) - u.y) / c2, ((c - u.x) - u.y) / c2};
+    for (int i = 0; i < 4; i++)
+        out[i] = Color(t[i] * (sr - er) + er, t[i] * (sg - eg) + eg, t[i] * (sb - eb) + eb, t[i] * (sa - ea) + ea);
+    return true;
+}
+#endif
 
 const Color32& LayerGradient::getStartColor() const
 {
@@ -425,7 +738,7 @@ bool LayerRadialGradient::initWithColor(const ax::Color32& startColor,
     return false;
 }
 
-void LayerRadialGradient::draw(Renderer* renderer, const Mat4& transform, uint32_t flags)
+void LayerRadialGradient::axDraw(Renderer* renderer, const Mat4& transform, uint32_t flags)
 {
     _customCommand.init(_globalZOrder, _blendFunc);
     renderer->addCommand(&_customCommand);
@@ -442,7 +755,7 @@ void LayerRadialGradient::draw(Renderer* renderer, const Mat4& transform, uint32
     ps->setUniform(_expandLocation, &_expand, sizeof(_expand));
 }
 
-void LayerRadialGradient::setContentSize(const Vec2& size)
+void LayerRadialGradient::setContentSize(const Size& size)
 {
     _vertices[1].x = size.width;
     _vertices[2].y = size.height;

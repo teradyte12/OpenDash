@@ -1,5 +1,5 @@
 #pragma once
-// GD 2.2 middleground (GJMGLayer, IDA :381386-383330; PC 2.2081 init 0x27f000): fg_XX_001 (batch z 2, channel 1013) and fg_XX_2_001 (z 3, channel 1014,
+// GD 2.2 middleground (GJMGLayer, :381386-383330; PC 2.2081 init 0x27f000): fg_XX_001 (batch z 2, channel 1013) and fg_XX_2_001 (z 3, channel 1014,
 // top-aligned to the first) in m_objectParent at z -39 (BG -60, objects 0). Per frame: updateCameraBGArt (:431113-431160).
 #include <cmath>
 #include <string>

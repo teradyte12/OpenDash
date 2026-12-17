@@ -1,4 +1,4 @@
-// The helpers shared by the trigger popups (TriggerPopups*.cpp): the argument order of createValueControlAdvanced as the exe passes it.
+// The helpers shared by the trigger popups (TriggerPopups*.cpp): the argument order of createValueControlAdvanced as GD passes it.
 #pragma once
 #include <algorithm>
 #include <cstdio>
@@ -27,7 +27,7 @@ namespace trigpopup
 		return Vec2(w.width * 0.5f, w.height * 0.5f);
 	}
 
-	// createValueControlAdvanced's argument order, as the exe passes it
+	// createValueControlAdvanced's argument order, as GD passes it
 	class Popup : public SetupTriggerPopup
 	{
 	protected:
@@ -87,7 +87,7 @@ namespace trigpopup
 	};
 
 	// The popups older than createValueControl (Shake, Pulse, Opacity, Random ...): each keeps its own inputs, sliders and members
-	// and overrides textChanged. Their shared idioms, as the exe repeats them inline.
+	// and overrides textChanged. Their shared idioms, as GD repeats them inline.
 	class LegacyPopup : public Popup
 	{
 	protected:

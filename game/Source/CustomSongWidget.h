@@ -2,14 +2,12 @@
 
 #include <functional>
 #include <map>
-#include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "axmol/scene/Node.h"
-#include "jukebox/JBEvents.h"
 #include "CustomSongDelegate.h"
+#include "MusicDownloadManager.h"
 
 class MenuItemSpriteExtra;
 
@@ -20,26 +18,31 @@ namespace ax
 	class Sprite;
 }
 
-namespace jukebox
-{
-	class Nongs;
-}
-
-// GD CustomSongWidget (init gd-ida-decomp.cpp:294778) as LevelInfoLayer uses it: song title / artist / id + size, custom song download states, one download
-// button for a 2.2 multi-asset level's missing songs and SFX. Jukebox (JBSongWidget) adds the NONG disc button, active NONG labels and the real multi-asset size.
+// GD CustomSongWidget (init :294778) as LevelInfoLayer uses it: song title / artist / id + size, custom song download states, one download
+// button for a 2.2 multi-asset level's missing songs and SFX.
 class CustomSongWidget : public ax::Node
 {
 public:
-	// songID > 0: a custom (Newgrounds / library) song; otherwise the official track `officialID`
-	static CustomSongWidget* create(int songID, int officialID);
+	// songID > 0: a custom (Newgrounds / library) song; otherwise the official track `officialID`. LevelInfoLayer's layout,
+	// created through init with the song object LevelInfoLayer::init (0x41e157) passes: SongInfoObject::create(songID), or
+	// LevelTools::getSongObject(officialID) for an official track. The flags default to LevelInfoLayer's (and the editor's
+	// level audio popup's, 0xbde40): (0,0,1,robtop,0,0,0,0,1)
+	static CustomSongWidget* create(int songID, int officialID, CustomSongDelegate* delegate = nullptr, bool showSongSelect = false,
+									bool showPlayMusic = false, bool showDownload = true, bool hideBackground = false, bool unk209b = true);
 	// 0x169060 with GD's flags (the song is SongInfoObject::create(songID): the stored / library object, else "Unknown").
 	// CustomSongLayer (1,1,1,0,0,0,0,0,0), CustomSongCell (1,1,0,0,0,0,0,0,0), SongSelectNode (0,1,0,0,1,0,0,0,0),
 	// CustomMusicCell (1,1,1,0,0,1,cellIdx==1,1,0). isMusicLibrary = the 320x50 library row; noSelect hides the select button.
 	static CustomSongWidget* create(int songID, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic, bool showDownload,
 									bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect, bool showFavourite, bool unk209b);
+	// CustomSongWidget::init (2.2091 0x1692e0): GD's signature; keeps a copy of the song object (m_songInfoObject), then builds
+	// LevelInfoLayer's layout (a widget from create(songID, officialID)) or the 2.2091 one (initGD)
+	OD_HOOKABLE bool init(SongInfo* songInfo, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic, bool showDownload,
+						  bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect, bool showFavourite, bool unk209b);
 	~CustomSongWidget() override;
 	// updateSongObject (inlined): show another song
 	void updateSongObject(int songID);
+	// m_songInfoObject: the widget's song object, null when it has none
+	SongInfo* songObject() { return _hasSongObject ? &_songObject : nullptr; }
 	// getSongInfoIfUnloaded 0x16b590
 	void getSongInfoIfUnloaded();
 	int songID() const { return _songID; }
@@ -50,6 +53,8 @@ public:
 	std::function<void(int songID)> _playbackDelegate;
 	// m_isInCell: onSelect also tells every MusicDownloadManager delegate (songStateChanged)
 	bool _isInCell = false;
+	// +0x1fc m_lengthMod (0 = none): updateSongInfo shows the BPM at this speed too
+	float _lengthMod = 0.f;
 
 	void onDownload();
 	void onMore();
@@ -57,12 +62,14 @@ public:
 	static void showTOS(std::function<void()> accepted);
 	bool isSongDownloaded() const;
 
-	// CustomSongWidget::updateWithMultiAssets(songIDs, sfxIDs, songSize) (+ the Jukebox hook)
-	void updateWithMultiAssets(std::string songs, std::string sfx, int totalBytes);
-	// CustomSongWidget::updateMultiAssetInfo (+ the Jukebox hook)
-	void updateMultiAssetInfo(bool updateSong);
-	// JBSongWidget::setLevelID (JBLevelInfoLayer::init)
-	void setLevelID(int levelID);
+	// CustomSongWidget::updateWithMultiAssets(songIDs, sfxIDs, songSize) 0x16d380
+	OD_HOOKABLE void updateWithMultiAssets(std::string songs, std::string sfx, int totalBytes);
+	// CustomSongWidget::updateMultiAssetInfo 0x16d690
+	OD_HOOKABLE void updateMultiAssetInfo(bool updateSong);
+	// updateSongInfo 0x16c380: the labels and buttons from the song object
+	OD_HOOKABLE void updateSongInfo();
+	// onDelete 0x16b140: the delete button ("Delete Song" alert)
+	OD_HOOKABLE void onDelete(ax::Object* sender);
 
 	// m_songs / m_sfx: every asset of a multi-asset level and whether it is downloaded
 	std::map<int, bool> m_songs;
@@ -102,10 +109,7 @@ private:
 	MenuItemSpriteExtra* _heartBtn = nullptr;
 	ax::Sprite* _ncsLogo = nullptr;
 	ax::Node* _bgSpr = nullptr;    // library mode: the dark box behind the error text
-	void updateSongInfo();
 	void updateSongInfoGD();
-	void updateWithMultiAssetsGD(const std::string& songs, const std::string& sfx, int totalBytes);
-	void updateMultiAssetInfoGD(bool updateSong);
 	void positionInfoObjects();
 	void startDownload();
 	void startMonitorDownload();
@@ -115,8 +119,6 @@ private:
 	void updateError(int error);
 	void showError(bool fast);
 	void onCancelDownload();
-	void onDelete();
-	void onDeleteGD();
 	void onGetSongInfo();
 	// multi-asset downloads
 	void startMultiAssetDownload();
@@ -124,22 +126,19 @@ private:
 	void downloadAssetFinished(int id, int type);
 	void downloadAssetFailed(int id, int type);
 
-	// JBSongWidget
-	void setVerifiedUI();
-	void maybeChangeDownloadedMark(jukebox::Nongs* nongs);
-	void onFixMultiAssetSizeFinished(const std::string& value, bool alterEnqueued = true);
-	void fixMultiAssetSize();
-	void restoreUI();
-	void setupJBSW();
-	void getMultiAssetSongInfo();
-	void resetIdAndSizeLabel();
-	void updateIdAndSizeLabel(jukebox::Nongs* nongs);
-	void addPopupOpener(jukebox::Nongs* nongs);
-	void createSongLabels(jukebox::Nongs* nongs);
-	void addNongLayer();
-	// m_songInfoObject->m_songID: the custom song ID, or the official track for a RobTop song
-	int songInfoID() const { return _isRobtopSong ? _officialID : _songID; }
+	// SongInfoObject::create(int) 0x4941e0: a copy of the stored / library object, else an "Unknown" one marked unloaded
+	static SongInfo songObjectFor(int songID);
+	// LevelTools::getSongObject 0x467d40: an official track's title and artist
+	static SongInfo officialSongObject(int id);
+	// the stored object `info` becomes the widget's (loadSongInfoFinished 0x16dee0 replaces m_songInfoObject): returns the
+	// widget's copy, or null for no info
+	const SongInfo* adoptSongObject(const SongInfo* info);
 
+	// m_songInfoObject (GD retains a CCObject; OpenDash keeps a copy for the widget's life)
+	SongInfo _songObject;
+	bool _hasSongObject = false;
+	// made by create(songID, officialID): LevelInfoLayer's layout (init(songID, officialID))
+	bool _levelPage = false;
 	int _songID = 0;
 	int _officialID = 0;
 	bool _isRobtopSong = false;
@@ -156,6 +155,8 @@ private:
 	MenuItemSpriteExtra* _deleteBtn = nullptr;
 	MenuItemSpriteExtra* _getInfoBtn = nullptr;
 	MenuItemSpriteExtra* _moreBtn = nullptr;   // +0x1a8 (onMore: SongInfoLayer)
+	MenuItemSpriteExtra* _infoBtn = nullptr;   // m_infoBtn (2.2091 widget only)
+	MenuItemSpriteExtra* _usageBtn = nullptr;  // the song usage button (2.2091 widget only)
 	ax::Sprite* _groove = nullptr;
 	ax::Sprite* _bar = nullptr;
 
@@ -173,20 +174,7 @@ private:
 	std::vector<AssetAction> _assetActions;
 	int _pendingInfoSongID = 0;
 
-	// JBSongWidget::Fields
-	jukebox::Nongs* m_nongs = nullptr;
-	ax::Menu* m_labelMenu = nullptr;
-	ax::Menu* m_pinMenu = nullptr;
-	std::string m_songIds;
-	std::string m_sfxIds;
-	bool m_firstRun = true;
-	ax::Sprite* m_sprRays = nullptr;
-	std::string m_lastMultiAssetValue;
-	bool m_isCalculatingMultiAssetSize = false;
-	bool m_enqueuedMultiAssetTask = false;
-	MenuItemSpriteExtra* m_btnDisc = nullptr;
-	std::unordered_map<int, jukebox::Nongs*> m_assetNongData;
-	std::optional<int> m_levelID;
-	jukebox::event::IndexesLoaded::Handle m_indexesLoadedListener;
-	jukebox::event::SongStateChanged::Handle m_songStateListener;
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CustomSongWidget.inc>
+#endif
 };

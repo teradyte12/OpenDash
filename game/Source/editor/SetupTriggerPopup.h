@@ -168,6 +168,10 @@ protected:
 	void setValueSnap(int tag, float step);           // the slider thumb's +0x1a0
 	void setStoredValue(int tag, float value) { _values[tag] = value; }
 	void setValueLimits(int tag, float mn, float mx) { _minValues[tag] = mn; _maxValues[tag] = mx; }   // m_minSliderValues / m_maxSliderValues
+	void setMaxValue(int tag, float mx) { _maxValues[tag] = mx; }   // m_maxSliderValues
+	void updateSlider(int tag);                       // 0x60f780: the slider to getValue
+	int currentPage() const { return _page; }         // m_page
+	bool pagesHidden() const { return _hideAll; }     // m_hideAll (+0x3d0)
 	std::vector<ax::Node*>& pageItems(int page);                                      // getPageContainer 0x60b6f0
 	void showPage(int page);                                                          // goToPage 0x60b770
 
@@ -200,4 +204,8 @@ private:
 	std::set<ax::Node*> _keepHidden;  // +0x3b8
 	bool _hideAll = false;            // +0x3d0
 	int _page = 0;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SetupTriggerPopup.inc>
+#endif
 };

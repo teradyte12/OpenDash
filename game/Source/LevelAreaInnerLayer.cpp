@@ -73,7 +73,7 @@ bool LevelAreaInnerLayer::init(bool returning)
 
 	const Size win = Director::getInstance()->getVisibleSize();
 	Director::getInstance()->getTextureCache()->addImage(GameToolbox::getTextureString("TowerSheet.png"));
-	SpriteFrameCache::getInstance()->addSpriteFramesWithFile(GameToolbox::getTextureString("TowerSheet.plist"));
+	SpriteFrameCache::getInstance()->addSpriteFramesWithFile("TowerSheet.plist");
 
 	// back arrow
 	Sprite* backSpr = Sprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
@@ -265,23 +265,12 @@ void LevelAreaInnerLayer::onDoor(Node* sender)
 	if (_enteringLevel) return;
 	_enteringLevel = true;
 	_levelID = sender->getTag();
-	GameToolbox::playEffect("playSound_01.ogg", 0.3f, 1.f);
+	GameManager::fmodPlayEffect("playSound_01.ogg", 1.f, 0.f, 0.3f);
 	LayerColor* shade = LayerColor::create(Color32(0, 0, 0, 0));
 	addChild(shade, 90);
 	shade->runAction(FadeIn::create(0.5f));
 
-	// FMODAudioEngine::fadeOutMusic 0x654a0
-	const int musicID = GameManager::getInstance()->_menuMusicID;
-	if (musicID != -1)
-	{
-		const float start = GameToolbox::kMusicGain * GameManager::getInstance()->_bgVolume;
-		auto elapsed = std::make_shared<float>(0.f);
-		schedule([musicID, start, elapsed](float dt) {
-			*elapsed += dt;
-			const float t = std::min(*elapsed / 0.5f, 1.f);
-			AudioEngine::setVolume(musicID, start * (1.f - t));
-		}, "fadeOutMusic");
-	}
+	GameManager::fmodFadeOutMusic(0.5f, 0);
 
 	runAction(Sequence::create(DelayTime::create(0.5f), CallFunc::create([this]() { playStep1(); }), nullptr));
 }
@@ -295,7 +284,6 @@ void LevelAreaInnerLayer::playStep1()
 	level->_levelString = LocalLevelManager::sharedState()->getMainLevelString(_levelID);
 
 	// the level song plays on its own voice here, so stop the faded menu music
-	unschedule("fadeOutMusic");
 	GameManager* gm = GameManager::getInstance();
 	if (gm->_menuMusicID != -1)
 	{
@@ -337,7 +325,7 @@ void LevelAreaInnerLayer::onExit()
 	Layer::onExit();
 	if (_exiting)
 	{
-		SpriteFrameCache::getInstance()->removeSpriteFramesFromFile(GameToolbox::getTextureString("TowerSheet.plist"));
+		SpriteFrameCache::getInstance()->removeSpriteFramesFromFile("TowerSheet.plist");
 		Director::getInstance()->getTextureCache()->removeTextureForKey(GameToolbox::getTextureString("TowerSheet.png"));
 	}
 }

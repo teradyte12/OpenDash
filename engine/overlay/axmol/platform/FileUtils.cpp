@@ -1,0 +1,1362 @@
+/****************************************************************************
+Copyright (c) 2010-2013 cocos2d-x.org
+Copyright (c) 2013-2016 Chukong Technologies Inc.
+Copyright (c) 2017-2018 Xiamen Yaji Software Co., Ltd.
+Copyright (c) 2019-present Axmol Engine contributors (see AUTHORS.md).
+
+ https://axmol.dev/
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+****************************************************************************/
+
+#include "axmol/platform/FileUtils.h"
+
+#include <stack>
+#include <sstream>
+#include <algorithm>
+
+#include "axmol/base/Data.h"
+#include "axmol/base/Macros.h"
+#include "axmol/base/Director.h"
+#include "axmol/platform/SAXParser.h"
+#include "axmol/platform/FileStream.h"
+
+#ifdef MINIZIP_FROM_SYSTEM
+#    include <minizip/unzip.h>
+#else  // from our embedded sources
+#    include "unzip.h"
+#endif
+#include <sys/stat.h>
+
+#if defined(_WIN32)
+#    include "ntcvt/ntcvt.hpp"
+#endif
+
+#include "pugixml/pugixml.hpp"
+
+#include "axmol/tlx/filesystem.hpp"
+#include "axmol/tlx/split.hpp"
+#include "yasio/tlx/string_view.hpp"
+
+#if defined(_WIN32)
+inline stdfs::path toFspath(const std::string_view& pathSV)
+{
+    return stdfs::path{ntcvt::from_chars(pathSV)};
+}
+#else
+inline stdfs::path toFspath(const std::string_view& pathSV)
+{
+    return stdfs::path{pathSV};
+}
+#endif
+
+namespace ax
+{
+
+// (OpenDash) odQualityFilename's answers: the suffix it starts at + filename -> the name found ("" = none). Dropped
+// with the full path cache and whenever the search paths change
+static std::unordered_map<std::string, std::string> s_odQualityCache;
+
+// Implement DictMaker
+
+typedef enum
+{
+    SAX_NONE = 0,
+    SAX_KEY,
+    SAX_DICT,
+    SAX_INT,
+    SAX_REAL,
+    SAX_STRING,
+    SAX_ARRAY
+} SAXState;
+
+typedef enum
+{
+    SAX_RESULT_NONE = 0,
+    SAX_RESULT_DICT,
+    SAX_RESULT_ARRAY
+} SAXResult;
+
+class DictMaker : public SAXDelegator
+{
+public:
+    SAXResult _resultType;
+    ValueMap _rootDict;
+    ValueVector _rootArray;
+
+    std::string _curKey;    ///< parsed key
+    std::string _curValue;  // parsed value
+    SAXState _state;
+
+    ValueMap* _curDict;
+    ValueVector* _curArray;
+
+    std::stack<ValueMap*> _dictStack;
+    std::stack<ValueVector*> _arrayStack;
+    std::stack<SAXState> _stateStack;
+
+public:
+    DictMaker() : _resultType(SAX_RESULT_NONE), _state(SAX_NONE), _curDict(nullptr), _curArray(nullptr) {}
+
+    ~DictMaker() {}
+
+    ValueMap dictionaryWithContentsOfFile(std::string_view fileName)
+    {
+        _resultType = SAX_RESULT_DICT;
+        SAXParser parser;
+
+        AXASSERT(parser.init("UTF-8"), "The file format isn't UTF-8");
+        parser.setDelegator(this);
+
+        parser.parse(fileName);
+        return _rootDict;
+    }
+
+    ValueMap dictionaryWithDataOfFile(const char* filedata, int filesize)
+    {
+        _resultType = SAX_RESULT_DICT;
+        SAXParser parser;
+
+        AXASSERT(parser.init("UTF-8"), "The file format isn't UTF-8");
+        parser.setDelegator(this);
+
+        parser.parse(filedata, filesize);
+        return _rootDict;
+    }
+
+    ValueVector arrayWithContentsOfFile(std::string_view fileName)
+    {
+        _resultType = SAX_RESULT_ARRAY;
+        SAXParser parser;
+
+        AXASSERT(parser.init("UTF-8"), "The file format isn't UTF-8");
+        parser.setDelegator(this);
+
+        parser.parse(fileName);
+        return _rootArray;
+    }
+
+    void startElement(void* ctx, const char* name, const char** atts) override
+    {
+        const std::string sName(name);
+        if (sName == "dict"sv)
+        {
+            if (_resultType == SAX_RESULT_DICT && _rootDict.empty())
+            {
+                _curDict = &_rootDict;
+            }
+
+            _state = SAX_DICT;
+
+            SAXState preState = SAX_NONE;
+            if (!_stateStack.empty())
+            {
+                preState = _stateStack.top();
+            }
+
+            if (SAX_ARRAY == preState)
+            {
+                // add a new dictionary into the array
+                _curArray->emplace_back(Value(ValueMap()));
+                _curDict = &(_curArray->rbegin())->asValueMap();
+            }
+            else if (SAX_DICT == preState)
+            {
+                // add a new dictionary into the pre dictionary
+                AXASSERT(!_dictStack.empty(), "The state is wrong!");
+                ValueMap* preDict = _dictStack.top();
+                auto& curVal      = tlx::set_item(*preDict, _curKey, Value(ValueMap()))->second;
+                _curDict          = &curVal.asValueMap();
+            }
+
+            // record the dict state
+            _stateStack.push(_state);
+            _dictStack.push(_curDict);
+        }
+        else if (sName == "key"sv)
+        {
+            _state = SAX_KEY;
+        }
+        else if (sName == "integer"sv)
+        {
+            _state = SAX_INT;
+        }
+        else if (sName == "real"sv)
+        {
+            _state = SAX_REAL;
+        }
+        else if (sName == "string"sv)
+        {
+            _state = SAX_STRING;
+        }
+        else if (sName == "array"sv)
+        {
+            _state = SAX_ARRAY;
+
+            if (_resultType == SAX_RESULT_ARRAY && _rootArray.empty())
+            {
+                _curArray = &_rootArray;
+            }
+            SAXState preState = SAX_NONE;
+            if (!_stateStack.empty())
+            {
+                preState = _stateStack.top();
+            }
+
+            if (preState == SAX_DICT)
+            {
+                (*_curDict)[_curKey] = Value(ValueVector());
+                _curArray            = &(*_curDict)[_curKey].asValueVector();
+            }
+            else if (preState == SAX_ARRAY)
+            {
+                AXASSERT(!_arrayStack.empty(), "The state is wrong!");
+                ValueVector* preArray = _arrayStack.top();
+                preArray->emplace_back(Value(ValueVector()));
+                _curArray = &(_curArray->rbegin())->asValueVector();
+            }
+            // record the array state
+            _stateStack.push(_state);
+            _arrayStack.push(_curArray);
+        }
+        else
+        {
+            _state = SAX_NONE;
+        }
+    }
+
+    void endElement(void* ctx, const char* name) override
+    {
+        SAXState curState = _stateStack.empty() ? SAX_DICT : _stateStack.top();
+        const std::string sName((char*)name);
+        if (sName == "dict"sv)
+        {
+            _stateStack.pop();
+            _dictStack.pop();
+            if (!_dictStack.empty())
+            {
+                _curDict = _dictStack.top();
+            }
+        }
+        else if (sName == "array"sv)
+        {
+            _stateStack.pop();
+            _arrayStack.pop();
+            if (!_arrayStack.empty())
+            {
+                _curArray = _arrayStack.top();
+            }
+        }
+        else if (sName == "true"sv)
+        {
+            if (SAX_ARRAY == curState)
+            {
+                _curArray->emplace_back(Value(true));
+            }
+            else if (SAX_DICT == curState)
+            {
+                (*_curDict)[_curKey] = Value(true);
+            }
+        }
+        else if (sName == "false"sv)
+        {
+            if (SAX_ARRAY == curState)
+            {
+                _curArray->emplace_back(Value(false));
+            }
+            else if (SAX_DICT == curState)
+            {
+                (*_curDict)[_curKey] = Value(false);
+            }
+        }
+        else if (sName == "string"sv || sName == "integer"sv || sName == "real"sv)
+        {
+            if (SAX_ARRAY == curState)
+            {
+                if (sName == "string"sv)
+                    _curArray->emplace_back(Value(_curValue));
+                else if (sName == "integer"sv)
+                    _curArray->emplace_back(Value(atoi(_curValue.c_str())));
+                else
+                    _curArray->emplace_back(Value(std::atof(_curValue.c_str())));
+            }
+            else if (SAX_DICT == curState)
+            {
+                if (sName == "string"sv)
+                    (*_curDict)[_curKey] = Value(_curValue);
+                else if (sName == "integer"sv)
+                    (*_curDict)[_curKey] = Value(atoi(_curValue.c_str()));
+                else
+                    (*_curDict)[_curKey] = Value(std::atof(_curValue.c_str()));
+            }
+
+            _curValue.clear();
+        }
+
+        _state = SAX_NONE;
+    }
+
+    void textHandler(void* ctx, const char* ch, size_t len) override
+    {
+        if (_state == SAX_NONE)
+        {
+            return;
+        }
+
+        SAXState curState      = _stateStack.empty() ? SAX_DICT : _stateStack.top();
+        const std::string text = std::string((char*)ch, len);
+
+        switch (_state)
+        {
+        case SAX_KEY:
+            _curKey = text;
+            break;
+        case SAX_INT:
+        case SAX_REAL:
+        case SAX_STRING:
+        {
+            if (curState == SAX_DICT)
+            {
+                AXASSERT(!_curKey.empty(), "key not found : <integer/real>");
+            }
+
+            _curValue.append(text);
+        }
+        break;
+        default:
+            break;
+        }
+    }
+};
+
+ValueMap FileUtils::getValueMapFromFile(std::string_view filename) const
+{
+    const std::string fullPath = fullPathForFilename(filename);
+    DictMaker tMaker;
+    return tMaker.dictionaryWithContentsOfFile(fullPath);
+}
+
+ValueMap FileUtils::getValueMapFromData(const char* filedata, int filesize) const
+{
+    DictMaker tMaker;
+    return tMaker.dictionaryWithDataOfFile(filedata, filesize);
+}
+
+ValueVector FileUtils::getValueVectorFromFile(std::string_view filename) const
+{
+    const std::string fullPath = fullPathForFilename(filename);
+    DictMaker tMaker;
+    return tMaker.arrayWithContentsOfFile(fullPath);
+}
+
+/*
+ * forward statement
+ */
+static void generateElementForArray(const ValueVector& array, pugi::xml_node& parent);
+static void generateElementForDict(const ValueMap& dict, pugi::xml_node& innerDict);
+
+/*
+ * Use pugixml to write plist files
+ */
+bool FileUtils::writeToFile(const ValueMap& dict, std::string_view fullPath) const
+{
+    return writeValueMapToFile(dict, fullPath);
+}
+
+bool FileUtils::writeValueMapToFile(const ValueMap& dict, std::string_view fullPath) const
+{
+    pugi::xml_document doc;
+    doc.load_string(R"(<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist />)",
+                    pugi::parse_full);
+
+    auto rootEle = doc.document_element();
+
+    generateElementForDict(dict, rootEle);
+
+    return writeXmlDocToFile(doc, fullPath);
+}
+
+bool FileUtils::writeValueVectorToFile(const ValueVector& vecData, std::string_view fullPath) const
+{
+    pugi::xml_document doc;
+    doc.load_string(R"(<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist />)",
+                    pugi::parse_full);
+
+    auto rootEle = doc.document_element();
+    generateElementForArray(vecData, rootEle);
+
+    return writeXmlDocToFile(doc, fullPath);
+}
+
+static void generateElementForObject(const Value& value, pugi::xml_node& parent)
+{
+    // object is String
+    if (value.getType() == Value::Type::STRING)
+    {
+        auto node = parent.append_child("string"sv);
+        node.append_child(pugi::xml_node_type::node_pcdata).set_value(value.asString());
+    }
+    // object is integer
+    else if (value.getType() == Value::Type::INTEGER)
+    {
+        auto node = parent.append_child("integer"sv);
+        node.append_child(pugi::xml_node_type::node_pcdata).set_value(value.asString());
+    }
+    // object is real
+    else if (value.getType() == Value::Type::FLOAT || value.getType() == Value::Type::DOUBLE)
+    {
+        auto node = parent.append_child("real"sv);
+        node.append_child(pugi::xml_node_type::node_pcdata).set_value(value.asString());
+    }
+    // object is bool
+    else if (value.getType() == Value::Type::BOOLEAN)
+    {
+        parent.append_child(value.asString());
+    }
+    // object is Array
+    else if (value.getType() == Value::Type::VECTOR)
+        generateElementForArray(value.asValueVector(), parent);
+    // object is Dictionary
+    else if (value.getType() == Value::Type::MAP)
+        generateElementForDict(value.asValueMap(), parent);
+}
+
+static void generateElementForDict(const ValueMap& dict, pugi::xml_node& parent)
+{
+    auto dictDS = parent.append_child("dict"sv);
+    for (const auto& iter : dict)
+    {
+        auto key = dictDS.append_child("key"sv);
+        key.append_child(pugi::xml_node_type::node_pcdata).set_value(iter.first);
+
+        generateElementForObject(iter.second, dictDS);
+    }
+}
+
+static void generateElementForArray(const ValueVector& array, pugi::xml_node& parent)
+{
+    auto arrayDS = parent.append_child("array"sv);
+    for (const auto& value : array)
+    {
+        generateElementForObject(value, arrayDS);
+    }
+}
+
+// Implement FileUtils
+FileUtils* FileUtils::s_sharedFileUtils = nullptr;
+
+void FileUtils::destroyInstance()
+{
+    AX_SAFE_DELETE(s_sharedFileUtils);
+}
+
+void FileUtils::setDelegate(FileUtils* delegate)
+{
+    if (s_sharedFileUtils)
+        delete s_sharedFileUtils;
+
+    s_sharedFileUtils = delegate;
+}
+
+#if AX_TARGET_PLATFORM == AX_PLATFORM_WIN32 || AX_TARGET_PLATFORM == AX_PLATFORM_LINUX
+std::string FileUtils::s_exeDir;
+#endif
+
+FileUtils::FileUtils() : _writablePath() {}
+
+FileUtils::~FileUtils() {}
+
+bool FileUtils::writeStringToFile(std::string_view dataStr, std::string_view fullPath) const
+{
+    return FileUtils::writeBinaryToFile(dataStr.data(), dataStr.size(), fullPath);
+}
+
+bool FileUtils::writeDataToFile(const Data& data, std::string_view fullPath) const
+{
+    return FileUtils::writeBinaryToFile(data.getBytes(), data.getSize(), fullPath);
+}
+
+bool FileUtils::writeXmlDocToFile(const pugi::xml_document& xmlDoc, std::string_view fullPath)
+{
+    std::stringstream ss;
+    xmlDoc.save(ss, "  ");
+    auto ssview = ss.view();
+    return writeBinaryToFile(ssview.data(), ssview.size(), fullPath);
+}
+
+bool FileUtils::writeBinaryToFile(const void* data, size_t dataSize, std::string_view fullPath)
+{
+    AXASSERT(!fullPath.empty() && dataSize > 0, "Invalid parameters.");
+
+    auto* fileUtils = FileUtils::getInstance();
+    do
+    {
+        auto fileStream = fileUtils->openFileStream(fullPath, IFileStream::Mode::WRITE);
+        // Read the file from hardware
+        AX_BREAK_IF(!fileStream);
+
+        bool ok = fileStream->write(data, static_cast<unsigned int>(dataSize)) == dataSize;
+        return ok;
+    } while (0);
+
+    return false;
+}
+
+bool FileUtils::init()
+{
+    _searchPathArray.emplace_back(_defaultResRootPath);
+    return true;
+}
+
+void FileUtils::purgeCachedEntries()
+{
+    _fullPathCache.clear();
+    _fullPathCacheDir.clear();
+    s_odQualityCache.clear();
+}
+
+std::string FileUtils::getStringFromFile(std::string_view filename) const
+{
+    std::string s;
+    getContents(filename, &s);
+    return s;
+}
+
+Data FileUtils::getDataFromFile(std::string_view filename) const
+{
+    Data d;
+    getContents(filename, &d);
+    return d;
+}
+
+FileUtils::Status FileUtils::getContents(std::string_view filename, ResizableBuffer* buffer) const
+{
+    if (filename.empty())
+        return Status::NotExists;
+
+    auto fileUtils = FileUtils::getInstance();
+
+    const auto fullPath = fileUtils->fullPathForFilename(filename);
+
+    FileStream fileStream;
+    fileStream.open(fullPath, IFileStream::Mode::READ);
+    if (!fileStream)
+        return Status::OpenFailed;
+
+    const auto size = fileStream.size();
+    if (size < 0)
+    {
+        return Status::ObtainSizeFailed;
+    }
+
+    if (size > ULONG_MAX)
+    {
+        return Status::TooLarge;
+    }
+
+    buffer->resize_and_overwrite(static_cast<size_t>(size), [&fileStream](void* out, size_t num_of_bytes) {
+        return fileStream.read(out, (unsigned)num_of_bytes);
+    });
+
+    return buffer->size_in_bytes() == size ? Status::OK : Status::ReadFailed;
+}
+
+std::string FileUtils::getPathForFilename(std::string_view filename, std::string_view searchPath) const
+{
+    auto file                  = filename;
+    std::string_view file_path = tlx::empty_sv;
+    size_t pos                 = filename.find_last_of('/');
+    if (pos != std::string::npos)
+    {
+        file_path = filename.substr(0, pos + 1);
+        file      = filename.substr(pos + 1);
+    }
+
+    // searchPath + file_path + resourceDirectory
+    std::string path{searchPath};
+    path += file_path;
+
+    path = getFullPathForFilenameWithinDirectory(path, file);
+
+    return path;
+}
+
+std::string FileUtils::getPathForDirectory(std::string_view dir, std::string_view searchPath) const
+{
+    return std::string{searchPath}.append(dir);
+}
+
+std::string FileUtils::fullPathForFilename(std::string_view filename) const
+{
+    if (filename.empty())
+    {
+        return "";
+    }
+
+    /*
+     * As we know, this function 'fullPathForFilename' will be calling when load any file, how to ensure this thread
+     * safe Step: a. call this function at main-thread always b. use the really fullPath to call
+     * getStringFromFile/getDataFromFile at sub-thread c. then this function will call again with really fullPath d.
+     * then isAbsolutePath avoid to access _fullPathCache _fullPathCache concurrent
+     */
+    if (isAbsolutePath(filename))
+    {
+        return std::string{filename};
+    }
+
+    // Already Cached ?
+    auto cacheIter = _fullPathCache.find(filename);
+    if (cacheIter != _fullPathCache.end())
+    {
+        return cacheIter->second;
+    }
+
+    std::string fullpath;
+
+    for (const auto& searchIt : _searchPathArray)
+    {
+        fullpath = this->getPathForFilename(filename, searchIt);
+
+        if (!fullpath.empty())
+        {
+            // Using the filename passed in as key.
+            _fullPathCache.emplace(filename, fullpath);
+            return fullpath;
+        }
+    }
+
+    if (isPopupNotify())
+    {
+        AXLOGD("fullPathForFilename: No file found at {}. Possible missing file.", filename);
+    }
+
+    // The file wasn't found, return empty string.
+    return std::string{};
+}
+
+// (OpenDash) CCFileUtils::addSuffix (libcocos2d 0x6fc60)
+std::string FileUtils::odAddSuffix(std::string_view filename, std::string_view suffix)
+{
+    std::string ret{filename};
+    if (suffix.size() <= filename.size() && (suffix.empty() || filename.find(suffix) != std::string_view::npos))
+        return ret;
+    const size_t slash = ret.find_last_of('/');
+    const size_t dot   = ret.find_last_of('.');
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+        ret.insert(dot, suffix);
+    else
+        ret.append(suffix);
+    return ret;
+}
+
+// (OpenDash) CCFileUtils::fullPathForFilename(file, skipSuffix) (libcocos2d 0x70a20): for each search path in order,
+// the suffixes from the content scale's down to none; the first file that exists. Axmol's fullPathForFilename gives
+// the first search path that has a name, so the name picked is the one whose search path comes first (the earlier
+// suffix on a tie)
+std::string FileUtils::odQualityFilename(std::string_view filename, bool skipSuffix) const
+{
+    if (filename.empty() || isAbsolutePath(filename))
+        return std::string{filename};
+
+    // 0 = "-uhd", 1 = "-hd", 2 = none
+    int first = 2;
+    if (!skipSuffix)
+    {
+        const float scale = Director::getInstance()->getContentScaleFactor();
+        first             = scale >= 4.f ? 0 : (scale >= 2.f ? 1 : 2);
+    }
+    std::string key;
+    key.reserve(filename.size() + 1);
+    key += static_cast<char>('0' + first);
+    key += filename;
+    if (auto it = s_odQualityCache.find(key); it != s_odQualityCache.end())
+        return it->second.empty() ? std::string{filename} : it->second;
+
+    static constexpr std::string_view kSuffixes[] = {"-uhd"sv, "-hd"sv};
+    const auto& paths = _searchPathArray;
+    std::string best;
+    size_t bestIndex = std::string::npos;
+    for (int i = first; i < 3; ++i)
+    {
+        std::string name = i < 2 ? odAddSuffix(filename, kSuffixes[i]) : std::string{filename};
+        const std::string full = fullPathForFilename(name);
+        if (full.empty())
+            continue;
+        // the search path it is in (getPathForFilename: search path + name)
+        size_t index = paths.size();
+        for (size_t p = 0; p < paths.size(); ++p)
+        {
+            if (full.size() == paths[p].size() + name.size() && full.compare(0, paths[p].size(), paths[p]) == 0)
+            {
+                index = p;
+                break;
+            }
+        }
+        if (bestIndex == std::string::npos || index < bestIndex)
+        {
+            bestIndex = index;
+            best      = std::move(name);
+        }
+    }
+    s_odQualityCache.emplace(std::move(key), best);
+    return best.empty() ? std::string{filename} : best;
+}
+
+std::string FileUtils::odQualityFullPath(std::string_view filename, bool skipSuffix) const
+{
+    if (filename.empty())
+        return std::string{};
+    if (isAbsolutePath(filename))
+        return std::string{filename};
+    return fullPathForFilename(odQualityFilename(filename, skipSuffix));
+}
+
+std::string FileUtils::fullPathForDirectory(std::string_view dir) const
+{
+    auto result = std::string();
+
+    if (dir.empty())
+    {
+        // result is ""
+    }
+    else if (isAbsolutePath(dir))
+    {
+        result = dir;
+    }
+    else
+    {
+        // Already Cached ?
+        auto cacheIter = _fullPathCacheDir.find(dir);
+        if (cacheIter != _fullPathCacheDir.end())
+        {
+            result = cacheIter->second;
+        }
+        else
+        {
+            std::string longdir{dir};
+
+            if (longdir[longdir.length() - 1] != '/')
+            {
+                longdir += "/";
+            }
+
+            for (const auto& searchIt : _searchPathArray)
+            {
+                auto fullpath = this->getPathForDirectory(longdir, searchIt);
+                if (!fullpath.empty() && isDirectoryExistInternal(fullpath))
+                {
+                    // Using the filename passed in as key.
+                    _fullPathCacheDir.emplace(dir, fullpath);
+                    result = fullpath;
+                    break;
+                }
+            }
+
+            if (result.empty() && isPopupNotify())
+            {
+                AXLOGD("fullPathForDirectory: No directory found at {}. Possible missing directory.", dir);
+            }
+        }
+    }
+
+    if (!result.empty() && result.back() != '/')
+    {
+        result += '/';
+    }
+
+    return result;
+}
+
+std::string FileUtils::fullPathFromRelativeFile(std::string_view filename, std::string_view relativeFile) const
+{
+    return std::string{relativeFile.substr(0, relativeFile.rfind('/') + 1)}.append(filename);
+}
+
+const std::vector<std::string>& FileUtils::getSearchPaths() const
+{
+    return _searchPathArray;
+}
+
+const std::vector<std::string>& FileUtils::getOriginalSearchPaths() const
+{
+    return _originalSearchPaths;
+}
+
+void FileUtils::setWritablePath(std::string_view writablePath)
+{
+    _writablePath = writablePath;
+
+    if (!_writablePath.empty() && (_writablePath.back() != '/'))
+        _writablePath += '/';
+}
+
+const std::string& FileUtils::getDefaultResourceRootPath() const
+{
+    return _defaultResRootPath;
+}
+
+void FileUtils::setDefaultResourceRootPath(std::string_view path)
+{
+    if (_defaultResRootPath != path)
+    {
+        _fullPathCache.clear();
+        _fullPathCacheDir.clear();
+        _defaultResRootPath = path;
+        if (!_defaultResRootPath.empty() && _defaultResRootPath[_defaultResRootPath.length() - 1] != '/')
+        {
+            _defaultResRootPath += '/';
+        }
+
+        // Updates search paths
+        setSearchPaths(_originalSearchPaths);
+    }
+}
+
+void FileUtils::updateSearchPaths()
+{
+    bool existDefaultRootPath = false;
+    _fullPathCache.clear();
+    _fullPathCacheDir.clear();
+    s_odQualityCache.clear();
+    _searchPathArray.clear();
+
+    for (const auto& path : _originalSearchPaths)
+    {
+        std::string prefix;
+        std::string fullPath;
+
+        if (!isAbsolutePath(path))
+        {  // Not an absolute path
+            prefix = _defaultResRootPath;
+        }
+        fullPath = prefix + path;
+        if (!path.empty() && path[path.length() - 1] != '/')
+        {
+            fullPath += "/";
+        }
+        if (!existDefaultRootPath && path == _defaultResRootPath)
+        {
+            existDefaultRootPath = true;
+        }
+        _searchPathArray.emplace_back(fullPath);
+    }
+
+    if (!existDefaultRootPath)
+    {
+        // AXLOGD("Default root path doesn't exist, adding it.");
+        _searchPathArray.emplace_back(_defaultResRootPath);
+    }
+}
+
+void FileUtils::addSearchPath(std::string_view searchpath, const bool front)
+{
+    s_odQualityCache.clear();   // (OpenDash) the search path changes which file odQualityFilename finds first
+    std::string path;
+    if (!isAbsolutePath(searchpath))
+        path = _defaultResRootPath;
+
+    path.append(searchpath);
+    if (!path.empty() && path[path.length() - 1] != '/')
+    {
+        path += "/";
+    }
+
+#ifdef AX_NO_DUP_SEARCH_PATH
+    auto it = std::find(_searchPathArray.begin(), _searchPathArray.end(), path);
+    if (it != _searchPathArray.end())
+    {
+        _searchPathArray.erase(it);
+
+        auto itOrigin = std::find(_originalSearchPaths.begin(), _originalSearchPaths.end(), std::string{searchpath});
+        if (itOrigin != _originalSearchPaths.end())
+        {
+            _originalSearchPaths.erase(itOrigin);
+        }
+    }
+#endif  // AX_NO_DUP_SEARCH_PATH
+
+    if (front)
+    {
+        _originalSearchPaths.insert(_originalSearchPaths.begin(), std::string{searchpath});
+        _searchPathArray.insert(_searchPathArray.begin(), std::move(path));
+    }
+    else
+    {
+        _originalSearchPaths.emplace_back(std::string{searchpath});
+        _searchPathArray.emplace_back(std::move(path));
+    }
+}
+
+std::string FileUtils::getFullPathForFilenameWithinDirectory(std::string_view directory,
+                                                             std::string_view filename) const
+{
+    // get directory+filename, safely adding '/' as necessary
+    std::string ret{directory};
+    if (!directory.empty() && directory[directory.size() - 1] != '/')
+    {
+        ret += '/';
+    }
+    ret += filename;
+    // if the file doesn't exist, return an empty string
+
+    if (isFileExistInternal(ret))
+        return ret;
+    return std::string{};
+}
+
+bool FileUtils::isFileExist(std::string_view filename) const
+{
+    if (isAbsolutePath(filename))
+    {
+        return isFileExistInternal(filename);
+    }
+    else
+    {
+        std::string fullpath = fullPathForFilename(filename);
+        return !fullpath.empty();
+    }
+}
+
+bool FileUtils::isAbsolutePath(std::string_view path) const
+{
+    return isAbsolutePathInternal(path);
+}
+
+bool FileUtils::isAbsolutePathInternal(std::string_view path)
+{
+    const char* raw = path.data();
+#if defined(_WIN32)
+    // see also: https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file?redirectedfrom=MSDN
+    return ((path.length() > 2 && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) &&
+             raw[1] == ':')                       // Normal absolute path
+            || tlx::starts_with(path, R"(\\?\)")  // Win32 File Namespaces for Long Path
+            || tlx::starts_with(path, R"(\\.\)")  // Win32 Device Namespaces for device
+            || (raw[0] == '/' || raw[0] == '\\')  // Current disk drive
+    );
+#else
+    return (path.length() > 0 && raw[0] == '/');
+#endif
+}
+
+bool FileUtils::isDirectoryExist(std::string_view dirPath) const
+{
+    AXASSERT(!dirPath.empty(), "Invalid path");
+
+    if (isAbsolutePath(dirPath))
+    {
+        return isDirectoryExistInternal(dirPath);
+    }
+    else
+    {
+        auto fullPath = fullPathForDirectory(dirPath);
+        return !fullPath.empty();
+    }
+}
+
+std::unique_ptr<IFileStream> FileUtils::openFileStream(std::string_view filePath, IFileStream::Mode mode) const
+{
+    FileStream fs;
+    return fs.open(filePath, mode) ? std::make_unique<FileStream>(std::move(fs)) : nullptr;
+}
+
+bool FileUtils::copyFile(std::string_view sourcePath, std::string_view destinationPath, int64_t bufferSize)
+{
+    auto srcFs = openFileStream(sourcePath, IFileStream::Mode::READ);
+    if (!srcFs)
+    {
+        AXLOGW("FileUtils::copyFile failed, can't open sourcePath: {}", sourcePath);
+        return false;
+    }
+
+    std::unique_ptr<IFileStream> destFs{nullptr};
+
+    if (isAbsolutePathInternal(destinationPath))
+    {
+        destFs = openFileStream(destinationPath, IFileStream::Mode::WRITE);
+    }
+    else
+    {
+        std::string fullpath = getWritablePath();
+        fullpath += destinationPath;
+        destFs = openFileStream(fullpath, IFileStream::Mode::WRITE);
+    }
+    if (!destFs)
+    {
+        AXLOGW("FileUtils::copyFile failed, can't open destinationPath: {}", sourcePath);
+        return false;
+    }
+
+    auto srcFileSize = srcFs->size();
+    if (srcFileSize <= 0)
+        return true;
+
+    destFs->resize(srcFileSize);
+
+    if (bufferSize <= 0)
+        bufferSize = srcFileSize;
+
+    tlx::byte_buffer buffer(bufferSize);
+
+    int64_t totalCopied = 0;
+    do
+    {
+        unsigned int toRead = static_cast<unsigned int>(std::min(bufferSize, srcFileSize - totalCopied));
+        int readBytes       = srcFs->read(buffer.data(), toRead);
+        if (readBytes <= 0)
+        {
+            AXLOGW("FileUtils::copyFile failed, read error at offset {}", totalCopied);
+            return false;
+        }
+
+        int writtenBytes = destFs->write(buffer.data(), readBytes);
+        if (writtenBytes != readBytes)
+        {
+            AXLOGW("FileUtils::copyFile failed, write error at offset {}", totalCopied);
+            return false;
+        }
+
+        totalCopied += readBytes;
+    } while (totalCopied < srcFileSize);
+
+    return true;
+}
+
+/* !!!Notes for c++fs
+ a. ios: require ios 13.0+, currently use ghc as workaround in lower ios 13.0- devices
+ b. android: require ndk-r22+
+*/
+std::vector<std::string> FileUtils::listFiles(std::string_view dirPath) const
+{
+    const auto fullPath = fullPathForDirectory(dirPath);
+    auto fsPath         = toFspath(fullPath);
+    if (!stdfs::is_directory(fsPath))
+    {
+        return {};
+    }
+    std::vector<std::string> files = {};
+    for (const auto& entry : stdfs::directory_iterator(fsPath))
+    {
+        const auto isDir = entry.is_directory();
+        if (isDir || entry.is_regular_file())
+        {
+#if (AX_TARGET_PLATFORM == AX_PLATFORM_WIN32)
+            /*
+             * Because the object memory model of std::u8string is identical to std::string
+             * so we use force cast to std::string without `memory alloc & copy`, the ASM code will be:
+             *   00F03204  lea         eax,[ebp-28h]
+             *   00F03207  lea         ecx,[edi+20h]
+             *   00F0320A  push        eax
+             *   008E320B  call        std::filesystem::path::u8string (08E1C40h)
+             *   008E3210  mov         esi,eax
+             *   008E3212  mov         byte ptr [ebp-4],6
+             */
+            auto pathU8Str = entry.path().u8string();
+            auto& pathStr  = *reinterpret_cast<std::string*>(&pathU8Str);
+            std::replace(pathStr.begin(), pathStr.end(), '\\', '/');
+#else
+            std::string pathStr = entry.path().string();
+#endif
+            if (isDir)
+                pathStr += '/';
+            files.emplace_back(std::move(pathStr));
+        }
+    }
+    return files;
+}
+
+void FileUtils::listFilesRecursively(std::string_view dirPath, std::vector<std::string>* files) const
+{
+    const auto fullPath = fullPathForDirectory(dirPath);
+    auto fsPath         = toFspath(fullPath);
+    if (!stdfs::is_directory(fsPath))
+    {
+        return;
+    }
+    for (const auto& entry : stdfs::recursive_directory_iterator(fsPath))
+    {
+        const auto isDir = entry.is_directory();
+        if (isDir || entry.is_regular_file())
+        {
+#if (AX_TARGET_PLATFORM == AX_PLATFORM_WIN32)
+            auto pathU8Str = entry.path().u8string();
+            auto& pathStr  = *reinterpret_cast<std::string*>(&pathU8Str);
+            std::replace(pathStr.begin(), pathStr.end(), '\\', '/');
+#else
+            std::string pathStr = entry.path().string();
+#endif
+            if (isDir)
+                pathStr += '/';
+            files->emplace_back(std::move(pathStr));
+        }
+    }
+}
+
+#if defined(_WIN32)
+// windows os implement should override in platform specific FileUtiles class
+bool FileUtils::isDirectoryExistInternal(std::string_view dirPath) const
+{
+    AXASSERT(false, "FileUtils not support isDirectoryExistInternal");
+    return false;
+}
+
+bool FileUtils::createDirectories(std::string_view path) const
+{
+    AXASSERT(false, "FileUtils not support createDirectories");
+    return false;
+}
+
+bool FileUtils::removeDirectory(std::string_view path) const
+{
+    AXASSERT(false, "FileUtils not support removeDirectory");
+    return false;
+}
+
+bool FileUtils::removeFile(std::string_view path) const
+{
+    AXASSERT(false, "FileUtils not support removeFile");
+    return false;
+}
+
+bool FileUtils::renameFile(std::string_view oldfullpath, std::string_view newfullpath) const
+{
+    AXASSERT(false, "FileUtils not support renameFile");
+    return false;
+}
+
+bool FileUtils::renameFile(std::string_view path, std::string_view oldname, std::string_view name) const
+{
+    AXASSERT(false, "FileUtils not support renameFile");
+    return false;
+}
+
+int64_t FileUtils::getFileSize(std::string_view filepath) const
+{
+    AXASSERT(false, "getFileSize should be override by platform FileUtils");
+    return 0;
+}
+
+#else
+// default implements for unix like os
+#    include <sys/types.h>
+#    include <errno.h>
+#    include <dirent.h>
+
+// android doesn't have ftw.h
+#    if (AX_TARGET_PLATFORM != AX_PLATFORM_ANDROID)
+#        include <ftw.h>
+#    endif
+
+bool FileUtils::isDirectoryExistInternal(std::string_view dirPath) const
+{
+    struct stat st;
+    if (stat(dirPath.data(), &st) == 0)
+    {
+        return S_ISDIR(st.st_mode);
+    }
+    return false;
+}
+
+bool FileUtils::createDirectories(std::string_view path) const
+{
+    AXASSERT(!path.empty(), "Invalid path");
+
+    if (isDirectoryExist(path))
+        return true;
+
+    bool fail{false};
+    std::string mpath{path};
+    tlx::split_path(&mpath.front(), [](char* ptr) { return *ptr != '\0'; }, [&fail](const char* subpath) {
+        struct stat st;
+        if (stat(subpath, &st) != 0)
+        {
+            int ret = mkdir(subpath, S_IRWXU | S_IRWXG | S_IRWXO);
+            if (ret != 0 && (errno != EEXIST))
+                fail = true;
+        }
+        else
+            fail = !S_ISDIR(st.st_mode);
+
+        return fail;
+    });
+
+    return !fail;
+}
+
+namespace
+{
+#    if (AX_TARGET_PLATFORM != AX_PLATFORM_ANDROID)
+int unlink_cb(const char* fpath, const struct stat* sb, int typeflag, struct FTW* ftwbuf)
+{
+    int rv = remove(fpath);
+
+    if (rv)
+        perror(fpath);
+
+    return rv;
+}
+#    endif
+}  // namespace
+
+bool FileUtils::removeDirectory(std::string_view path) const
+{
+#    if (AX_TARGET_PLATFORM != AX_PLATFORM_ANDROID) && !defined(AX_TARGET_OS_TVOS)
+    return nftw(path.data(), unlink_cb, 64, FTW_DEPTH | FTW_PHYS) != -1;
+#    else
+    std::error_code ec;
+    auto n = stdfs::remove_all(path, ec);
+    return !ec && n > 0;
+#    endif
+}
+
+bool FileUtils::removeFile(std::string_view path) const
+{
+    if (remove(path.data()))
+    {
+        return false;
+    }
+    else
+    {
+        return true;
+    }
+}
+
+bool FileUtils::renameFile(std::string_view oldfullpath, std::string_view newfullpath) const
+{
+    AXASSERT(!oldfullpath.empty(), "Invalid path");
+    AXASSERT(!newfullpath.empty(), "Invalid path");
+
+    int errorCode = rename(oldfullpath.data(), newfullpath.data());
+
+    if (0 != errorCode)
+    {
+        AXLOGE("Fail to rename file {} to {} !Error code is {}", oldfullpath, newfullpath, errorCode);
+        return false;
+    }
+    return true;
+}
+
+bool FileUtils::renameFile(std::string_view path, std::string_view oldname, std::string_view name) const
+{
+    AXASSERT(!path.empty(), "Invalid path");
+    std::string oldPath{path};
+    oldPath += oldname;
+    std::string newPath{path};
+    newPath += name;
+
+    return this->renameFile(oldPath, newPath);
+}
+
+int64_t FileUtils::getFileSize(std::string_view filepath) const
+{
+    AXASSERT(!filepath.empty(), "Invalid path");
+
+    std::string_view path;
+    std::string fullpath;
+    if (!isAbsolutePath(filepath))
+    {
+        fullpath = fullPathForFilename(filepath);
+        if (fullpath.empty())
+            return -1;
+        path = fullpath;
+    }
+    else
+        path = filepath;
+
+    struct stat info;
+    // Get data associated with "crt_stat.c":
+    int result = ::stat(path.data(), &info);
+
+    // Check if statistics are valid:
+    if (result != 0)
+    {
+        // Failed
+        return -1;
+    }
+    else
+    {
+        return info.st_size;
+    }
+}
+
+#endif
+
+//////////////////////////////////////////////////////////////////////////
+// Notification support when getFileData from invalid file path.
+//////////////////////////////////////////////////////////////////////////
+static bool s_popupNotify = true;
+
+void FileUtils::setPopupNotify(bool notify)
+{
+    s_popupNotify = notify;
+}
+
+bool FileUtils::isPopupNotify() const
+{
+    return s_popupNotify;
+}
+
+std::string FileUtils::getPathExtension(std::string_view filePath)
+{
+    std::string fileExtension;
+    size_t pos = filePath.find_last_of('.');
+    if (pos != std::string::npos)
+    {
+        fileExtension = filePath.substr(pos, filePath.length());
+        std::transform(fileExtension.begin(), fileExtension.end(), fileExtension.begin(), ::tolower);
+    }
+
+    return fileExtension;
+}
+
+std::string FileUtils::getPathBaseName(std::string_view filePath)
+{
+    size_t pos = filePath.find_last_of("/\\");
+    if (pos != std::string::npos)
+        return std::string{filePath.substr(pos + 1)};
+
+    return std::string{filePath};
+}
+
+std::string FileUtils::getPathBaseNameNoExtension(std::string_view filePath)
+{
+    size_t pos = filePath.find_last_of("/\\");
+    size_t dot = filePath.find_last_of('.');
+    if (pos != std::string::npos)
+        return std::string{filePath.substr(pos + 1, dot != std::string_view::npos ? dot - (pos + 1) : dot)};
+
+    return std::string{filePath.substr(0, dot)};
+}
+
+std::string FileUtils::getPathDirName(std::string_view filePath)
+{
+    auto pos = filePath.find_last_of("/\\");
+    if (pos != std::string_view::npos)
+        return std::string{filePath.substr(0, pos)};
+    return std::string{filePath};
+}
+
+void FileUtils::valueMapCompact(ValueMap& /*valueMap*/) const {}
+
+void FileUtils::valueVectorCompact(ValueVector& /*valueVector*/) const {}
+
+}  // namespace ax

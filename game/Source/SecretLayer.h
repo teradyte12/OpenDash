@@ -22,7 +22,7 @@ public:
 	// inlined in OptionsLayer::onSecretVault (0x4cbd30)
 	static SecretLayer* create();
 	static ax::Scene* scene();
-	bool init() override;   // 0x572490
+	OD_HOOKABLE bool init() override;   // 0x572490
 
 	// GameManager::reportAchievementWithID(id, 100, false) (0x2790e0): below 100% -> completedAchievement (0x278140: the
 	// achievement's unlock goes into the unlock dict) and AchievementManager::reportAchievementWithID (0x3cff0: the
@@ -53,4 +53,8 @@ private:
 	std::vector<int> _messageThreads;          // +0x1d8 m_messageThreads (CCDictionary of tagged nodes; its keys in order)
 	int _threadTag = -1;                       // +0x1e0 m_threadTag
 	bool _keypadEnabled = false;               // setKeypadEnabled
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SecretLayer.inc>
+#endif
 };

@@ -180,9 +180,13 @@ public:
     /** Gets the top(next) scene which will going to running state. */
     Scene* getNextScene() { return _nextScene; }
 
-    // OpenDash: GD's CCDirector::willSwitchToScene (gd-ida-decomp.cpp:801261) -> AppDelegate::willSwitchToScene :76886; called
+    // OpenDash: GD's CCDirector::willSwitchToScene (:801261) -> AppDelegate::willSwitchToScene :76886; called
     // with the scene about to show by replaceScene / pushScene (:801313, :801424), hideOutShowIn (:825488), MoveInL::onEnter (:828549).
     static void (*s_odWillSwitchToScene)(Scene* scene);
+#ifdef OD_GEODE_HOST
+    // GD's CCEGLView::swapBuffers point of drawScene: after the scene and the notification node, before rendering
+    static void (*s_odBeforeRender)(Renderer* renderer);
+#endif
     static void willSwitchToScene(Scene* scene)
     {
         if (s_odWillSwitchToScene && scene)
@@ -403,7 +407,12 @@ public:
     /** Draw the scene.
      * This method is called every frame. Don't call it manually.
      */
-    void drawScene();   // (OpenDash: GD's CCDirector::drawScene)
+    AX_OD_HOOKABLE void drawScene();   // (OpenDash: GD's CCDirector::drawScene: records the frame)
+    /** OpenDash: renders and presents the frame drawScene recorded (a no-op when it recorded none). Called after
+     * drawScene returns, so what a drawScene hook adds after the original call lands in the same frame. */
+    void odEndScene();
+    /** OpenDash: drawScene recorded a frame that odEndScene has not rendered yet (code running after drawScene) */
+    bool odSceneRecorded() const { return _odSceneRecorded; }
     /** OpenDash render thread: wait for the frame job in flight and finish it (main thread; a no-op without one) */
     void odJoinRenderJob();
     /** OpenDash render thread: a render() mid-visit while a deep job runs - the job finished, the frame begun here */
@@ -657,7 +666,7 @@ protected:
 #endif
 
     /** calculates delta time since last time it was called */
-    void calculateDeltaTime();
+    AX_OD_HOOKABLE void calculateDeltaTime();   // (OpenDash: GD's CCDirector::calculateDeltaTime, 0xc1840)
 
     // textureCache creation or release
     void initTextureCache();
@@ -701,6 +710,12 @@ protected:
     /* delta time since last tick to main loop */
     float _deltaTime              = 1e-6f;
     bool _deltaTimePassedByCaller = false;
+#ifdef OD_GEODE_HOST
+    // CCDirector::m_actualDeltaTime (0xc1840): the frame's delta before Smooth Fix
+    float _odActualDeltaTime = 0.f;
+    // CCDirector::m_pProjectionDelegate: setProjection(custom) calls its updateProjection
+    DirectorDelegate* _odProjectionDelegate = nullptr;
+#endif
 
     /* The _renderView, where everything is rendered, RenderViewCore is a abstract class,axmol provide RenderView
      which inherit from it as default renderer context,you can have your own by inherit from it*/
@@ -725,6 +740,8 @@ protected:
     /** Whether or not the Director is paused */
     bool _paused = false;
     bool _latencyWaited = false;   // OpenDash: waitFrameLatency done for the coming frame
+    bool _odSceneRecorded = false;  // OpenDash: drawScene recorded a frame for odEndScene
+    bool _odSceneDefer    = false;  // OpenDash: that frame goes to a render-thread job
 
     /* How many frames were called since the director started */
     unsigned int _totalFrames = 0;
@@ -802,6 +819,10 @@ protected:
 
     friend void ::_axmolPerformFrameBoundaryTasks();
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Director.inc>
+#endif
 };
 
 // end of base group

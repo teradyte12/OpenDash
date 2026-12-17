@@ -75,10 +75,10 @@ GarageLayer* GarageLayer::create()
 	return nullptr;
 }
 
-// GJGarageLayer::init (gd-ida-decomp.cpp:335859-336651; PC 0x273050, same constants)
+// GJGarageLayer::init (:335859-336651; PC 0x273050, same constants)
 bool GarageLayer::init()
 {
-	if (!ax::Node::init())
+	if (!ax::Layer::init())
 		return false;
 
 	auto gm = GameManager::getInstance();
@@ -90,7 +90,7 @@ bool GarageLayer::init()
 	const float lineY = win.y * 0.5f + 50.f;
 
 	// GJ_gradientBG: anchor (0,0), z -2, (W+10)/w x (H+10)/h at (-5,-5), colour (150,150,150)
-	auto bg = Sprite::create("GJ_gradientBG.png");
+	auto bg = Sprite::create(GameToolbox::getTextureString("GJ_gradientBG.png"));
 	bg->setAnchorPoint(Vec2(0.f, 0.f));
 	addChild(bg, -2);
 	bg->setScaleX((win.x + 10.f) / bg->getContentSize().width);
@@ -190,7 +190,8 @@ bool GarageLayer::init()
 	// shop rope: the move animation (0, -15), 0.3 s both ways, at (W/2 - 135, H - 25)
 	auto shopItem = OnlineUI::item("shopRope_001.png", [this](Node*) { onShop(); });
 	shopItem->setDestination(Vec2(0.f, -15.f));
-	shopItem->m_fAnimDuration = 0.3f;
+	shopItem->m_fAnimDuration = 0.3f;        // m_duration
+	shopItem->_unselectedDuration = 0.3f;    // m_unselectedDuration
 	menu->addChild(shopItem);
 	shopItem->setPosition(menu->convertToNodeSpace(Vec2(win.x * 0.5f - 135.f, win.y - 25.f)));
 
@@ -452,7 +453,8 @@ std::vector<MenuItemSpriteExtra*> GarageLayer::getItems(int count, int page, int
 			continue;
 		const float scale = GJItemIcon::scaleForType(unlockType);
 		icon->setScale(scale);
-		auto item = MenuItemSpriteExtra::create(icon, [this, type](Node* n) { onSelect(static_cast<MenuItemSpriteExtra*>(n), type); });
+		auto item = MenuItemSpriteExtra::create(icon, [this](Node* n) { onSelect(n); });
+		item->_iconType = type;
 		item->setContentSize(squareSize);
 		icon->setPosition(squareSize.width * 0.5f, squareSize.height * 0.5f);
 		item->setTag(id);
@@ -606,11 +608,13 @@ void GarageLayer::setupSpecialPage()
 }
 
 // GJGarageLayer::onSelect (:332429-332670; PC 0x277170)
-void GarageLayer::onSelect(MenuItemSpriteExtra* item, int type)
+void GarageLayer::onSelect(ax::Object* sender)
 {
+	auto item = static_cast<MenuItemSpriteExtra*>(sender);
 	const int id = item->getTag();
-	// GD (0x37fb60): a locked icon opens showUnlockPopup instead; OpenDash keeps it selectable (kLockedSelectable)
-	if (!isIconUnlocked(id, type) && !kLockedSelectable)
+	const int type = item->_iconType;
+	// (0x37fb60) a locked icon opens showUnlockPopup instead
+	if (!isIconUnlocked(id, type))
 	{
 		showUnlockPopup(id, iconTypeToUnlockType(type));
 		return;

@@ -197,7 +197,7 @@ namespace SamplingProfiler
 }
 #elif defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)   // (glibc backtrace + x86-64 REG_RIP: not on Android)
 // Linux: a worker sends SIGPROF to the main thread every 250 us; the handler stores its glibc backtrace in a preallocated buffer.
-// dump() writes <file>.raw, one stack per line: executable frames "+<offset>" (tools/linux_prof.py), others "?<address>".
+// dump() writes <file>.raw, one stack per line: executable frames "+<offset>", others "?<address>".
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -229,7 +229,7 @@ namespace SamplingProfiler
 	inline State& st() { static State s; return s; }
 	inline const char* path() { static const char* p = odGetenv("OPENDASH_PROFILE"); return p; }
 	inline void setPaused(bool p) { st().paused = p; }
-	// (each sample is tagged with this: the director's frame number, PlayLayer::updateGame - tools/linux_prof.py --frames)
+	// (each sample is tagged with this: the director's frame number, PlayLayer::updateGame)
 	inline std::atomic<uint64_t> g_frame{0};
 	constexpr uint64_t kFrameTag = 0xF000000000000000ull;
 	// (the unwinder can fault in a library without unwind tables at that pc - RADV: the sample is dropped, via this jump)
@@ -336,7 +336,7 @@ namespace SamplingProfiler
 			fclose(r);
 		}
 		s.used = 0;
-		// (the libraries' load addresses: tools/linux_prof.py resolves the "?<address>" frames with them)
+		// (the libraries' load addresses, to resolve the "?<address>" frames)
 		if (FILE* in = fopen("/proc/self/maps", "r"))
 		{
 			if (FILE* out = fopen((std::string(path()) + ".maps").c_str(), "w"))

@@ -1,4 +1,11 @@
+#include <set>
+#include "LocalLevelManager.h"
+#include "GJGameLevel.h"
+#include "GameLevelManager.h"
 #include "MusicDownloadManager.h"
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/CCDictionary.hpp"   // GD's CCDictionary (m_songObjects)
+#endif
 
 #include <chrono>
 #include <algorithm>
@@ -20,9 +27,6 @@
 #include "GameToolbox/savefile.h"
 #include "axmol/base/Director.h"
 #include "external/json.hpp"
-#include "jukebox/JBEvents.h"
-#include "jukebox/JBSettings.h"
-#include "jukebox/NongManager.h"
 
 // Splits "k~|~v~|~k~|~v" (SongInfoObject keys come as alternating key/value tokens).
 static std::map<std::string, std::string> splitKV(std::string_view s, std::string_view sep)
@@ -162,11 +166,21 @@ MusicDownloadManager* MusicDownloadManager::getInstance()
 	if (!inst)
 	{
 		inst = new MusicDownloadManager();
+		inst->init();
 		inst->loadSongInfos();
 		ax::network::DownloaderHints hints{4, 120, ".tmp"};   // CCHttpRequest timeout 120 (:395880)
 		inst->_downloader = std::make_unique<ax::network::Downloader>(hints);
 		inst->_downloader->onTaskProgress = [](const ax::network::DownloadTask& t) {
-			if (t.identifier.rfind("sfx", 0) == 0 || t.identifier.rfind("news_", 0) == 0) return;   // (no song progress)
+			if (t.identifier.rfind("sfx", 0) == 0)
+			{
+				// the "sfx_<id>" download's percent (CustomSFXWidget::updateDownloadProgress polls it)
+				auto self = MusicDownloadManager::getInstance();
+				const int sfxID = GameToolbox::stoi(t.identifier.substr(3));
+				if (self->_sfxProgress.contains(sfxID) && t.progressInfo.totalBytesExpected > 0)
+					self->_sfxProgress[sfxID] = (int)(100.0 * (double)t.progressInfo.totalBytesReceived / (double)t.progressInfo.totalBytesExpected);
+				return;
+			}
+			if (t.identifier.rfind("news_", 0) == 0) return;   // (no song progress)
 			auto self = MusicDownloadManager::getInstance();
 			int id = GameToolbox::stoi(t.identifier);
 			float p = t.progressInfo.totalBytesExpected > 0
@@ -191,6 +205,7 @@ MusicDownloadManager* MusicDownloadManager::getInstance()
 				GameToolbox::netLog(fmt::format("SFX OK {}", t.storagePath));
 				const int sfxID = GameToolbox::stoi(t.identifier.substr(3));
 				auto self = MusicDownloadManager::getInstance();
+				self->_sfxProgress.erase(sfxID);
 				for (auto& [_, l] : std::map<void*, Listener>(self->_listeners))
 					if (l.sfxFinished) l.sfxFinished(sfxID);
 				return;
@@ -222,6 +237,7 @@ MusicDownloadManager* MusicDownloadManager::getInstance()
 				const int sfxID = GameToolbox::stoi(t.identifier.substr(3));
 				auto self = MusicDownloadManager::getInstance();
 				self->_sfxRequested.erase(sfxID);
+				self->_sfxProgress.erase(sfxID);
 				for (auto& [_, l] : std::map<void*, Listener>(self->_listeners))
 					if (l.sfxFailed) l.sfxFailed(sfxID);
 				return;
@@ -253,7 +269,24 @@ void MusicDownloadManager::storeSongInfo(const SongInfo& info)
 	if (it != _songs.end() && it->second.fromSongInfo && !info.fromSongInfo)
 		return;
 	_songs[info.songID] = info;
+	geodeSongsSync();
 	saveSongInfosSoon();
+}
+
+void MusicDownloadManager::geodeSongsSync(bool create)
+{
+#ifdef OD_GEODE_HOST
+	if (!create && !_gdSongObjects.array)
+		return;
+	std::vector<std::pair<std::string, ax::Object*>> game;
+	for (const auto& [id, info] : _songs)
+	{
+		auto copy = new SongInfo(info);
+		copy->autorelease();
+		game.emplace_back(std::to_string(id), copy);
+	}
+	gdMirrorDict<cocos2d::CCDictionary>(_gdSongObjects, game);
+#endif
 }
 
 // real GD's save folder, read only (its downloaded songs and effects): next to OpenDash's on Windows, in Steam's Proton
@@ -307,6 +340,7 @@ void MusicDownloadManager::loadSongInfos()
 		s.artistLinks = e.value("artistLinks", std::string());
 		_songs[s.songID] = s;
 	}
+	geodeSongsSync();
 }
 
 // several songs arrive at once (a page of levels): one write on the next frame
@@ -339,17 +373,7 @@ const SongInfo* MusicDownloadManager::getSongInfoObject(int songID) const
 		if (it == _library.end())
 			return nullptr;
 	}
-	SongInfo& shown = _displaySongs[songID];
-	shown = it->second;
-	// JBMusicDownloadManager::getSongInfoObject
-	if (!_overrideSongInfo)
-		if (auto nongs = jukebox::NongManager::get().getNongs(songID))
-		{
-			jukebox::Song* active = nongs.value()->active();
-			shown.songName = active->metadata()->name;
-			shown.artistName = active->metadata()->artist;
-		}
-	return &shown;
+	return &it->second;
 }
 
 float MusicDownloadManager::getDownloadProgress(int songID) const
@@ -410,18 +434,9 @@ void MusicDownloadManager::getSongInfo(int songID, bool force)
 				SongInfo info = SongInfo::parse(*str);
 				info.fromSongInfo = true;
 				if (info.songID == 0) info.songID = songID;
-				// JBMusicDownloadManager::onGetSongInfoCompleted: listeners see the server's names, then the GetSongInfo event
-				self->_overrideSongInfo = true;
 				self->storeSongInfo(info);
 				for (auto& [_, l] : std::map<void*, Listener>(self->_listeners))
 					if (l.infoLoaded) l.infoLoaded(info);
-				const SongInfo* obj = self->getSongInfoObject(info.songID);
-				self->_overrideSongInfo = false;
-				if (obj)
-				{
-					const SongInfo copy = *obj;
-					jukebox::event::GetSongInfo::send(copy.songID, copy.songName, copy.artistName);
-				}
 				return;
 			}
 			for (auto& [_, l] : std::map<void*, Listener>(self->_listeners))
@@ -436,18 +451,6 @@ std::string MusicDownloadManager::pathForSong(int songID) const
 
 std::string MusicDownloadManager::existingSongPath(int songID) const
 {
-	// JBMusicDownloadManager::pathForSong: the active NONG's file when it exists (m_currentlyPreparingNong offset applies)
-	auto& nongManager = jukebox::NongManager::get();
-	nongManager.m_currentlyPreparingNong = std::nullopt;
-	if (auto nongs = nongManager.getNongs(songID); nongs && !nongs.value()->isDefaultActive())
-	{
-		jukebox::Song* active = nongs.value()->active();
-		if (active->path() && jukebox::pathExists(active->path().value()))
-		{
-			nongManager.m_currentlyPreparingNong = nongs.value();
-			return jukebox::pathToString(active->path().value());
-		}
-	}
 	if (songID <= 0)
 		return "";
 	auto fu = ax::FileUtils::getInstance();
@@ -588,6 +591,7 @@ void MusicDownloadManager::requestCustomContentURL()
 				return;
 			}
 			self->musicActionFailed(2);
+			for (int id : pendingSFX) self->_sfxProgress.erase(id);
 			for (int id : pending)
 				for (auto& [_, l] : std::map<void*, Listener>(self->_listeners))
 					if (l.downloadFailed) l.downloadFailed(id, 0);
@@ -599,6 +603,7 @@ void MusicDownloadManager::downloadSFX(int sfxID)
 	if (sfxID <= 0 || !existingSFXPath(sfxID).empty() || _sfxRequested.contains(sfxID))
 		return;
 	_sfxRequested.insert(sfxID);
+	_sfxProgress[sfxID] = 0;
 	if (_customContentURL.empty())
 	{
 		_pendingSFX.insert(sfxID);
@@ -833,4 +838,24 @@ void MusicDownloadManager::downloadNewsImage(const std::string& file)
 	GameToolbox::netLog(fmt::format("NEWS IMAGE GET {}", file));
 	_downloader->createDownloadFileTask(GameToolbox::webUrl(generateCustomContentURL("/news/" + file)), pathForNewsImage(file), key,
 										"", false, ca);
+}
+
+// the stored info of every song that is not downloaded and that no saved online level with its data, nor any created
+// level, uses
+void MusicDownloadManager::clearUnusedSongs()
+{
+	std::set<int> used;
+	for (const auto& [id, level] : GameLevelManager::getInstance()->savedLevelMap())
+		if (!level->_levelString.empty() && level->_songID > 0)
+			used.insert(level->_songID);
+	for (GJGameLevel* level : LocalLevelManager::sharedState()->localLevels())
+		if (level->_songID > 0)
+			used.insert(level->_songID);
+	const size_t before = _songs.size();
+	std::erase_if(_songs, [&](const auto& entry) { return !isSongDownloaded(entry.first) && !used.contains(entry.first); });
+	if (_songs.size() != before)
+	{
+		geodeSongsSync();
+		saveSongInfosSoon();
+	}
 }

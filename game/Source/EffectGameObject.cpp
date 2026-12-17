@@ -90,7 +90,7 @@ void EffectGameObject::triggerBody(float)
 		this->_wasTriggerActivated = true;
 
 	auto id = getID();
-	VisualCapture::activityTrigger(this);   // OPENDASH_ACTIVITY (tools/activity_compare.py)
+	VisualCapture::activityTrigger(this);   // OPENDASH_ACTIVITY trigger log
 
 	// Touch trigger (1595): firing only REGISTERS a TouchToggleAction (runTouchTriggerCommand :485725); the group is
 	// toggled later by the player's button (BaseGameLayer::playerButton).
@@ -113,7 +113,7 @@ void EffectGameObject::triggerBody(float)
 		return;
 	}
 
-	// EffectGameObject::customObjectSetup (IDA :299833-299847): the BG / Ground / Obj / G2 colour triggers can never blend and
+	// EffectGameObject::customObjectSetup (:299833-299847): the BG / Ground / Obj / G2 colour triggers can never blend and
 	// always set opacity 1 - whatever keys 17/35 say
 	if (id == 29 || id == 30 || id == 105 || id == 900)
 	{
@@ -121,7 +121,7 @@ void EffectGameObject::triggerBody(float)
 		_opacity = 1.f;
 	}
 
-	// Legacy (pre-2.0) color/tint triggers imply their target channel from the object id (gdclone color.rs remap)
+	// Legacy (pre-2.0) color/tint triggers imply their target channel from the object id
 	if (id == 29)
 		_targetColorId = 1000; // BG
 	else if (id == 30)
@@ -170,51 +170,17 @@ void EffectGameObject::triggerBody(float)
 	case 899:
 	case 900:   // G2 colour trigger (channel 1009)
 	case 915: {   // 915 = the generic Colour trigger (EffectGameObject::triggerObject :315200 -> LABEL_130)
+		// EffectGameObject::triggerObject (2.2091 0x647bf0) -> GJBaseGameLayer::updateColor with the trigger's colour (by
+		// reference), duration, channel, blending, opacity, HSV, copy id, copy opacity (key 60), unique id and control id
 		auto runColor = [&](int channelId, float toOpacity, bool toBlending) {
 			// a copy colour: the trigger's colour is the source's as it is now, with the trigger's HSV (the action then
 			// follows the live source); only then does the channel apply an HSV
-			const bool copies = _copiedColorId > -1;
-			if (copies) _color = copiedChannelColor(_copiedColorId);
-			auto& targetChan = _bgl->_colorChannels.at(channelId);
-			targetChan._applyHsv = copies;
-
-			// Channel exclusivity: stop any color action already animating this channel before starting a new one
-			if (targetChan._colorAction)
-			{
-				_bgl->stopEffectAction(targetChan._colorAction);
-				targetChan._colorAction = nullptr;
-			}
-	
-			// keys 15/16: the colour is player colour 1/2 as it is now - a snapshot, not a copy (IDA :186648)
+			if (_copiedColorId > -1) _color = copiedChannelColor(_copiedColorId);
+			// keys 15/16: the colour is player colour 1/2 as it is now - a snapshot, not a copy (:186648)
 			if (_usePlayerCol && _bgl->_player1)
 				_color = _usePlayerCol == 1 ? _bgl->_player1->getMainColor() : _bgl->_player1->getSecondaryColor();
-			// GD's new ColorAction replaces the channel's action at creation, copy id included (+116): a plain colour trigger cuts a copy link.
-			// It fades from what the channel shows without pulses: the inherited colour of a copying channel, else its base.
-			const Color32 fromCol = (targetChan._copyingColorID > 0 && targetChan._activeValid) ? targetChan._inheritedColor
-																							  : targetChan._color;
-			if (_copiedColorId <= -1)
-			{
-				targetChan._copyingColorID = -1;
-				targetChan._copyOpacity = false;
-				targetChan._copyFadeDur = 0.f;
-			}
-			else
-			{
-				// GJBaseGameLayer::updateColor (2.2081 0x223970) links the copy (+0x78) at FIRE; the inherited-colour
-				// pass then fades from what the channel showed toward the live source, HSV after the lerp
-				targetChan._copyingColorID = _copiedColorId;
-				targetChan._hsvModifier = _hsv;
-				targetChan._applyHsv = true;
-				targetChan._copyFadeFrom = fromCol;
-				targetChan._copyFadeDur = _duration;
-				targetChan._copyFadeElapsed = 0.f;
-			}
-			auto colorAct = ColorAction::create(
-				_duration, &targetChan, fromCol, _color,
-				targetChan._opacity, toOpacity * 255.0f, _copiedColorId, &_hsv);
-			targetChan._colorAction = colorAct;
-			_bgl->runEffectAction(colorAct);
-			targetChan._blending = toBlending;
+			_bgl->updateColor(_color, _duration, channelId, toBlending, toOpacity, reinterpret_cast<ax::gd::ccHSVValue&>(_hsv),
+							  _copiedColorId, pB(60), this, _uniqueID + 1, pI(534));
 		};
 		runColor(this->_targetColorId, this->_opacity, this->_blending);
 		// a BG trigger with "Tint Ground" (key 14, +1296) runs the same colour on the ground (1001),
@@ -301,7 +267,7 @@ void EffectGameObject::triggerBody(float)
 		}
 		break;
 	}
-	case 1346:  // Rotate trigger (gdclone rotate.rs / trigger.rs:740-768) - GJBaseGameLayer::triggerRotateCommand
+	case 1346:  // Rotate trigger - GJBaseGameLayer::triggerRotateCommand
 	{           // (:443854)
 		// Target Mode (100) / Direction Mode (394) replace the authored 68/69 angle with an aimed one; with Dynamic Mode (397) AND a real
 		// duration NO command is created: the angle is recomputed and applied every tick (addDynamicRotate / processDynamicRotates).
@@ -333,7 +299,7 @@ void EffectGameObject::triggerBody(float)
 				else o->triggerAnimation();   // vtable+752: EnhancedGameObject::triggerAnimation
 			}
 		break;
-	case 1347:  // Follow trigger (gdclone follow.rs / trigger.rs:770-790)
+	case 1347:  // Follow trigger
 		_bgl->runFollowCommand(_duration, _targetGroupId, _centerGroupID, _followXMod, _followYMod);
 		_bgl->tagLastCommandOwner(_groups);
 		break;
@@ -344,7 +310,7 @@ void EffectGameObject::triggerBody(float)
 		if (_duration > 0.f && _shakeStrength > 0.f)
 			if (auto pl = PlayLayer::getInstance()) pl->shakeCamera(_duration, _shakeStrength, _shakeInterval);
 		break;
-	case 1616:  // Stop trigger (gdclone stop.rs): kill in-flight move/rotate/follow on the group
+	case 1616:  // Stop trigger: kill in-flight move/rotate/follow on the group
 		// Event Links (TriggerControlGameObject::triggerObject 2.2081 0x4c3320 / 2.2091): by control id (key 535, +0x69c) every listener with it,
 		// else (controlTriggersInGroup 2.2091 0x325e5c) each 3604 in the group's listeners; Stop erases them, Pause / Resume flag them.
 		if (pB(535))
@@ -491,7 +457,7 @@ EffectGameObject* EffectGameObject::create(std::string_view frame)
 }
 
 // ============================================ GD 2.2 triggers ============================================
-// Keys from IDA's customObjectSetup per class; runtime from EffectGameObject::triggerObject / GJBaseGameLayer / GJEffectManager.
+// Keys from customObjectSetup per class; runtime from EffectGameObject::triggerObject / GJBaseGameLayer / GJEffectManager.
 
 void EffectGameObject::setProp(int key, std::string_view v)
 {
@@ -592,25 +558,17 @@ bool EffectGameObject::activate22(int id)
 	switch (id)
 	{
 	// ---------------------------------------------------------------- music / sfx (SongTriggerGameObject)
-	case 1934:   // Song: activateSongTrigger (:446501) - key 392 song id, 406 volume, 408 start ms,
-	{            // 410 end ms, 409 fade in ms, 411 fade out ms, 399 keep the running song, 400 queue
-		if (!pl) return true;
-		pl->songTrigger(this);
+	case 1934:   // Song / Song Edit / SFX / SFX Edit: EffectGameObject::triggerObject 0x647bf0
+		if (pl) pl->activateSongTrigger(this);
 		return true;
-	}
-	case 3605:   // Song Edit: activateSongEditTrigger (:447107) -> applySFXEditTrigger(music channel)
-		if (pl)
-		{
-			// applySFXEditTrigger: 417/414 stop the channel, 418 sets the volume (406), the rest leaves it alone
-			pl->songEditTrigger(this);
-			// key 51 (> 0) is GD's proximity volume group - not modelled
-		}
+	case 3605:
+		if (pl) pl->activateSongEditTrigger(this);
 		return true;
-	case 3602:   // SFX: activateSFXTrigger - key 392 sound id (0 = none), 406 volume
-		if (pl) pl->playSFX(this);
+	case 3602:
+		if (pl) pl->activateSFXTrigger(this);
 		return true;
-	case 3603:   // SFX Edit: activateSFXEditTrigger (0x241e50) - the channels of group 457's SFX triggers / 455 / 416
-		if (pl) pl->sfxEditTrigger(this);
+	case 3603:
+		if (pl) pl->activateSFXEditTrigger(this);
 		return true;
 	case 2999:   // MG offset: updateMGOffsetY(29 offset, 10 duration, 30/85 easing) (:449303) - tween 20
 		if (pl)
@@ -807,7 +765,7 @@ bool EffectGameObject::activate22(int id)
 		}
 		return true;
 	}
-	case 1817:   // Pickup: addPickupTrigger (:459042; modes 1/2 use the float multiplier key 449, asm-confirmed)
+	case 1817:   // Pickup: addPickupTrigger (:459042; modes 1/2 use the float multiplier key 449)
 	{
 		const int item = std::clamp(_itemID, 0, 9999);
 		const int count = bgl->itemCount(item);
@@ -1005,7 +963,7 @@ bool EffectGameObject::activate22(int id)
 		// 573 / 574 (2.2091 GameOptionsTrigger::customObjectSetup 0x88fab4: 573 -> +0x754, 574 float clamped +-1e9 -> +0x758):
 		// the respawn time, 1 -> clamp(574, 1, 10), -1 -> 0 (processOptionsTrigger 0x9a83d8)
 		opt(573, [&](bool on) { bgl->_respawnTime = on ? std::clamp(std::clamp(pF(574), -1e9f, 1e9f), 1.f, 10.f) : 0.f; });
-		// 593 (+1688, IDA processOptionsTrigger): both players' +2072 (updateMove's boost-slide brake, = kA45 ^ 1 at reset)
+		// 593 (+1688, processOptionsTrigger): both players' +2072 (updateMove's boost-slide brake, = kA45 ^ 1 at reset)
 		opt(593, [&](bool on) {
 			if (bgl->_player1) bgl->_player1->_decreaseBoostSlide = on;
 			if (bgl->_player2) bgl->_player2->_decreaseBoostSlide = on;
@@ -1018,14 +976,16 @@ bool EffectGameObject::activate22(int id)
 			if (bgl->_player1) bgl->_player1->updateStreakBlend(on);
 			if (bgl->_player2) bgl->_player2->updateStreakBlend(on);
 		});
-		// NOT modelled yet (each needs a GD field OpenDash does not have): 575 -> layer +1038 (2.2091 +0x4be), 576 -> layer
-		// +1044 (+0x4c4)
+		// 575 / 576 (2.2091 processOptionsTrigger 0x32bb2a / 0x32bb40): the layer's +0x516 audio on death, +0x51c no death sfx
+		if (pl) opt(575, [&](bool on) { pl->_ags.audioOnDeath = on; });
+		if (pl) opt(576, [&](bool on) { pl->_ags.noDeathSFX = on; });
 		return true;
 	}
 	case 3600:   // End trigger: spawns 51 and ends the level at group 71's main object (or the trigger)
 		// EndTriggerGameObject::triggerObject (2.2091 0x65dc20) calls vtable +0x468 = activatePlatformerEndTrigger (0x50abd0) in EVERY level,
 		// classic too (never the end-portal's playEndAnimationToPos). Nothing once player 1 is dead or the end started (+0x3670).
-		if (pl)
+		// (LevelEditorLayer keeps GJBaseGameLayer's empty activatePlatformerEndTrigger: nothing happens in the editor)
+		if (pl && !pl->isEditor())
 		{
 			if (!pl->canActivatePlatformerEnd()) return true;
 			spawn(_targetGroupId);

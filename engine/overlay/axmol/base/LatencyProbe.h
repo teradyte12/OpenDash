@@ -1,5 +1,5 @@
 #pragma once
-// OpenDash input-latency probe (OPENDASH_LATLOG=<file>, tools/latency_test.py): one shared event list, written by dump(), in
+// OpenDash input-latency probe (OPENDASH_LATLOG=<file>): one shared event list, written by dump(), in
 // steady_clock seconds. Records: F frame start, W wait done, P present, D on screen, I press injected, C key, A physics step.
 #include <atomic>
 #include <chrono>

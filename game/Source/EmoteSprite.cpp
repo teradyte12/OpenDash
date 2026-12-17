@@ -1,4 +1,4 @@
-// GD 2.209 emote table + EmoteSprite (see EmoteSprite.h); rows generated verbatim from the exe (EmoteTable.inc).
+// GD 2.209 emote table + EmoteSprite (see EmoteSprite.h); rows in EmoteTable.inc.
 #include "EmoteSprite.h"
 
 #include <cstdio>

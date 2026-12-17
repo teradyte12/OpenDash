@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "GDArrayRef.h"
 #include "axmol/base/Object.h"
 #include "axmol/base/Vector.h"
 
@@ -22,6 +23,10 @@ public:
 	static GJRewardObject* create(int type, int total, int itemID);
 	// GJRewardObject::createItemUnlock (0x2f89b0): type 9, total 1
 	static GJRewardObject* createItemUnlock(int unlockType, int itemID);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJRewardObject.inc>
+#endif
 };
 
 // GJRewardItem (0x58 bytes): +0x38 m_chestID, +0x3c m_timeRemaining, +0x40 m_rewardType, +0x48 m_rewardObjects, +0x50 m_unk (true for
@@ -54,4 +59,12 @@ public:
 	// "chestID,rewardType,timeRemaining,unk;type,itemID,total,unlockType;..."
 	std::string toSaveString() const;
 	static GJRewardItem* fromSaveString(const std::string& s);
+
+	// keeps the GD API's m_rewardObjects (_gdRewardObjects) in step with _rewardObjects; run after every change to it
+	void geodeRewardObjectsSync(bool create = false);
+	GDArrayRef _gdRewardObjects;   // m_rewardObjects: _rewardObjects + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJRewardItem.inc>
+#endif
 };

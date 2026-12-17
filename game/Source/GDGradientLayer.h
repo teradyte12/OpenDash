@@ -87,7 +87,7 @@ public:
 		setBlendFunc(ax::BlendFunc{f(src), f(dst)});
 	}
 
-	void draw(ax::Renderer* renderer, const ax::Mat4& transform, uint32_t flags) override
+	void axDraw(ax::Renderer* renderer, const ax::Mat4& transform, uint32_t flags) override
 	{
 		if (_texture == nullptr) return;
 		// the quad = GD's square vertices / colours (axmol quad corners: bl, br, tl, tr)

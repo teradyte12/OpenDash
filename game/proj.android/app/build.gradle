@@ -6,6 +6,13 @@ apply from: project(':libaxmol').projectDir.toString() + "/../dsl/axmol.gradle"
 // game/.axproj (package_name = applicationId).
 def buildProfiles = AxmolUtils.resolveBuildProfiles(project)
 
+// OD_GEODE_BUNDLED (gradle.properties): the Android arm64 Geode mod packages (<id>-android.geode in OD_GEODE_PACKAGES)
+// go into the APK's assets/geode-bundled as <id>.geode, with an index.txt (file, version, size, mtime); the game
+// installs them into its mods folder at startup (CMake OPENDASH_GEODE_BUNDLED, set from the same switch)
+def odGeodeBundled = (project.findProperty('OD_GEODE_BUNDLED') ?: 'false').toString().toBoolean()
+def odGeodePackages = project.findProperty('OD_GEODE_PACKAGES') ?: "${projectDir}/../../../geode/packages"
+def odGeodeBundledDir = file("build/geode-bundled-assets/geode-bundled")
+
 android {
     def packageName = buildProfiles['packageName']
     def cmakeVer = buildProfiles['cmakeVer']
@@ -25,13 +32,14 @@ android {
         applicationId packageName
         minSdkVersion minSdk
         targetSdkVersion targetSdk
-        versionCode 1
-        versionName "0.1.0"
+        versionCode 2
+        versionName "0.2.0"
 
         externalNativeBuild {
             cmake {
                 arguments = []
                 arguments.addAll(cmakeOptions)
+                arguments.add("-DOPENDASH_GEODE_BUNDLED=" + (odGeodeBundled ? "ON" : "OFF"))
                 cppFlags "-frtti -fexceptions -fsigned-char"
             }
         }
@@ -49,6 +57,9 @@ android {
         res.srcDir "res"
         manifest.srcFile "AndroidManifest.xml"
         assets.srcDir "build/assets"
+        if (odGeodeBundled) {
+            assets.srcDir "build/geode-bundled-assets"
+        }
     }
 
     externalNativeBuild {
@@ -93,7 +104,7 @@ android {
     }
 
     aaptOptions {
-       noCompress 'mp3','ogg','wav','mp4','ttf','ttc','otf'
+       noCompress 'mp3','ogg','wav','mp4','ttf','ttc','otf','geode'
     }
 
     buildFeatures {
@@ -111,3 +122,26 @@ dependencies {
 
 AxmolUtils.setupCopyAssets(project)
 
+if (odGeodeBundled) {
+    def odGeodeBundledMods = tasks.register('odGeodeBundledMods') {
+        def packages = fileTree(dir: odGeodePackages, include: '*-android.geode')
+        inputs.files(packages)
+        outputs.dir(odGeodeBundledDir)
+        doLast {
+            project.delete(odGeodeBundledDir)
+            odGeodeBundledDir.mkdirs()
+            def lines = []
+            packages.files.sort { it.name }.each { f ->
+                def name = f.name.replace('-android.geode', '.geode')
+                def modJson = zipTree(f).matching { include 'mod.json' }.singleFile
+                def version = new groovy.json.JsonSlurper().parse(modJson).version
+                java.nio.file.Files.copy(f.toPath(), new File(odGeodeBundledDir, name).toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                lines << "${name}\t${version}\t${f.length()}\t${f.lastModified()}"
+                println("[OpenDash] bundled mod ${name} ${version}")
+            }
+            new File(odGeodeBundledDir, 'index.txt').text = lines.join('\n') + '\n'
+        }
+    }
+    tasks.named('preBuild') { dependsOn odGeodeBundledMods }
+}

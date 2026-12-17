@@ -12,12 +12,7 @@ namespace GameToolbox
 	std::string getBasePostString();
 
 	// GJAccountManager: the logged-in GD account (0 / "" when logged out), kept in the GameManager save. gjp2 = sha1(password +
-	// "mI29fmAnxgTs") (getGJP2). Accounts are off in the web build: always logged out, setAccount stores nothing.
-#ifdef __EMSCRIPTEN__
-	constexpr bool kAccountsEnabled = false;
-#else
-	constexpr bool kAccountsEnabled = true;
-#endif
+	// "mI29fmAnxgTs") (getGJP2).
 	int accountID();
 	int accountUserID();
 	std::string accountName();
@@ -29,8 +24,8 @@ namespace GameToolbox
 	// Debug probe: OPENDASH_NETLOG=<file> appends every request/response (truncated) to that file.
 	void netLog(const std::string& line);
 	void executeHttpRequest(const std::string& url, const std::string& postData, ax::network::HttpRequest::Type type, const ax::network::ccHttpRequestCallback& callback);
-	// web build: GD's servers have no CORS headers, so "https://host/path" goes through the page's server as "/odproxy/host/path"
-	// (tools/serve_web.py, allow-listed hosts). Elsewhere the URL is returned unchanged.
+	// web build: GD's servers have no CORS headers, so "https://host/path" is requested as "/odproxy/host/path".
+	// Elsewhere the URL is returned unchanged.
 	std::string webUrl(const std::string& url);
 	// web build: files are fetched when first read (asset store in shell_opendash.html); this starts fetching one in the background.
 	// Unknown paths are ignored. Main thread. Elsewhere it does nothing.

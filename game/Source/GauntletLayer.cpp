@@ -8,6 +8,9 @@
 
 #include "GDMenu.h"
 #include "GJGameLevel.h"
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/CCArray.hpp"   // GD's CCArray (setupGauntlet)
+#endif
 #include "GameManager.h"
 #include "GameLevelManager.h"
 #include "GameStatsManager.h"
@@ -157,7 +160,7 @@ GauntletLayer::~GauntletLayer()
 // GauntletLayer::init (2.209 0x2f8570)
 bool GauntletLayer::init(int gauntletID)
 {
-	if (!ax::Node::init())
+	if (!ax::Layer::init())
 		return false;
 	_gauntletID = gauntletID;
 	const Size win = Director::getInstance()->getCanvasSize();
@@ -272,8 +275,27 @@ bool GauntletLayer::init(int gauntletID)
 // loadLevelsFinished (2.209 0x2f8d60)
 void GauntletLayer::loadLevelsFinished(const std::vector<GJGameLevel*>& levels)
 {
+#ifdef OD_GEODE_HOST
+	auto array = cocos2d::CCArray::create();
+	for (GJGameLevel* level : levels)
+		array->addObject(level);
+	loadLevelsFinishedGD(array, fmt::format("gauntlet_{}", _gauntletID).c_str(), 0);
+#else
 	_loading->setVisible(false);
 	setupGauntlet(levels);
+#endif
+}
+
+// 0x2fb6a0
+void GauntletLayer::loadLevelsFinishedGD(ax::Object* levels, const char* key, int type)
+{
+#ifdef OD_GEODE_HOST
+	if (key && std::string(key) == fmt::format("gauntlet_{}", _gauntletID))
+	{
+		_loading->setVisible(false);
+		setupGauntlet(levels);
+	}
+#endif
 }
 
 // loadLevelsFailed (2.209 0x2f8fa0): the failure text instead of the loading circle
@@ -283,9 +305,34 @@ void GauntletLayer::loadLevelsFailed()
 	_error->setVisible(true);
 }
 
+void GauntletLayer::setupGauntlet(const std::vector<GJGameLevel*>& levels)
+{
+#ifdef OD_GEODE_HOST
+	auto array = cocos2d::CCArray::create();
+	for (GJGameLevel* level : levels)
+		array->addObject(level);
+	setupGauntlet(array);
+#else
+	setupGauntletLevels(levels);
+#endif
+}
+
+void GauntletLayer::setupGauntlet(ax::Object* levels)
+{
+#ifdef OD_GEODE_HOST
+	std::vector<GJGameLevel*> list;
+	if (levels)
+		for (ax::Object* level : *static_cast<cocos2d::CCArray*>(levels))
+			list.push_back(static_cast<GJGameLevel*>(level));
+	setupGauntletLevels(list);
+#else
+	(void)levels;
+#endif
+}
+
 // GauntletLayer::setupGauntlet (2.209 0x2f91d0). Five levels on a zig-zag: level i at centre + ((i-2)*90, +50 odd / -50 even), an even
 // button 6 lower; eight dots (uiDot_001, grey 0.7 / 0.6 alpha, pop in when pending) from the previous button to each level after the first.
-void GauntletLayer::setupGauntlet(const std::vector<GJGameLevel*>& levels)
+void GauntletLayer::setupGauntletLevels(const std::vector<GJGameLevel*>& levels)
 {
 	// only a pack of exactly 5 levels, and only once
 	if (levels.size() != 5 || !_levels.empty())

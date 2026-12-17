@@ -7,7 +7,6 @@
 #include "axmol/base/PointerEvent.h"
 #include "axmol/platform/RenderViewCore.h"
 #include "axmol/scene/Camera.h"
-#include "widgets/ScrollLayer.h"
 
 USING_NS_AX;
 
@@ -216,45 +215,4 @@ MenuItem* GDMenu::hitTestItem(PointerEvent* event, const Camera* /*camera*/, Vec
 		}
 	}
 	return nullptr;
-}
-
-static widgets::ScrollLayer* enclosingScrollLayer(Node* n)
-{
-	for (Node* p = n->getParent(); p; p = p->getParent())
-		if (auto s = dynamic_cast<widgets::ScrollLayer*>(p))
-			return s;
-	return nullptr;
-}
-
-bool GDMenu::onPointerDown(PointerEvent* event)
-{
-	const bool claimed = Menu::onPointerDown(event);
-	if (claimed)
-		if (auto list = enclosingScrollLayer(this))
-			list->touchBegan(event);
-	return claimed;
-}
-
-void GDMenu::onPointerMove(PointerEvent* event)
-{
-	Menu::onPointerMove(event);
-	if (auto list = enclosingScrollLayer(this))
-		list->touchMoved(event);
-}
-
-void GDMenu::onPointerUp(PointerEvent* event)
-{
-	RefPtr<GDMenu> guard(this);
-	auto list = enclosingScrollLayer(this);
-	RefPtr<Node> listGuard(list);
-	Menu::onPointerUp(event);
-	if (list)
-		list->touchEnded(event);
-}
-
-void GDMenu::onPointerCancel(PointerEvent* event)
-{
-	Menu::onPointerCancel(event);
-	if (auto list = enclosingScrollLayer(this))
-		list->touchCancelled(event);
 }

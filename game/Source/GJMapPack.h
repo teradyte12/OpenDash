@@ -3,6 +3,9 @@
 #include <memory>
 #include <string>
 #include <vector>
+#ifdef OD_GEODE  // headers the GD API below uses
+#    include <Geode/opendash/mixin/GJMapPack.pre.inc>
+#endif
 
 // GJMapPack (2.2081 GJMapPack::create @ 0x170120): one '|'-separated record of getGJMapPacks21.php, ':'-separated
 // key:value pairs; decomp field offsets in the comments.
@@ -20,4 +23,8 @@ struct GJMapPack
 
 	// GJMapPack::create(CCDictionary*) (:170120) over one parsed record
 	static std::shared_ptr<GJMapPack> create(const std::map<std::string, std::string>& dict);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJMapPack.inc>
+#endif
 };

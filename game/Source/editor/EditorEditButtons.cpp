@@ -84,7 +84,7 @@ bool EditorUI::editButton2Tail(EdObj* one)
 	for (EdObj* e : _selectedObjects)
 		if (!canAllowMultiActivate(e)) allMulti = false;
 	if (allMulti) return true;
-	// LAB_1401bae3b, as the exe has it: none with a custom animation = usable, else none with a custom rotation
+	// LAB_1401bae3b, as GD has it: none with a custom animation = usable, else none with a custom rotation
 	if (!_selectedObjects.empty())
 	{
 		bool anyAnim = false;

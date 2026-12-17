@@ -10,8 +10,6 @@
 !/game/
 !/engine/
 
-references/
-abandoned/
 *.i64
 *.idb
 *.id0
@@ -22,13 +20,7 @@ abandoned/
 *.gpr
 *.rep/
 *.bro
-benchmarks/
-visual_compare*/
-online_levels/
-level_census/
 *.csv
-perf.txt
-bench_results.txt
 opencode.json*
 .cursor/
 .aider*
@@ -49,8 +41,6 @@ opencode.json*
 *.opendash.*
 CCGameManager*.dat
 CCLocalLevels*.dat
-web_cert/
-.wrangler/
 *.exe
 *.dll
 *.so
@@ -113,4 +103,3 @@ local.properties
 /game/Content/Custom/*.mp3
 /game/Content/Custom/*.wav
 /game/Content/Custom/mainLevels.json
-!/game/Content/Custom/JukeboxSheet*

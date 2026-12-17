@@ -28,7 +28,7 @@ namespace
 }
 
 // ScrollableContentLayer::create (0x6e5854) + init (0x6e5764)
-ScrollableContentLayer* ScrollableContentLayer::create(const Size& size)
+ScrollableContentLayer* ScrollableContentLayer::create(Size size)
 {
 	auto* ret = new (std::nothrow) ScrollableContentLayer();
 	if (ret && ret->initWithSize(size))
@@ -331,8 +331,8 @@ void ScrollableContentLayer::setVirtualRows(VirtualRowSource* source, float marg
 	applyContentPosition();
 }
 
-// ScrollableContentLayer::ensureOwnedContentNode (0x6e60e4): the node the owner builds its content into
-Node* ScrollableContentLayer::ensureOwnedContentNode()
+// ScrollableContentLayer::ensureOwnedContentNode (2.2091 0x82300)
+void ScrollableContentLayer::ensureOwnedContentNode()
 {
 	if (!_content)
 	{
@@ -340,6 +340,11 @@ Node* ScrollableContentLayer::ensureOwnedContentNode()
 		addChild(_content);
 		applyContentPosition();
 	}
+}
+
+Node* ScrollableContentLayer::ownedContentNode()
+{
+	ensureOwnedContentNode();
 	return _content;
 }
 

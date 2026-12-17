@@ -11,6 +11,9 @@
 #include "axmol/math/Vec2.h"
 
 #include "GDRemap.h"
+#ifdef OD_GEODE  // headers the GD API below uses
+#    include <Geode/opendash/mixin/EffectGameObject.pre.inc>
+#endif
 
 
 class BaseGameLayer;
@@ -51,11 +54,11 @@ public:
 	ax::Vec2 _offset;
 
 	int _easing = 0;   // key 30 (+1308); 0 = the linear/no-ease default GD's zeroed key array gives
-	// GD's default ease rate when key 85 is absent is 2.0 (gdclone easing.rs: rate.unwrap_or(2.)); key 85 overrides it
+	// GD's default ease rate when key 85 is absent is 2.0; key 85 overrides it
 	float _easeRate = 2.0f;
 
 	bool _lockToPlayerX = false, _lockToPlayerY = false;
-	// keys 141 / 142: Lock to Camera X/Y (2.2081 EffectGameObject m_lockToCameraX/Y; absent from the 2.206 IDA)
+	// keys 141 / 142: Lock to Camera X/Y (2.2081 EffectGameObject m_lockToCameraX/Y; absent from the 2.206)
 	bool _lockToCameraX = false, _lockToCameraY = false;
 	// key 580: Stop trigger (1616) mode, TriggerControlGameObject +0x760 (customObjectSetup 0x4c3230): 0 stop, 1 pause,
 	// 2 resume - GJEffectManager::controlActionsForTrigger (0x25e3b0) sets an action's stop / pause flag per mode
@@ -92,7 +95,7 @@ public:
 	float _followXMod = 1.f;      // key 72
 	float _followYMod = 1.f;      // key 73
 
-	// ---- GD 2.2 triggers (EffectGameObject.cpp "2.2 triggers"; key tables from IDA customObjectSetup) ----
+	// ---- GD 2.2 triggers (EffectGameObject.cpp "2.2 triggers"; key tables from customObjectSetup) ----
 	// Every key/value of a 2.2 trigger id, raw: the 2.2 classes read dozens of keys each, typed on use.
 	std::unordered_map<int, std::string> _props;
 	// _props parsed once as it is written (setProp): pI / pF / pB = a binary search, no hash + string parse per read
@@ -124,7 +127,8 @@ public:
 	void triggerActivated(float dt);
 	// GD's triggerObject(layer, uniqueID, remapKeys) of EffectGameObject / SpawnTriggerGameObject / RandTriggerGameObject (spawnObject passes
 	// (layer, 0, the chain's keys), checkSpawnObjects (layer, 0, null)); all three run the trigger's body (triggerBody)
-	void triggerObject(BaseGameLayer* layer, int uniqueID, const std::vector<int>* remapKeys);
+	// (virtual as GD's EffectGameObject::triggerObject, 0x647bf0)
+	OD_HOOKABLE virtual void triggerObject(BaseGameLayer* layer, int uniqueID, const std::vector<int>* remapKeys);
 	void triggerObjectSpawn(BaseGameLayer* layer, int uniqueID, const std::vector<int>* remapKeys);
 	void triggerObjectRand(BaseGameLayer* layer, int uniqueID, const std::vector<int>* remapKeys);
 	void runTriggerObject(const std::vector<int>* remapKeys);
@@ -133,4 +137,8 @@ public:
 	void ensureChannel(int channelID);
 	ax::Color32 copiedChannelColor(int channelID);
 	static EffectGameObject* create(std::string_view frame);
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/EffectGameObject.inc>
+#endif
 };

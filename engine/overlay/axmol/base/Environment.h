@@ -273,6 +273,10 @@ protected:
 
     CustomEvent* _loadedEvent;
 
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/Environment.inc>
+#endif
 };
 
 }  // namespace ax

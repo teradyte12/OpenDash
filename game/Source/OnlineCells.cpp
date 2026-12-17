@@ -66,8 +66,7 @@ ui::Widget* OnlineCells::createUserCell(const GJUserScore& s, float w, float h, 
 	icon->setPosition({30.f, h * 0.5f + 7.f});
 	cell->addChild(icon, 1);
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
-	cell->addChild(menu);
+	cell->addChild(menu);   // GJScoreCell::loadFromScore 0x155310: the menu stays at the centre
 
 	auto name = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), s._userName);
 	GameToolbox::limitLabelWidth(name, 120.f, 0.8f, 0.f);
@@ -78,7 +77,7 @@ ui::Widget* OnlineCells::createUserCell(const GJUserScore& s, float w, float h, 
 	menu->addChild(nameBtn);
 	const Vec2 base = icon->getPosition() + Vec2(30.f, 7.f);
 	const float nameW = name->getContentSize().width * name->getScale();
-	nameBtn->setPosition(base + Vec2(nameW * 0.5f, 0.f));
+	nameBtn->setPosition(base + Vec2(nameW * 0.5f, 0.f) - menu->getPosition());
 	if (s._accountID <= 0)
 	{
 		name->setColor({90, 255, 255});
@@ -227,17 +226,19 @@ ui::Widget* OnlineCells::createListCell(const std::shared_ptr<GJLevelList>& list
 	cell->addChild(name);
 
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
 	cell->addChild(menu, 3);
 	auto viewSpr = ButtonSprite::create("View", 50, 0, 0.6f, true, bigFont, GameToolbox::getTextureString("GJ_button_01.png"), 30.f);
 	auto view = OnlineUI::item(viewSpr, [list](Node*) {
+		// (LevelListCell's view 0x15f850: an online list refreshes its saved copy first)
+		if (list->listType != 2) GameLevelManager::getInstance()->updateSavedLevelList(*list);
 		auto next = TransitionFade::create(0.5f, LevelListLayer::scene(list));
 		// (a created list's back replaces the scene, LevelListLayer::onBack 0x42ef00)
 		if (list->listType == 2) Director::getInstance()->replaceScene(next);
 		else Director::getInstance()->pushScene(next);
 	});
 	menu->addChild(view);
-	view->setPosition({w - viewSpr->getContentSize().width * 0.5f - 9.f, h * 0.5f});
+	menu->setPosition({w - viewSpr->getContentSize().width * 0.5f - 9.f, h * 0.5f});   // LevelListCell::loadFromList 0x15e330: the menu sits on the button
+	view->setPosition(Vec2::zero);
 
 	auto creator = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), "By " + list->userName);
 	GameToolbox::limitLabelWidth(creator, 140.f, 0.7f, 0.f);
@@ -246,7 +247,7 @@ ui::Widget* OnlineCells::createListCell(const std::shared_ptr<GJLevelList>& list
 		if (accountID > 0) ProfilePage::create(accountID, false)->show();
 	});
 	menu->addChild(creatorBtn);
-	creatorBtn->setPosition(name->getPosition() + Vec2(creator->getContentSize().width * 0.5f * creator->getScale() + 2.f, -21.f));
+	creatorBtn->setPosition(name->getPosition() + Vec2(creator->getContentSize().width * 0.5f * creator->getScale() + 2.f, -21.f) - menu->getPosition());
 
 	// progress (:138912-138977)
 	auto track = Sprite::create(GameToolbox::getTextureString("GJ_progressBar_001.png"));
@@ -333,7 +334,7 @@ ui::Widget* OnlineCells::createListCell(const std::shared_ptr<GJLevelList>& list
 	auto info = OnlineUI::item(infoSpr, [list](Node*) { showListInfo(*list); });
 	info->setSizeMult(1.2f);
 	menu->addChild(info);
-	info->setPosition(name->getPosition() + Vec2(name->getContentSize().width * name->getScale() + 15.f, -1.f));
+	info->setPosition(name->getPosition() + Vec2(name->getContentSize().width * name->getScale() + 15.f, -1.f) - menu->getPosition());
 
 	addSeparators(cell, w, h);
 	return cell;

@@ -19,15 +19,20 @@ namespace ax
 
 // The "Graphics" popup of the PC game, VideoOptionsLayer (2.2081 init 0x376b60): a 360x260 GJ_square01 box over black 75, with
 // Fullscreen / Borderless / Borderless Fix toggles, resolution and texture quality pickers, Back / Apply, "Advanced" (MoreVideoOptionsLayer).
+// OpenDash: the renderer's state (API, GPU, resolution, quality, frame rate...) as alert text with colour tags, for the
+// Graphics info panel and bug reports
+std::string graphicsInfoText();
+
 class VideoOptionsLayer : public ax::LayerColor
 {
 public:
 	static VideoOptionsLayer* create();
+	// GD's VideoOptionsLayer::init (0x4cc8b0), public and virtual as GD's
+	OD_HOOKABLE bool init() override;
 	void show();
 	void onClose();
 
 private:
-	bool init() override;
 	void toggleResolution();
 	void updateResolution(int index);
 	void updateTextureQuality(int quality);
@@ -50,6 +55,10 @@ private:
 	bool _borderless = false;                   // +0x2d1
 	bool _borderlessFix = false;                // +0x2d2
 	int _currentResolution = -1;                // +0x2d4 index into _resolutions
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/VideoOptionsLayer.inc>
+#endif
 };
 
 // "Advanced Video Options" (PC MoreVideoOptionsLayer::init 0x378c20): Vertical Sync, Smooth Fix,
@@ -58,6 +67,8 @@ class MoreVideoOptionsLayer : public ax::LayerColor
 {
 public:
 	static MoreVideoOptionsLayer* create();
+	// GD's MoreVideoOptionsLayer::init (0x4ce990), public and virtual as GD's
+	OD_HOOKABLE bool init() override;
 	void show();
 	void onClose();
 
@@ -69,7 +80,6 @@ private:
 		int count = 0;
 	};
 
-	bool init() override;
 	void addToggle(const char* label, const char* key, const char* info);
 	Page& pageData(int page);
 	void goToPage(int page);
@@ -89,6 +99,10 @@ private:
 	MenuItemSpriteExtra* _nextButton = nullptr;
 	GDTextInput* _fpsInput = nullptr;
 	std::vector<ax::Node*> _fpsNodes;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/MoreVideoOptionsLayer.inc>
+#endif
 };
 
 // The "Support" drop-down (OptionsLayer "Help" button -> layerHidden -> SupportLayer::create(); PC customSetup 0x4c8560): Links / Contact / SFX
@@ -116,5 +130,5 @@ namespace FPSDisplay
 // after the variable is written; MoreOptionsLayer and GameSettingsLayer both use it.
 void applyGameVariableSideEffects(const std::string& key);
 
-// cocos2d::CCLabelBMFont::limitLabelWidth as RobTop wrote it (gd-ida-decomp limitLabelWidth)
+// cocos2d::CCLabelBMFont::limitLabelWidth as RobTop wrote it
 void gdLimitLabelWidth(ax::Label* label, float width, float defaultScale, float minScale);

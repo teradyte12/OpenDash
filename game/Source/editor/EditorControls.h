@@ -1,13 +1,17 @@
 // GD 2.2091's object controls: GJRotationControl (init 0x1a2140), GJScaleControl (0x1a2ef0), GJTransformControl (0x1a4fb0).
 // Children of the EditorUI (EditorUI::placeControls), not of the game layer; touches forwarded by EditorUI::ccTouchBegan / Moved / Ended.
 #pragma once
+#include <unordered_map>
 #include <vector>
 #include "axmol/2d/Layer.h"
 #include "axmol/base/Types.h"
+#include "GDArrayRef.h"
 
 namespace ax { class DrawNode; class Label; class Menu; class PointerEvent; class Sprite; }
 class EditorUI;
+class GameObject;
 class GDTextInput;
+struct GJBaseTransformState;
 class MenuItemSpriteExtra;
 class Slider;
 struct EditorObjectEntry;
@@ -17,6 +21,8 @@ class GJRotationControl : public ax::Layer
 {
 public:
 	static GJRotationControl* create(EditorUI* delegate);
+	// GJRotationControl::init (2.2091 0x1a2140); create() sets the delegate first
+	OD_HOOKABLE bool init() override;
 	bool ccTouchBegan(ax::PointerEvent* e);          // 0x1a2a60
 	void ccTouchMoved(ax::PointerEvent* e);          // 0x1a2bd0
 	void ccTouchEnded(ax::PointerEvent* e);          // 0x1a2dc0
@@ -25,7 +31,6 @@ public:
 	void detachInput();
 
 private:
-	bool initControl(EditorUI* delegate);
 	void updateAngleLabel(float angle);              // 0x1a2850
 	void onToggleLock();                             // 0x1a25b0
 	void onUpdateValue();                            // 0x1a2640
@@ -42,6 +47,10 @@ private:
 	MenuItemSpriteExtra* _updateBtn = nullptr;       // +0x1d8
 	std::vector<ax::Menu*> _menus;                   // +0x1e0
 	ax::Menu* _activeMenu = nullptr;                 // +0x1f8
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJRotationControl.inc>
+#endif
 };
 
 // GJScaleControl, delegate +0x240 = the EditorUI
@@ -49,28 +58,39 @@ class GJScaleControl : public ax::Layer
 {
 public:
 	static GJScaleControl* create(EditorUI* delegate);
+	// GJScaleControl::init (2.2091 0x1a2ef0); create() sets the delegate first
+	OD_HOOKABLE bool init() override;
 	bool ccTouchBegan(ax::PointerEvent* e);          // 0x1a3c90
-	void ccTouchMoved(ax::PointerEvent* e);          // 0x1a3f70
+	OD_HOOKABLE void ccTouchMoved(ax::PointerEvent* e, ax::Event* event = nullptr) override;   // 0x1a3f70
 	void ccTouchEnded(ax::PointerEvent* e);          // 0x1a4370
 	void finishTouch();                              // 0x1a3680
 	void detachInputs();                             // 0x1a4cc0
 	bool applyAttachedInput();                       // 0x1a4d20 (Return: the attached field's update button)
-	// 0x1a36f0: the sliders and labels from the object / the selection (each one's state in `state`)
+	// 0x1a36f0: the sliders and labels from the object / the selection (each one's state in EditorUI's states)
 	void loadValues(struct EditorObjectEntry* obj, const std::vector<struct EditorObjectEntry*>& objs);
+	// GJScaleControl::loadValues (2.2091 0x1a36f0) with GD's arguments: `objects` is a CCArray of the selection's
+	// GameObjects (Geode builds), `editorStates` the states by uniqueID. OpenDash's own calls go through it there
+	OD_HOOKABLE void loadValues(GameObject* object, ax::Object* objects,
+		std::unordered_map<int, GJBaseTransformState>& editorStates);
 	float _upperBound = 2.f;                         // +0x248
 	float _lowerBound = 0.5f;                        // +0x24c
 	int _tag = 0;                                    // +0x250 (the button's tag: 0x2e = X and Y)
 
 private:
-	bool initControl(EditorUI* delegate);
 	GDTextInput* makeInput(ax::Vec2 pos, int tag, MenuItemSpriteExtra** btn);   // 0x1a46d0
+public:   // public as in GD
 	void updateLabelX(float v);                      // 0x1a4520
+
 	void updateLabelY(float v);                      // 0x1a45b0
+
 	void updateLabelXY(float v);                     // 0x1a4640
+private:
 	void onToggleLock();                             // 0x1a35f0
 	void onUpdateValue(ax::Node* sender);            // 0x1a4990
 	float toSlider(float v) const;                   // (v - lower) / (upper - lower), clamped 0..1
 	float sliderValue(Slider* s) const;              // the "%.02f" of lower + (upper - lower) * value
+	void loadValuesFor(struct EditorObjectEntry* obj, const std::vector<struct EditorObjectEntry*>& objs,
+		std::unordered_map<int, GJBaseTransformState>& states);
 	EditorUI* _delegate = nullptr;                   // +0x240
 	Slider* _sliderX = nullptr;                      // +0x198
 	Slider* _sliderY = nullptr;                      // +0x1a0
@@ -94,6 +114,10 @@ private:
 	ax::Menu* _activeMenu = nullptr;                 // +0x238
 	MenuItemSpriteExtra* _lockBtn = nullptr;         // +0x258
 	bool _locked = false;                            // +0x260
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJScaleControl.inc>
+#endif
 };
 
 // GJTransformControl (the warp tool, EditorWarp.cpp): local units = level units (scale = zoom, see there)
@@ -164,4 +188,10 @@ private:
 	bool _tempAnchor = false;                        // +0x274
 	int _snapIndex = 0;                              // +0x278
 	ax::Vec2 _gridKeep;                              // +0x27c
+
+	GDArrayRef _gdWarpSprites;   // the GD API's m_warpSprites: _handles + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJTransformControl.inc>
+#endif
 };

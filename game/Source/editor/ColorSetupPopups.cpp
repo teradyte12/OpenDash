@@ -630,7 +630,7 @@ namespace
 		bool initLayer(int current, std::function<void(int)> closed, int mode)
 		{
 			if (!PopupLayer::init()) return false;
-			_shade = 200;
+			setOpacity(200);
 			_noElasticity = true;
 			_closed = std::move(closed);
 			_selected = current;
@@ -748,7 +748,7 @@ namespace
 			_disableTextDelegate = true;
 			if (_object) objectStartValues();
 			else determineStartValues();
-			_shade = 200;
+			setOpacity(200);
 			const Size win = Director::getInstance()->getVisibleSize();
 			const float W = win.width, H = win.height;
 			const Vec2 centre(W * 0.5f, H * 0.5f);
@@ -2255,7 +2255,7 @@ namespace
 		bool initLayer(LevelEditorLayer* editor, GDColorAction* action)
 		{
 			if (!PopupLayer::init()) return false;
-			_shade = 0;    // FLAlertLayer::init(0)
+			setOpacity(0);    // FLAlertLayer::init(0)
 			_noElasticity = true;
 			_blockListener->setEnabled(false);   // setTouchEnabled(false)
 			_editor = editor;
@@ -2475,7 +2475,7 @@ namespace
 			closeItem->setSizeMult(1.6f);
 			closeItem->setPosition(menu->convertToNodeSpace(centre + Vec2(-185.f + 10.f, 135.f - 10.f)));
 
-			SpriteFrameCache::getInstance()->addSpriteFramesWithFile(font("GJ_FontSheet.plist"));
+			SpriteFrameCache::getInstance()->addSpriteFramesWithFile("GJ_FontSheet.plist");
 			const int selected = editor->_gdSettings->f<int>(0x168);
 
 			auto view = ui::ListView::create();
@@ -2586,7 +2586,7 @@ namespace
 					   std::function<void(float, float, float, bool, bool)> closed)
 		{
 			if (!PopupLayer::init()) return false;
-			_shade = 200;
+			setOpacity(200);
 			_noElasticity = true;
 			_closed = std::move(closed);
 			const Size win = Director::getInstance()->getVisibleSize();

@@ -25,4 +25,8 @@ public:
 
 private:
 	MenuItemToggler* _toggler = nullptr;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GJThreadCell.inc>
+#endif
 };

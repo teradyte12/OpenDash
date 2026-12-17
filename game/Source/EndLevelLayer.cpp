@@ -35,7 +35,7 @@
 
 // EndLevelLayer::getEndText (2.2091 0x208110): rand() % 100 into the long list with "Do Not..." (gv 0095) on, rand() % 18
 // into the short one; entry 0 is the switch's default. (Entry 51 of the long list is the practice message's string
-// literal, which the exe shares.)
+// literal.)
 std::string_view EndLevelLayer::getEndText()
 {
 	static const char* const kDoNot[100] = {
@@ -388,13 +388,13 @@ void EndLevelLayer::showLayer(bool instant)
 // EndLevelLayer::onReplay (0x2061b0): the cursor hides again (unless gv 0024), the audio stops, playSound_01 at 0.3, the
 // panel leaves and the PlayLayer runs fullReset 0.5 s later. (A platformer level also gets m_started = 0 and the delayed
 // restart flag +0x39ec: OpenDash's resetLevel restarts a started platformer level 0.2 s after the reset by itself.)
-void EndLevelLayer::onReplay()
+void EndLevelLayer::onReplay(ax::Object*)
 {
 	if (_exiting || !_playlayer) return;
 	_exiting = true;
 	PlayLayer::setGameplayCursor(true);
 	ax::AudioEngine::stopAll();
-	GameToolbox::playEffect("playSound_01.ogg", 0.3f);
+	GameManager::fmodPlayEffect("playSound_01.ogg", 1.f, 0.f, 0.3f);
 	hideLayer();
 	PlayLayer* pl = _playlayer;
 	pl->runAction(ax::Sequence::create(ax::DelayTime::create(0.5f), ax::CallFunc::create([pl]() { pl->fullReset(); }), nullptr));
@@ -411,7 +411,7 @@ void EndLevelLayer::onMenu()
 	_playlayer->onQuit();
 	_playlayer = nullptr;
 	hideLayer();
-	GameToolbox::playEffect("quitSound_01.ogg", 0.7f);
+	GameManager::fmodPlayEffect("quitSound_01.ogg", 1.f, 0.f, 0.7f);
 }
 
 // EndLevelLayer::onEdit (0x206540): the PlayLayer's actions and selectors stop, the audio stops, goEdit on the next frame
@@ -452,7 +452,7 @@ void EndLevelLayer::onHideLayer()
 
 // EndLevelLayer::onRestartCheckpoint (0x206800): as onReplay, but in practice mode the practice song starts at once
 // (unless the level's song plays in practice, +0x32e1) and PlayLayer::resetLevel runs 0.5 s later (action tag 16)
-void EndLevelLayer::onRestartCheckpoint()
+void EndLevelLayer::onRestartCheckpoint(ax::Object*)
 {
 	if (_exiting || !_playlayer) return;
 	_exiting = true;
@@ -460,7 +460,7 @@ void EndLevelLayer::onRestartCheckpoint()
 	ax::AudioEngine::stopAll();
 	PlayLayer* pl = _playlayer;
 	if (pl->_isPracticeMode && !pl->_practiceMusicSync) pl->startPracticeMusic();
-	GameToolbox::playEffect("playSound_01.ogg", 0.3f);
+	GameManager::fmodPlayEffect("playSound_01.ogg", 1.f, 0.f, 0.3f);
 	hideLayer();
 	auto reset = ax::Sequence::create(ax::DelayTime::create(0.5f), ax::CallFunc::create([pl]() { pl->resetLevel(); }), nullptr);
 	reset->setTag(16);
@@ -570,7 +570,7 @@ void EndLevelLayer::coinEnterFinished(ax::Vec2 pos)
 		_mainLayer->addChild(ps, 9);
 		ps->setPosition(pos);
 	}
-	GameToolbox::playEffect("highscoreGet02.ogg");
+	GameManager::fmodPlayEffect("highscoreGet02.ogg");
 	const ax::Color32 col = !_isUser ? ax::Color32(255, 255, 0, 255) : (_coinsVerified ? ax::Color32(255, 255, 255, 255) : ax::Color32(255, 175, 75, 255));
 	if (auto cw = CircleWave::create(0.4f, col, 10.f, 90.f, false, true, 2.f, true))
 	{
@@ -667,11 +667,11 @@ void EndLevelLayer::playEndEffect()
 	if (_endEffectPlayed)
 		return;
 	_endEffectPlayed = true;
-	GameToolbox::playEffect("gold02.ogg");
+	GameManager::fmodPlayEffect("gold02.ogg");
 	if (_secretKey)
-		GameToolbox::playEffect("secretKey.ogg");
+		GameManager::fmodPlayEffect("secretKey.ogg");
 	else if (_orbs > 0)
-		GameToolbox::playEffect("magicExplosion.ogg");
+		GameManager::fmodPlayEffect("magicExplosion.ogg");
 	const ax::Vec2 start = _orbs > 0 ? _orbsPos : _starsPos;
 	if (auto crl = CurrencyRewardLayer::create(_orbs, _stars, _moons, _diamonds, _secretKey ? 9 : 0, _secretKey ? 1 : 0, 0, 0,
 											   start, 0, 0.f, 1.f))
@@ -683,24 +683,24 @@ void EndLevelLayer::playEndEffect()
 RetryLevelLayer* RetryLevelLayer::create(PlayLayer* pl)
 {
 	auto ret = new (std::nothrow) RetryLevelLayer();
-	if (ret && ret->init(pl))
+	if (!ret) return nullptr;
+	ret->_playLayer = pl;
+	// GJDropDownLayer::init(" ", 230), which runs customSetup
+	if (!ret->init(ax::Layer::create(), " ", 230.f))
 	{
-		ret->autorelease();
-		return ret;
+		AX_SAFE_DELETE(ret);
+		return nullptr;
 	}
-	AX_SAFE_DELETE(ret);
-	return nullptr;
+	ret->autorelease();
+	return ret;
 }
 
-// RetryLevelLayer::create (0x918758: GJDropDownLayer::init(" ", 230)) + customSetup (0x918f24) + setupLastProgress (0x9188c4)
-bool RetryLevelLayer::init(PlayLayer* pl)
+// RetryLevelLayer::customSetup (2.2091 0x5609b0) + setupLastProgress (0x561150)
+void RetryLevelLayer::customSetup()
 {
-	if (!ax::Node::init()) return false;
-	_playLayer = pl;
-	_drop = DropDownLayer::create(ax::Layer::create(), " ", 230.f);
-	addChild(_drop);
-	if (_drop->_backMenu) _drop->_backMenu->setVisible(false);
-	_mainLayer = _drop->_dropLayer;
+	PlayLayer* pl = _playLayer;
+	if (_backMenu) _backMenu->setVisible(false);
+	_mainLayer = _dropLayer;
 	const auto win = ax::Director::getInstance()->getVisibleSize();
 	const float W = win.width, H = win.height;
 	const std::string big = GameToolbox::getTextureString("bigFont.fnt"), gold = GameToolbox::getTextureString("goldFont.fnt");
@@ -741,6 +741,7 @@ bool RetryLevelLayer::init(PlayLayer* pl)
 
 	// Replay / Menu (GJ_replayBtn_001 / GJ_menuBtn_001) 100 either side of (W/2, H/2 - 115 - 10), in a menu at z 1
 	auto menu = GDMenu::create();
+	_mainMenu = menu;
 	_mainLayer->addChild(menu, 1);
 	const ax::Vec2 base = menu->convertToNodeSpace(_mainLayer->convertToWorldSpace({W * 0.5f, (-115.f + H * 0.5f) - 10.f}));
 	auto replay = MenuItemSpriteExtra::create(ax::Sprite::createWithSpriteFrameName("GJ_replayBtn_001.png"), [this](ax::Node*) { onReplay(); });
@@ -758,7 +759,6 @@ bool RetryLevelLayer::init(PlayLayer* pl)
 			onMenu();
 		}
 	});
-	return true;
 }
 
 // RetryLevelLayer::showLayer (0x9184d8): instant -> at m_endPosition (0, 5) with the shade at 100; else the main layer scales
@@ -769,17 +769,17 @@ void RetryLevelLayer::showLayer(bool instant)
 	_mainLayer->setPosition(0.f, 5.f);
 	if (instant)
 	{
-		_drop->setOpacity(100);
+		setOpacity(100);
 		return;
 	}
 	_mainLayer->setScale(0.1f);
 	_mainLayer->runAction(ax::EaseElasticOut::create(ax::ScaleTo::create(0.5f, 1.f), 0.6f));
-	_drop->setOpacity(0);
-	_drop->runAction(ax::FadeTo::create(0.5f, 100));
+	setOpacity(0);
+	runAction(ax::FadeTo::create(0.5f, 100));
 }
 
 // RetryLevelLayer::onReplay (0x918478): the cursor hides again (unless gv 0024), the level restarts, the layer goes
-void RetryLevelLayer::onReplay()
+void RetryLevelLayer::onReplay(ax::Object*)
 {
 	if (_playLayer)
 	{
@@ -791,10 +791,10 @@ void RetryLevelLayer::onReplay()
 }
 
 // RetryLevelLayer::onMenu (0x918620): PlayLayer::onQuit and the quit sound (0.7)
-void RetryLevelLayer::onMenu()
+void RetryLevelLayer::onMenu(ax::Object*)
 {
 	if (_playLayer) _playLayer->onQuit();
-	GameToolbox::playEffect("quitSound_01.ogg", 0.7f);
+	GameManager::fmodPlayEffect("quitSound_01.ogg", 1.f, 0.f, 0.7f);
 }
 
 #include "SmokeRegistry.h"

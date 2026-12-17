@@ -24,7 +24,7 @@ class SecretLayer2 : public ax::Layer, public DialogDelegate
 public:
 	CREATE_FUNC(SecretLayer2);
 	static ax::Scene* scene();   // 0x577ca0
-	bool init() override;        // 0x577e20
+	OD_HOOKABLE bool init() override;        // 0x577e20
 	void onExit() override;      // 0x57f4f0
 
 	void dialogClosed(DialogLayer*) override;   // 0x57a090
@@ -33,7 +33,9 @@ private:
 	void showSecretLevel();                           // 0x579360
 	void showCompletedLevel();                        // 0x5794d0
 	void onSecretLevel();                             // 0x57a130
-	void onDoor();                                    // 0x57a3e0
+public:
+	OD_HOOKABLE void onDoor(ax::Object* sender = nullptr);   // 0x57a3e0
+private:
 	void onSubmit();                                  // 0x57ad00
 	void textInputOpened();                           // 0x57ca50
 	void textInputClosed();                           // 0x57cbb0
@@ -44,7 +46,9 @@ private:
 	std::string getBasicMessage();                    // 0x57d8b0
 	std::string getErrorMessage();                    // 0x57e3b0
 	void playCoinEffect();                            // 0x57ef90
-	void onBack();                                    // 0x57f430
+public:
+	OD_HOOKABLE void onBack(ax::Object* sender = nullptr);   // 0x57f430
+private:
 	void keyBackClicked() override;                   // 0x57f4e0
 
 	int _threadTag = -1;                              // +0x1b0 m_threadTag
@@ -63,4 +67,8 @@ private:
 	ax::Vector<ax::Node*> _secretLevelLabels;         // +0x1f8 m_secretLevelLabels
 	MenuItemSpriteExtra* _secretDoorButton = nullptr; // +0x200 m_secretDoorButton
 	bool _keypadEnabled = false;                      // setKeypadEnabled
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SecretLayer2.inc>
+#endif
 };

@@ -1,5 +1,5 @@
 // EditorUI's delete menu (setupDeleteMenu 0x1f42a0, updateDeleteButtons 0x1f5100) and view menu (0x1f6e80, 0x1f7f60,
-// 0x1f8440, 0x1f81b0, 0x1f80f0). Floats via tools/gd_float_args.py, strings via tools/gd_str.py.
+// 0x1f8440, 0x1f81b0, 0x1f80f0).
 #include "EditorUI.h"
 #include "ColorSetupPopups.h"
 #include "AlertLayer.h"

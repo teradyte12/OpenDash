@@ -1,9 +1,9 @@
 #pragma once
 // GD 2.2091 CCSpriteGrayscale (createWithSpriteFrameName 0x4d150): a sprite drawn with shaders/gd_grayscale.frag, which
 // greys the tinted texel with per-sprite luminance weights (default 0.21, 0.72, 0.07); setLuminance writes them.
+#include <string>
+
 #include "axmol/2d/Sprite.h"
-#include "axmol/platform/FileUtils.h"
-#include "axmol/renderer/ProgramManager.h"
 #include "axmol/rhi/ProgramState.h"
 
 namespace CCSpriteGrayscale
@@ -18,17 +18,5 @@ namespace CCSpriteGrayscale
 		ps->setUniform(loc, lum, sizeof(lum));
 	}
 
-	inline ax::Sprite* createWithSpriteFrameName(std::string_view frame)
-	{
-		auto s = ax::Sprite::createWithSpriteFrameName(frame);
-		if (!s) return nullptr;
-		// (a build configured before gd_grayscale.frag existed has no compiled shader: the sprite stays in colour)
-		static const bool have = ax::FileUtils::getInstance()->isFileExist(
-			ax::FileUtils::getInstance()->fullPathForFilename("custom/gd_grayscale_fs"));
-		auto* prog = have ? axpm->loadProgram("positionTextureColor_vs", "custom/gd_grayscale_fs", ax::rhi::VertexLayoutKind::Sprite) : nullptr;
-		if (!prog) return s;
-		s->setProgramState(new ax::rhi::ProgramState(prog), true);
-		setLuminance(s, 0.21f, 0.72f, 0.07f);
-		return s;
-	}
+	OD_HOOKABLE ax::Sprite* createWithSpriteFrameName(const std::string& frame);   // 0x4d150
 }

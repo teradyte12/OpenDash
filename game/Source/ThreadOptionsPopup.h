@@ -54,4 +54,8 @@ private:
 
 	ThreadOptionsData _data;
 	std::function<void(ThreadAction)> _onAction;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ThreadOptionsPopup.inc>
+#endif
 };

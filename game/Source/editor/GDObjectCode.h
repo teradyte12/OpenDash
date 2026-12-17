@@ -14,7 +14,7 @@
 
 namespace gdobj {
 
-// Ghidra's types
+// decompiler types
 typedef int64_t longlong;
 typedef uint64_t ulonglong;
 typedef unsigned int uint;

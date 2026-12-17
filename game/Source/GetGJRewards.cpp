@@ -1,4 +1,7 @@
 #include "GetGJRewards.h"
+#ifdef OD_GEODE_HOST
+#include "../../geode/sdk/loader/include/Geode/opendash/cocos/CCArray.hpp"   // GD's CCArray (m_rewardObjects)
+#endif
 #include "GameToolbox/rand.h"
 
 #include <cmath>
@@ -126,7 +129,18 @@ bool GJRewardItem::init(int chestID, int timeRemaining, const std::string& rewar
 		objs.pushBack(GJRewardObject::create(extra, 1, 0));
 	if (!objs.empty())
 		_rewardObjects = objs;
+	geodeRewardObjectsSync();
 	return true;
+}
+
+void GJRewardItem::geodeRewardObjectsSync(bool create)
+{
+#ifdef OD_GEODE_HOST
+	if (!create && !_gdRewardObjects.array)
+		return;
+	std::vector<ax::Object*> game(_rewardObjects.begin(), _rewardObjects.end());
+	gdMirrorArray<cocos2d::CCArray>(_gdRewardObjects, game);
+#endif
 }
 
 GJRewardItem* GJRewardItem::createWithObject(int rewardType, GJRewardObject* obj)
@@ -135,6 +149,7 @@ GJRewardItem* GJRewardItem::createWithObject(int rewardType, GJRewardObject* obj
 	r->_rewardType = rewardType;
 	r->_rewardObjects.clear();
 	r->_rewardObjects.pushBack(obj);
+	r->geodeRewardObjectsSync();
 	return r;
 }
 
@@ -143,6 +158,7 @@ GJRewardItem* GJRewardItem::createWithObjects(int rewardType, const ax::Vector<G
 	auto r = create(0, 0, "");
 	r->_rewardType = rewardType;
 	r->_rewardObjects = objs;
+	r->geodeRewardObjectsSync();
 	return r;
 }
 
@@ -228,6 +244,7 @@ GJRewardItem* GJRewardItem::fromSaveString(const std::string& s)
 		o->_unlockType = std::atoi(f[3].c_str());
 		r->_rewardObjects.pushBack(o);
 	}
+	r->geodeRewardObjectsSync();
 	return r;
 }
 
@@ -309,7 +326,10 @@ namespace GameStatsManager
 			objs.erase(i);
 		}
 		if (overflow <= 0)
+		{
+			item->geodeRewardObjectsSync();
 			return;
+		}
 		GJRewardObject* orbs = nullptr;
 		for (auto o : objs)
 			if (o->_specialRewardItem == 7)
@@ -323,6 +343,7 @@ namespace GameStatsManager
 			objs.pushBack(orbs);
 		}
 		orbs->_total = (int)((float)overflow * 100.f + (float)orbs->_total);
+		item->geodeRewardObjectsSync();
 	}
 
 	// getItemKey (0x2e5360): "%i_%i"
@@ -384,8 +405,8 @@ namespace GameStatsManager
 		GJRewardItem* item = it->second.get();
 		preProcessReward(item);
 		registerRewardsFromItem(item);
-		gm()->set<bool>("gsm_sc_" + key, true);
 		gm()->set<std::string>("gsm_scdata_" + key, item->toSaveString());
+		gm()->set<bool>("gsm_sc_" + key, true);
 		return item;
 	}
 
@@ -462,6 +483,7 @@ namespace GameStatsManager
 		auto item = GJRewardItem::create(0, 0, "");
 		item->_rewardType = rewardType;
 		item->_rewardObjects = objs;
+		item->geodeRewardObjectsSync();
 		item->_chestID = chestID;
 		return item;
 	}
@@ -535,6 +557,7 @@ namespace GameStatsManager
 			auto item = GJRewardItem::create(0, 0, "");
 			item->_rewardType = 3;
 			item->_rewardObjects = objs;
+			item->geodeRewardObjectsSync();
 			if (gm()->get<std::string>("gsm_gs25_" + k).empty())
 			{
 				registerRewardsFromItem(item);

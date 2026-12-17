@@ -410,6 +410,12 @@ public:
     bool getScissorTest() const;                ///< Get whether scissor test is enabled or not.
     const ScissorRect& getScissorRect() const;  ///< Get scissor rectangle.
     bool isRendering() const { return _isRendering; }   ///< OpenDash: inside render() (the commands are executing)
+    /** OpenDash: draws a CustomCommand at once (a command executing inside render() drawing more) */
+    void odDrawNow(RenderCommand* customCommand)
+    {
+        flush();
+        drawCustomCommand(customCommand);
+    }
 
     rhi::RenderContext* getContext() const { return _context; }
 

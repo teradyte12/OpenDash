@@ -3,13 +3,15 @@
 #include <string>
 #include <string_view>
 
+#include "axmol/platform/PlatformMacros.h"
+
 class GJGameLevel;
 
 namespace LevelTools {
-	bool verifyLevelIntegrity(std::string_view levelData, int id);
+	OD_HOOKABLE bool verifyLevelIntegrity(std::string levelData, int id);   // 0x467e80
 	
 	std::string getAudioFilename(int lid);
-	std::string getAudioTitle(int lid);
+	OD_HOOKABLE std::string getAudioTitle(int lid);
 	int getArtistForAudio(int lid);
 	std::string getNameForArtist(int artistId);
 	std::string getFbURLForArtist(int artistId);
@@ -17,6 +19,6 @@ namespace LevelTools {
 	std::string getYtURLForArtist(int artistId);
 	std::string getURLForAudio(int lid);
 
-	// LevelTools::getLevel (gd-ida-decomp.cpp:120696): a new main / tower level object (caller owns it)
+	// LevelTools::getLevel (:120696): a new main / tower level object (caller owns it)
 	GJGameLevel* getLevel(int levelID, bool dontGetLevelString);
 }

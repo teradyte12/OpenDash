@@ -135,6 +135,10 @@ private:
 	ax::MenuItem* _sendItem = nullptr;       // GD +0x388 menu item
 	float _width = 0.f;                      // message area width (GD +0x340)
 	float _height = 0.f;                     // message area height (GD +0x344)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/ThreadViewPopup.inc>
+#endif
 };
 
 // Message options popup (GD ThreadMessageOptionsPopup, RVA 0xe4550-0xe5130): Copy / Report / Delete.

@@ -218,6 +218,16 @@ protected:
 private:
     void updateRenderScale();
     AX_DISALLOW_COPY_AND_ASSIGN(RenderView);
+
+public:
+    // OpenDash: cocos2d's CCEGLView::swapBuffers point, which mods hook (virtual, as in cocos2d): the Director calls it
+    // after the scene and the notification node, before the frame is rendered (presentFrame presents it). Last in the
+    // class, so the slots before it keep their places.
+    virtual void swapBuffers();
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/RenderView.inc>
+#endif
 };
 
 }  // end of namespace ax

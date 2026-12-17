@@ -37,7 +37,7 @@ namespace
 		bool init()
 		{
 			if (!PopupLayer::init()) return false;
-			_shade = 150;
+			setOpacity(150);
 			const Vec2 c = centre();
 			auto* box = ui::Scale9Sprite::create(GameToolbox::getTextureString("GJ_square01.png"), ax::Rect(0.f, 0.f, 80.f, 80.f));
 			box->setContentSize({360.f, 260.f});

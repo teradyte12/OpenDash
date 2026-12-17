@@ -19,6 +19,7 @@ namespace ax { extern bool g_axFastMenu; extern bool g_axSmoothFix; extern bool 
 #include "ResourcesLoadingLayer.h"
 #include "GDMenu.h"
 #include "GameToolbox/log.h"
+#include "GameToolbox/RecentLog.h"
 #include "GameToolbox/keyboard.h"
 #include "GameToolbox/filepicker.h"
 #include "OdPool.h"
@@ -28,6 +29,9 @@ namespace ax { extern bool g_axFastMenu; extern bool g_axSmoothFix; extern bool 
 #include <cmath>
 
 #include "axmol/platform/RenderView.h"
+#ifdef OPENDASH_GEODE
+#include <OpenDashGeode.h>
+#endif
 #if AX_TARGET_PLATFORM == AX_PLATFORM_WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -39,6 +43,7 @@ namespace ax { extern bool g_axFastMenu; extern bool g_axSmoothFix; extern bool 
 #include "OdOcclusion.h"
 #include "AchievementNotifier.h"
 #include "WindowLayout.h"
+#include "GameToolbox/RecentLog.h"
 
 USING_NS_AX;
 
@@ -55,7 +60,7 @@ void AppDelegate::initContextAttrs()
 	// "Vertical Sync" (gv 0030): the Vulkan swapchain takes it at creation, so a change applies from the next launch.
 	contextAttrs.vsync = GameManager::getInstance()->getGameVariable("0030");
 	if (odGetenv("OPENDASH_BENCH_NOVSYNC")) contextAttrs.vsync = false;
-	if (const char* v = odGetenv("OPENDASH_VSYNC")) contextAttrs.vsync = v[0] == '1';   // (tools/latency_test.py)
+	if (const char* v = odGetenv("OPENDASH_VSYNC")) contextAttrs.vsync = v[0] == '1';
 	// captures (PrintWindow) need FIFO: an IMMEDIATE grab can return a stale surface without the HUD
 	if (odGetenv("OPENDASH_CAPTURE_DIR") && !odGetenv("OPENDASH_CAPTURE_NOVSYNC")) contextAttrs.vsync = true;
 	// the discrete GPU on a hybrid machine (axmol's Auto takes the first adapter, the iGPU on Optimus)
@@ -169,6 +174,7 @@ bool AppDelegate::applicationDidFinishLaunching()
 #ifdef _WIN32
 	odPinThreads();
 #endif
+	GameToolbox::captureEngineLog();   // (engine log lines kept for bug reports from the first one)
 	setupTLSVerification();
 	odocc::install();   // (sheet opacity masks for the renderer's occlusion pre-pass - before any texture loads)
 	// every vertical ScrollView takes the mouse wheel like GD's TableView, scaled by the Settings "Scroll" value
@@ -186,7 +192,7 @@ bool AppDelegate::applicationDidFinishLaunching()
 	if (!glView)
 	{
 #ifdef AX_PLATFORM_PC
-		// OPENDASH_WINSIZE=WxH (tools/k1: the printer's 5:3 screen) - default 1280x720
+		// OPENDASH_WINSIZE=WxH - default 1280x720
 		float winW = 1280.f, winH = 720.f;
 		if (const char* ws = odGetenv("OPENDASH_WINSIZE")) std::sscanf(ws, "%fx%f", &winW, &winH);
 #ifdef __EMSCRIPTEN__
@@ -225,7 +231,7 @@ bool AppDelegate::applicationDidFinishLaunching()
 		director->setAnimationInterval(1.0f / applicationGetRefreshRate());
 	else
 		GameManager::getInstance()->updateCustomFPS();
-	// OPENDASH_CAPTURE_DIR: the GD capture mod's virtual clock, 1/OPENDASH_CAPTURE_FPS s of game time per frame
+	// OPENDASH_CAPTURE_DIR: a virtual clock, 1/OPENDASH_CAPTURE_FPS s of game time per frame
 	if (odGetenv("OPENDASH_CAPTURE_DIR"))
 	{
 		const char* fps = odGetenv("OPENDASH_CAPTURE_FPS");   // virtual frames per second (default 240)
@@ -316,9 +322,17 @@ bool AppDelegate::applicationDidFinishLaunching()
 
 	GDMenu::installWebCursor();   // web only: pointer / text cursor over buttons and text boxes
 
-	// GD AppDelegate::willSwitchToScene (gd-ida-decomp.cpp:76886): the achievement bar showing follows scene switches
+	// GD AppDelegate::willSwitchToScene (:76886): the achievement bar showing follows scene switches
 	Director::s_odWillSwitchToScene = [](Scene* scene) { AchievementNotifier::sharedState()->willSwitchToScene(scene); };
 
+	// AppDelegate::applicationDidFinishLaunching 0x981f0: GameManager::update every frame, which runs
+	// FMODAudioEngine::update(dt)
+	director->getScheduler()->schedule([](float dt) { GameManager::fmodUpdate(dt); }, GameManager::getInstance(), 0.f,
+									   false, "GameManager::update");
+
+	// OPENDASH_MUTE: silent from the first frame (menus included), not only in levels
+	if (odGetenv("OPENDASH_MUTE"))
+		director->getScheduler()->schedule([](float) { VisualCapture::muteIfRequested(); }, this, 0.f, false, "odMute");
 	director->runWithScene(ResourcesLoadingLayer::scene());
 
 	return true;

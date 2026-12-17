@@ -93,7 +93,7 @@ VideoOptionsLayer* VideoOptionsLayer::create()
 
 // OpenDash (not in GD): the Graphics info panel behind the info button of Video Options - what the renderer is actually
 // doing (API, GPU, shader language, resolution, pixel ratio, texture quality, frame rate), read when the button is pressed.
-static std::string graphicsInfoText()
+std::string graphicsInfoText()
 {
 	using namespace ax::rhi;
 	auto dir = Director::getInstance();
@@ -452,7 +452,7 @@ void VideoOptionsLayer::onApply()
 	scene->addChild(runner);
 	runner->runAction(Sequence::create(DelayTime::create(0.1f), CallFunc::create([qualityChanged]() {
 		AppDelegate::applyWindowSettings();
-		Director::getInstance()->replaceScene(qualityChanged ? LoadingLayer::scene() : MenuLayer::scene());
+		Director::getInstance()->replaceScene(qualityChanged ? LoadingLayer::scene(true) : MenuLayer::scene());
 	}), nullptr));
 	Director::getInstance()->replaceScene(scene);
 }
@@ -1206,7 +1206,7 @@ namespace FPSDisplay
 	void apply()
 	{
 		detach();
-		// (no FPS label in tools/visual_compare.py captures - the GD side hides its own too)
+		// (no FPS label in frame captures - the GD side hides its own too)
 		if ((!GameManager::getInstance()->getGameVariable("0115") && !odGetenv("OPENDASH_SHOWFPS")) || odGetenv("OPENDASH_CAPTURE_DIR"))
 			return;
 		auto dir = Director::getInstance();
@@ -1240,7 +1240,7 @@ namespace FPSDisplay
 				s_accum = 0.f;
 				s_label->setString(fmt::format("FPS: {}", (int)std::roundf(fps)));
 			}
-			s_label->visit(d->getRenderer(), Mat4::identity, 0);
+			s_label->axVisit(d->getRenderer(), Mat4::identity, 0);
 		});
 	}
 }

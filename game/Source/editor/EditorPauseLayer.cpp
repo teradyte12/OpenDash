@@ -65,52 +65,14 @@ EditorPauseLayer::~EditorPauseLayer()
 	if (gm->_volumeDelegate == this) gm->_volumeDelegate = nullptr;
 }
 
-// init 0x180e80 + customSetup 0x181550
-bool EditorPauseLayer::init(LevelEditorLayer* layer)
+// EditorPauseLayer::customSetup (0x181550, virtual; run by CCBlockLayer::init): the buttons, the sliders and the time node
+void EditorPauseLayer::customSetup()
 {
-	if (!PopupLayer::init()) return false;
-	_editorLayer = layer;
-	setOpacity(0xaf);
+	LevelEditorLayer* layer = _editorLayer;
 	const Size win = Director::getInstance()->getVisibleSize();
 	GJGameLevel* level = layer->getLevel();
 	const int levelType = level->_levelType;   // +0x4c4 k21
-
-	// the labels (goldFont, scale 0.5, anchor (0, 1)): (screenLeft + 10, screenTop - 5) and 20 under it
-	const bool high = level->coderBool("k69"), unlimited = level->coderBool("k93");
-	const int tier = (high ? 1 : 0) + (unlimited ? 1 : 0);
-	const int objects = layer->objectCount();
-	std::string text;
-	if (tier < 2)
-	{
-		text = fmt::format("Objects: {}/{}", objects, tier != 0 ? 80000 : 40000);
-		if (tier != 0) text += " (high)";
-	}
-	else
-		text = fmt::format("Objects: {} (Unlimited)", objects);
-	const int songs = std::max(layer->songIDCount(), 1);
-	const int sfx = layer->sfxIDCount();
-	if (sfx > 0) text += fmt::format(", Songs: {}, SFX: {}", songs, sfx);
-	if (levelType != 2) text += " (Read-Only)";
-	auto objectsLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), text);
-	objectsLabel->setAnchorPoint(Vec2(0.f, 1.f));
-	addChild(objectsLabel);
-	objectsLabel->setPosition(Vec2(sL() + 10.f + 0.f, sT() - 5.f));
-	objectsLabel->setScale(0.5f);
-
-	int lengthKey = 0;
-	const float time = layer->levelTime(&lengthKey);
-	const int minutes = (int)std::floor(time / 60.f);
-	const int seconds = (int)(time - (float)(minutes * 60));
 	const bool platformer = layer->isPlatformerLevel();
-	std::string length;
-	if (platformer) length = "Length: Platformer";
-	else if (minutes < 1) length = fmt::format("Length: {} seconds ({})", seconds, lengthName(lengthKey));
-	else length = fmt::format("Length: {}min {}s ({})", minutes, seconds, lengthName(lengthKey));
-	auto lengthLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), length);
-	lengthLabel->setAnchorPoint(Vec2(0.f, 1.f));
-	addChild(lengthLabel);
-	lengthLabel->setPosition(objectsLabel->getPosition() + Vec2(0.f, -20.f));
-	lengthLabel->setScale(0.5f);
 
 	// customSetup: the five buttons, ButtonSprite(text, 180, 0, 0.8, absolute, goldFont, GJ_button_01, 28), aligned with padding 14 at the menu's default position
 	auto menu = GDMenu::create();
@@ -260,6 +222,56 @@ bool EditorPauseLayer::init(LevelEditorLayer* layer)
 	auto timeNode = createEditorTimeNode(layer);
 	addChild(timeNode, 1);
 	timeNode->setPosition(Vec2(sL() + 40.f + 0.f, win.height * 0.5f + 14.f));
+}
+
+// init 0x180e80
+bool EditorPauseLayer::init(LevelEditorLayer* layer)
+{
+	if (!PopupLayer::init()) return false;
+	_editorLayer = layer;
+	setOpacity(0xaf);
+	customSetup();
+	const Size win = Director::getInstance()->getVisibleSize();
+	GJGameLevel* level = layer->getLevel();
+	const int levelType = level->_levelType;   // +0x4c4 k21
+	const bool platformer = layer->isPlatformerLevel();
+
+	// after CCBlockLayer::init (customSetup), as GD: the labels (goldFont, scale 0.5, anchor (0, 1)):
+	// (screenLeft + 10, screenTop - 5) and 20 under it
+	const bool high = level->coderBool("k69"), unlimited = level->coderBool("k93");
+	const int tier = (high ? 1 : 0) + (unlimited ? 1 : 0);
+	const int objects = layer->objectCount();
+	std::string text;
+	if (tier < 2)
+	{
+		text = fmt::format("Objects: {}/{}", objects, tier != 0 ? 80000 : 40000);
+		if (tier != 0) text += " (high)";
+	}
+	else
+		text = fmt::format("Objects: {} (Unlimited)", objects);
+	const int songs = std::max(layer->songIDCount(), 1);
+	const int sfx = layer->sfxIDCount();
+	if (sfx > 0) text += fmt::format(", Songs: {}, SFX: {}", songs, sfx);
+	if (levelType != 2) text += " (Read-Only)";
+	auto objectsLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), text);
+	objectsLabel->setAnchorPoint(Vec2(0.f, 1.f));
+	addChild(objectsLabel);
+	objectsLabel->setPosition(Vec2(sL() + 10.f + 0.f, sT() - 5.f));
+	objectsLabel->setScale(0.5f);
+
+	int lengthKey = 0;
+	const float time = layer->levelTime(&lengthKey);
+	const int minutes = (int)std::floor(time / 60.f);
+	const int seconds = (int)(time - (float)(minutes * 60));
+	std::string length;
+	if (platformer) length = "Length: Platformer";
+	else if (minutes < 1) length = fmt::format("Length: {} seconds ({})", seconds, lengthName(lengthKey));
+	else length = fmt::format("Length: {}min {}s ({})", minutes, seconds, lengthName(lengthKey));
+	auto lengthLabel = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), length);
+	lengthLabel->setAnchorPoint(Vec2(0.f, 1.f));
+	addChild(lengthLabel);
+	lengthLabel->setPosition(objectsLabel->getPosition() + Vec2(0.f, -20.f));
+	lengthLabel->setScale(0.5f);
 	return true;
 }
 

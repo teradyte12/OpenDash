@@ -28,6 +28,9 @@ public:
 	static InvitesPopup* create(const std::vector<InviteEntry>& entries, std::function<void(const InviteEntry&)> onIgnore,
 								std::function<void(const InviteEntry&)> onAccept);
 
+	// InvitesPopup::init (virtual, as GD's): the frame, then the popup from the entries create() stored
+	OD_HOOKABLE bool init() override;
+
 private:
 	bool initLayer(const std::vector<InviteEntry>& entries);
 	void showTab(bool ignoredTab);
@@ -42,4 +45,8 @@ private:
 	ButtonSprite* _tabSpr = nullptr;
 	GDTextInput* _search = nullptr;
 	bool _ignoredTab = false;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/InvitesPopup.inc>
+#endif
 };

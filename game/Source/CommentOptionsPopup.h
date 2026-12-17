@@ -10,7 +10,7 @@ class CommentOptionsPopup : public SetupTriggerPopup
 public:
 	// `showReport` = the third argument of init 0xc1fc0 (CommentCell::onOptions decides it).
 	static CommentOptionsPopup* create(const GJComment& comment, bool showReport);
-	bool init(const GJComment& comment, bool showReport);
+	OD_HOOKABLE bool init(const GJComment& comment, bool showReport);
 
 	// 0xbfaf0: the ReportPopup for a comment (nullptr for types 4 / 5 or a comment that fits no report type)
 	static class ReportPopup* createReportPopup(const GJComment& comment);
@@ -20,4 +20,8 @@ public:
 private:
 	void onCopy();     // 0xc28d0
 	void onReport();   // 0xc2890
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CommentOptionsPopup.inc>
+#endif
 };

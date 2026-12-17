@@ -141,7 +141,6 @@ bool FriendsProfilePage::init(int type)
 
 	// buttons (init 0x213620): back (top-left, sizeMult 1.6), update (bottom-right, sizeMult 1.5)
 	_buttonMenu = GDMenu::create();
-	_buttonMenu->setPosition(Vec2::zero);
 	_mainLayer->addChild(_buttonMenu, 30);
 
 	auto backBtn = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_backBtn_001.png"),

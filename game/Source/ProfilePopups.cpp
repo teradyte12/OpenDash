@@ -29,7 +29,7 @@ MyStuffPopup* MyStuffPopup::create(const GJUserScore& score)
 	return nullptr;
 }
 
-// FUN_140558ba0 (2.209 RVA 0x558ba0). Positions = GD's float constants (gdcallargs), cx = W/2, cy = H/2.
+// FUN_140558ba0 (2.209 RVA 0x558ba0). Positions = GD's float constants, cx = W/2, cy = H/2.
 bool MyStuffPopup::init(const GJUserScore& score)
 {
 	if (!PopupLayer::init()) return false;
@@ -44,9 +44,9 @@ bool MyStuffPopup::init(const GJUserScore& score)
 	bg->setPosition({ cx, cy });
 	_mainLayer->addChild(bg, -1);
 
-	// the menu sits at the origin (CCMenu::create); items are placed in its space
+	// 0x55c8f0: m_buttonMenu stays at the centre; items are placed in its space
 	auto menu = GDMenu::create();
-	menu->setPosition(Vec2::zero);
+	_buttonMenu = menu;
 	_mainLayer->addChild(menu, 10);
 
 	// title "My Socials": goldFont, scale 0.7, (cx, cy+50-22), z 5

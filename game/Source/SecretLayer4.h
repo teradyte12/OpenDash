@@ -22,7 +22,7 @@ public:
 	// inlined in LevelPage::onSecretDoor (0x446250)
 	static SecretLayer4* create();
 	static ax::Scene* scene();
-	bool init() override;   // 0x585340
+	OD_HOOKABLE bool init() override;   // 0x585340
 
 private:
 	void onChest01(ax::Node* sender);                 // 0x5864b0
@@ -51,4 +51,8 @@ private:
 	std::vector<int> _messageThreads;          // +0x1e0 m_messageThreads (CCDictionary of tagged nodes; its keys in order)
 	bool _exiting = false;                     // +0x1e8 m_exiting
 	bool _keypadEnabled = false;               // setKeypadEnabled
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/SecretLayer4.inc>
+#endif
 };

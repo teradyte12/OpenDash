@@ -88,4 +88,8 @@ private:
 
 	// GD DAT_1408f9478: the tab that was open last time, reopened by the next instance
 	static AX_DLL int s_lastTab;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/GameSettingsLayer.inc>
+#endif
 };

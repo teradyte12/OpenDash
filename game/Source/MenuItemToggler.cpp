@@ -90,6 +90,14 @@ void MenuItemToggler::unselected()
 	activeItem()->unselected();
 }
 
+// CCMenuItemToggler::setEnabled 0x49290: the item and both children
+void MenuItemToggler::setEnabled(bool enabled)
+{
+	MenuItem::setEnabled(enabled);
+	if (_offButton) _offButton->setEnabled(enabled);
+	if (_onButton) _onButton->setEnabled(enabled);
+}
+
 MenuItemToggler* createToggleButton(std::string_view text, std::function<void(MenuItemToggler*)> callback, bool toggled,
 									Menu* menu, Vec2 pos, Node* labelParent, float checkScale, float labelScale,
 									float labelWidth, Vec2 offset, std::string_view font, bool labelAbove, Label** outLabel)

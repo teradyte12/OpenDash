@@ -2,6 +2,7 @@
 #include "ODEnv.h"
 #include "EditLevelLayer.h"
 #include "GameManager.h"
+#include "GameToolbox/conv.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -29,6 +30,7 @@
 #include "axmol/2d/SpriteFrameCache.h"
 #include "GameToolbox/getTextureString.h"
 #include "GameToolbox/audio.h"
+#include "PlayLayer.h"
 #include "GJKeybindManager.h"
 #include "MusicDownloadManager.h"
 #include <fmt/format.h>
@@ -52,6 +54,52 @@ struct SaveData
 };
 
 SaveData g_save;
+
+// GameManager::attachSaveDict
+struct AttachedDict
+{
+	std::string prefix;
+	bool ints;
+	void* dict;
+	const GameManager::SaveDictOps* ops;
+};
+std::vector<AttachedDict> g_dicts;
+
+// the dictionary holding key (a save key, or a listing prefix inside the dictionary's), for bool or int entries
+const AttachedDict* attachedFor(const std::string& key, bool ints)
+{
+	for (const AttachedDict& d : g_dicts)
+		if (d.ints == ints && key.compare(0, d.prefix.size(), d.prefix) == 0)
+			return &d;
+	return nullptr;
+}
+
+// the save keys ("<prefix><key>") of a dictionary's entries that start with prefix, in key order
+std::vector<std::string> attachedKeys(const AttachedDict& d, const std::string& prefix)
+{
+	std::vector<std::string> keys;
+	d.ops->keys(d.dict, keys);
+	std::vector<std::string> out;
+	for (const std::string& k : keys)
+	{
+		std::string full = d.prefix + k;
+		if (full.compare(0, prefix.size(), prefix) == 0) out.push_back(std::move(full));
+	}
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+void eraseWithPrefix(bool ints, const std::string& prefix)
+{
+	auto erase = [&](auto& map) {
+		auto it = map.lower_bound(prefix);
+		auto end = it;
+		while (end != map.end() && end->first.compare(0, prefix.size(), prefix) == 0) ++end;
+		map.erase(it, end);
+	};
+	if (ints) erase(g_save.ints);
+	else erase(g_save.bools);
+}
 
 template <class Map, class V>
 V valueOr(const Map& m, const std::string& key, V fallback)
@@ -130,6 +178,7 @@ GameManager* GameManager::getInstance()
 // GameManager::init (2.2091 0x276310): the save file is found, then read
 bool GameManager::init()
 {
+	calculateBaseKeyForIcons();
 	auto files = ax::FileUtils::getInstance();
 	// OPENDASH_WRITABLE=<dir> runs on a COPY of the save folder (set here: the GameManager touches the saves first)
 	if (const char* w = odGetenv("OPENDASH_WRITABLE"))
@@ -164,24 +213,64 @@ void GameManager::load()
 void GameManager::save()
 {
 	storeMembers();
+	// the attached dictionaries' entries are written with the rest, then leave the maps again
+	for (const AttachedDict& d : g_dicts)
+		if (d.ops->save) d.ops->save(d.dict);
+	for (const AttachedDict& d : g_dicts)
+		for (const std::string& k : attachedKeys(d, d.prefix))
+		{
+			if (d.ints) g_save.ints[k] = d.ops->getInt(d.dict, k.substr(d.prefix.size()));
+			else g_save.bools[k] = true;
+		}
 	if (!GameToolbox::writeSaveFile(_filepath, hps::to_string(g_save)))
 		GameToolbox::log("gamemanager save FAILED - the previous save is untouched");
+	for (const AttachedDict& d : g_dicts)
+		eraseWithPrefix(d.ints, d.prefix);
+}
+
+void* GameManager::saveDict(const std::string& prefix)
+{
+	for (const AttachedDict& d : g_dicts)
+		if (d.prefix == prefix) return d.dict;
+	return nullptr;
+}
+
+void GameManager::attachSaveDict(const std::string& prefix, bool ints, void* dict, const SaveDictOps* ops)
+{
+	eraseWithPrefix(ints, prefix);
+	g_dicts.push_back({prefix, ints, dict, ops ? ops : &saveDictOps});
 }
 
 template<>
-bool GameManager::get<bool>(const std::string& key) { return valueOr(g_save.bools, key, false); }
+bool GameManager::get<bool>(const std::string& key)
+{
+	if (const AttachedDict* d = attachedFor(key, false)) return d->ops->has(d->dict, key.substr(d->prefix.size()));
+	return valueOr(g_save.bools, key, false);
+}
 
 template<>
-int GameManager::get<int>(const std::string& key) { return valueOr(g_save.ints, key, 0); }
+int GameManager::get<int>(const std::string& key)
+{
+	if (const AttachedDict* d = attachedFor(key, true)) return d->ops->getInt(d->dict, key.substr(d->prefix.size()));
+	return valueOr(g_save.ints, key, 0);
+}
 
 template<>
 std::string GameManager::get<std::string>(const std::string& key) { return valueOr(g_save.strings, key, std::string()); }
 
 template<>
-void GameManager::set<bool>(const std::string& key, const bool& val) { g_save.bools[key] = val; }
+void GameManager::set<bool>(const std::string& key, const bool& val)
+{
+	if (const AttachedDict* d = attachedFor(key, false)) return d->ops->setBool(d->dict, key.substr(d->prefix.size()), val);
+	g_save.bools[key] = val;
+}
 
 template<>
-void GameManager::set<int>(const std::string& key, const int& val) { g_save.ints[key] = val; }
+void GameManager::set<int>(const std::string& key, const int& val)
+{
+	if (const AttachedDict* d = attachedFor(key, true)) return d->ops->setInt(d->dict, key.substr(d->prefix.size()), val);
+	g_save.ints[key] = val;
+}
 
 template<>
 void GameManager::set<std::string>(const std::string& key, const std::string& val) { g_save.strings[key] = val; }
@@ -189,10 +278,30 @@ void GameManager::set<std::string>(const std::string& key, const std::string& va
 std::vector<std::string> GameManager::trueBoolKeysWithPrefix(const std::string& prefix)
 {
 	std::vector<std::string> out;
+	if (const AttachedDict* d = attachedFor(prefix, false))
+	{
+		for (const std::string& k : attachedKeys(*d, prefix))
+			out.push_back(k.substr(prefix.size()));
+		return out;
+	}
 	// the map is ordered: every key with this prefix follows lower_bound(prefix) directly
 	for (auto it = g_save.bools.lower_bound(prefix); it != g_save.bools.end() && it->first.rfind(prefix, 0) == 0; ++it)
 		if (it->second)
 			out.push_back(it->first.substr(prefix.size()));
+	return out;
+}
+
+std::vector<std::pair<std::string, int>> GameManager::intEntriesWithPrefix(const std::string& prefix)
+{
+	std::vector<std::pair<std::string, int>> out;
+	if (const AttachedDict* d = attachedFor(prefix, true))
+	{
+		for (const std::string& k : attachedKeys(*d, prefix))
+			out.emplace_back(k.substr(prefix.size()), d->ops->getInt(d->dict, k.substr(d->prefix.size())));
+		return out;
+	}
+	for (auto it = g_save.ints.lower_bound(prefix); it != g_save.ints.end() && it->first.rfind(prefix, 0) == 0; ++it)
+		out.emplace_back(it->first.substr(prefix.size()), it->second);
 	return out;
 }
 
@@ -302,7 +411,7 @@ void GameManager::restoreMembers()
 		GJKeybindManager::sharedState()->deserialize(g_save.strings["GJKB_Binds"]);
 }
 
-// GameManager::firstLoad (2.2091 0x284d80) game variables that start ON (checked by tools/gv_defaults_check.py)
+// GameManager::firstLoad (2.2091 0x284d80): game variables that start ON
 static bool gameVariableDefault(const std::string& key)
 {
 	// OpenDash also turns on "0023" (smooth fix), "0025" (windowed), "0040" (Show Percentage), "9004" (Clicky Cursor);
@@ -312,6 +421,16 @@ static bool gameVariableDefault(const std::string& key)
 	for (const char* k : kOn)
 		if (key == k) return true;
 	return false;
+}
+
+bool GameManager::getUGV(const char* key)
+{
+	return get<bool>(std::string("ugv_") + key);
+}
+
+ax::Color32 GameManager::colorForIdx(int index)
+{
+	return GameToolbox::colorForIdx(index);
 }
 
 bool GameManager::getGameVariable(const char* key)
@@ -414,6 +533,7 @@ void GameManager::reloadAll(bool switchingModes, bool toFullscreen, bool borderl
 	auto scheduler = director->getScheduler();
 	scheduler->schedule([this, scheduler, switchingModes, toFullscreen, borderless](float) {
 		// step 2: the texture / frame / font caches are dropped by LoadingLayer::init (as GD's reloadAllStep2 does)
+		reloadAllStep2();
 		scheduler->schedule([this, scheduler, switchingModes, toFullscreen, borderless](float) {
 			// step 3: the new window mode
 			if (switchingModes)
@@ -425,7 +545,7 @@ void GameManager::reloadAll(bool switchingModes, bool toFullscreen, bool borderl
 			scheduler->schedule([this, scheduler](float) {
 				// step 4 (shaders: Axmol keeps its programs across the reload), step 5: everything loads again
 				scheduler->schedule([this](float) {
-					ax::Director::getInstance()->replaceScene(_reloading ? LoadingLayer::scene() : MenuLayer::scene());
+					ax::Director::getInstance()->replaceScene(_reloading ? LoadingLayer::scene(true) : MenuLayer::scene());
 				}, this, 0.f, 0, 0.f, false, "reloadAllStep5");
 			}, this, 0.f, 0, 0.f, false, "reloadAllStep4");
 		}, this, 0.f, 0, 0.f, false, "reloadAllStep3");
@@ -468,10 +588,11 @@ int GameManager::countForType(int iconType)
 	return 0;
 }
 
-void GameManager::loadIcon(int id, int iconType)
+// the sheet's frames go into the frame cache on first use (and again after a purge); the sheet's texture
+static ax::Texture2D* loadIconSheet(int id, int iconType)
 {
 	const char* prefix = nullptr;
-	switch (iconType)   // sheetNameForIcon :119177
+	switch (iconType)
 	{
 		case 0: prefix = "player"; break;
 		case 1: prefix = "ship"; break;
@@ -482,15 +603,120 @@ void GameManager::loadIcon(int id, int iconType)
 		case 6: prefix = "spider"; break;
 		case 7: prefix = "swing"; break;
 		case 8: prefix = "jetpack"; break;
-		default: return;
+		default: return nullptr;
 	}
-	if (id < 0) return;
 	auto cache = ax::SpriteFrameCache::getInstance();
 	// robot / spider sheets hold parts ("robot_05_01_001.png"), the others the icon itself
 	const bool parts = iconType == 5 || iconType == 6;
 	const std::string probe = parts ? fmt::format("{}_{:02d}_01_001.png", prefix, id) : fmt::format("{}_{:02d}_001.png", prefix, id);
-	if (cache->findFrame(probe)) return;
-	cache->addSpriteFramesWithFile(GameToolbox::getTextureString(fmt::format("{}_{:02d}.plist", prefix, id)));
+	auto frame = cache->findFrame(probe);
+	if (!frame)
+	{
+		cache->addSpriteFramesWithFile(fmt::format("icons/{}_{:02d}.plist", prefix, id).c_str());
+		frame = cache->findFrame(probe);
+	}
+	return frame ? frame->getTexture() : nullptr;
+}
+
+void GameManager::loadIcon(int id, int iconType)
+{
+	if (id < 0) return;
+	loadIcon(id, iconType, -1);
+}
+
+// 0x27d120
+ax::Texture2D* GameManager::loadIcon(int id, int type, int requestID)
+{
+	const std::string sheet = sheetNameForIcon(id, type);
+	if (sheet.empty()) return nullptr;
+	if (_keyStartForIcon.empty()) calculateBaseKeyForIcons();
+	const int key = id + _keyStartForIcon[type] - 1;
+	auto texture = loadIconSheet(id, type);
+	const int held = _iconRequests[requestID][type];
+	if (held != id)
+	{
+		++_iconLoadCounts[key];
+		if (held > 0) unloadIcon(held, type, requestID);
+		_iconRequests[requestID][type] = id;
+	}
+	return texture;
+}
+
+// 0x27d490: the sheet's texture (removed by GD at count 0) stays cached: the frames of the icon stay in the frame cache
+void GameManager::unloadIcon(int id, int type, int requestID)
+{
+	if (id <= 0) return;
+	if (_keyStartForIcon.empty()) calculateBaseKeyForIcons();
+	const int key = id + _keyStartForIcon[type] - 1;
+	--_iconLoadCounts[key];
+	if (id <= 1 && _iconLoadCounts[key] <= 0) _iconLoadCounts[key] = 1;
+	auto& held = _iconRequests[requestID];
+	held.erase(type);
+	if (held.empty()) _iconRequests.erase(requestID);
+}
+
+// 0x27d910
+std::string GameManager::sheetNameForIcon(int id, int type)
+{
+	static const char* const kPrefixes[] = {"player_", "ship_", "player_ball_", "bird_", "dart_", "robot_", "spider_", "swing_", "jetpack_"};
+	if (type < 0 || type > 8) return {};
+	return fmt::format("icons/{}{}{}", kPrefixes[type], id < 10 ? "0" : "", id);
+}
+
+// GameManager::init
+void GameManager::calculateBaseKeyForIcons()
+{
+	_keyStartForIcon = {0, 485, 654, 772, 921, 1017, 1085, 1154, 1197};
+	for (int i = 0; i < 1205; i++) _iconLoadCounts[i] = 0;
+}
+
+// 0x287870: the icon load counts and the loaded death effect are reset (the caches themselves are dropped by
+// LoadingLayer::init)
+void GameManager::reloadAllStep2()
+{
+	_iconLoadCounts.clear();
+	_loadedDeathEffect = 0;
+}
+
+void GameManager::fmodUpdate(float dt)
+{
+	if (fmodRoutes.update) fmodRoutes.update(dt);
+}
+
+void GameManager::fmodFadeOutMusic(float duration, int channel)
+{
+	if (fmodRoutes.fadeOutMusic) fmodRoutes.fadeOutMusic(duration, channel);
+	else fmodFadeOutMusicBody(duration, channel);
+}
+
+// FMODAudioEngine::playEffect(path) 0x5f980 = playEffect(path, 1.0, 0.0, 1.0)
+int GameManager::fmodPlayEffect(const std::string& path)
+{
+	if (fmodRoutes.playEffect) return fmodRoutes.playEffect(path);
+	return fmodPlayEffect(path, 1.f, 0.f, 1.f);
+}
+
+int GameManager::fmodPlayEffect(const std::string& path, float speed, float p2, float volume)
+{
+	if (fmodRoutes.playEffectEx) return fmodRoutes.playEffectEx(path, speed, p2, volume);
+	return fmodPlayEffectBody(path, speed, p2, volume);
+}
+
+// FMODAudioEngine::fadeOutMusic 0x654a0: a linear fade of the song on music channel 0 (`channel` is not read): the
+// level's song while a level plays one, else the menu music
+void GameManager::fmodFadeOutMusicBody(float duration, int channel)
+{
+	(void)channel;
+	if (auto pl = PlayLayer::getInstance(); pl && pl->fadeOutSong(duration)) return;
+	if (getInstance()->_menuMusicID != -1) GameToolbox::fadeMusic(duration, 1.f, 0.f);
+}
+
+// FMODAudioEngine::playEffect(path, speed, p2, volume) 0x5fa00 -> playEffectAdvanced: `speed` is the frequency
+// multiplier, `p2` (playEffectAdvanced's unnamed float) has no OpenDash equivalent
+int GameManager::fmodPlayEffectBody(const std::string& path, float speed, float p2, float volume)
+{
+	(void)p2;
+	return GameToolbox::playEffect(path, volume, speed);
 }
 
 // GameManager::playMenuMusic (:113958-113985). Gain 0.2 = the menu gain PlayLayer::exit uses.

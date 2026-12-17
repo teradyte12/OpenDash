@@ -8,6 +8,7 @@ namespace ax
 {
 	class Node;
 }
+class MenuItemSpriteExtra;
 
 // GD FriendRequestPopup (2.2091 init 0x3a16e0, loadFromGJFriendRequest 0x3a1ed0): a 340 x 190 panel with the sender,
 // the message, its age and the action buttons.
@@ -22,6 +23,7 @@ public:
 	FriendRequestRow row;
 	bool sent = false;
 	bool ignored = false;
+	MenuItemSpriteExtra* _closeBtn = nullptr;   // m_closeBtn +0x2c8
 
 private:
 	void onClose(ax::Node*);
@@ -30,4 +32,8 @@ private:
 	void onRemoveClicked(ax::Node*);   // onRemove 0x3a2b30
 	void onBlockClicked(ax::Node*);    // onBlock 0x3a2c60
 	void onReportClicked(ax::Node*);   // 0x3a2ed0
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/FriendRequestPopup.inc>
+#endif
 };

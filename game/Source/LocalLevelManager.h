@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "GDArrayRef.h"
+
 class GJGameLevel;
 namespace GameToolbox { struct GDNode; }
 
@@ -28,6 +30,9 @@ public:
 	// GManager::save -> encodeDataTo (0x46b790): LLM_01 levels, LLM_02 = 51, LLM_03 the level lists (kept as loaded),
 	// saveRootSubDictToCompressedFile (gzip level 1 + XOR 11) through GameToolbox::writeSaveFile (atomic, .bak)
 	bool save();
+	// keeps the GD API's m_localLevels / m_localLists (_gdLocalLevels / _gdLocalLists) in step with the vectors; run after
+	// every change to them
+	void geodeSync(bool create = false);
 	// remove a local level (GameLevelManager::deleteLevel, levelType 2: removeObject from m_localLevels)
 	void removeLevel(GJGameLevel* level);
 	// OpenDash's one-way import: the levels of real GD's %LOCALAPPDATA%/GeometryDash/CCLocalLevels.dat (read only,
@@ -46,4 +51,11 @@ private:
 	std::vector<GJGameLevel*> _removed;   // deleted levels stay alive (screens may still point at them)
 	std::vector<std::shared_ptr<struct GJLevelList>> _localLists;
 
+
+	GDArrayRef _gdLocalLevels;   // m_localLevels: _localLevels + what mods add
+	GDArrayRef _gdLocalLists;    // m_localLists: _localLists + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/LocalLevelManager.inc>
+#endif
 };

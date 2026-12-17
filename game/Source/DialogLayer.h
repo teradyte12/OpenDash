@@ -5,6 +5,7 @@
 
 #include "axmol/2d/Layer.h"
 #include "axmol/base/Vector.h"
+#include "GDArrayRef.h"
 #include "TextArea.h"
 
 namespace ax
@@ -30,6 +31,10 @@ public:
 	ax::Color32 _nameColor;     // +0x7c (ccColor3B)
 	float _textScale = 1.f;     // +0x80
 	bool _unskippable = false;  // +0x84 (a tap cannot cut its typewriter short)
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/DialogObject.inc>
+#endif
 };
 
 class DialogLayer;
@@ -40,6 +45,10 @@ class DialogDelegate
 public:
 	virtual ~DialogDelegate() = default;
 	virtual void dialogClosed(DialogLayer*) {}
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/DialogDelegate.inc>
+#endif
 };
 
 // GD 2.2091 DialogLayer (0x174ae0): the character dialog box over a 150-alpha black layer (touch priority -501,
@@ -55,19 +64,21 @@ public:
 		return createDialogLayer(object, {}, background);
 	}
 
-	void displayNextObject();
-	void displayDialogObject(DialogObject* object);
-	void updateNavButtonFrame();
-	void handleDialogTap();
+	// (hookable by Geode mods: displayNextObject 0x1750b0, displayDialogObject 0x175110, updateNavButtonFrame 0x175460,
+	// handleDialogTap 0x1754e0, addToMainScene 0x175660, onClose 0x1756d0, animateIn 0x175a20)
+	OD_HOOKABLE void displayNextObject();
+	OD_HOOKABLE void displayDialogObject(DialogObject* object);
+	OD_HOOKABLE void updateNavButtonFrame();
+	OD_HOOKABLE void handleDialogTap();
 	// DialogLayer::addToMainScene: the running scene, z max(1000, highest + 1)
-	void addToMainScene();
-	void onClose();
+	OD_HOOKABLE void addToMainScene();
+	OD_HOOKABLE void onClose();
 	void keyBackClicked() override { onClose(); }
 	void fadeInTextFinished(TextArea*) override;
 	// DialogLayer::animateInRandomSide (0x175830)
 	void animateInRandomSide();
 	// GD's unnamed 0x175a20: 1 scale in, 2 from the left, 3 from the right, 4 from the top, 5 in place
-	void animateIn(int type);
+	OD_HOOKABLE void animateIn(int type);
 
 	ax::Layer* getMainLayer() const { return _mainLayer; }
 
@@ -91,4 +102,10 @@ private:
 	intptr_t _touchID = -1;                // CCTouchDelegate +0x118
 	ax::PointerEventListener* _touchListener = nullptr;
 	ax::KeyboardEventListener* _keyListener = nullptr;
+
+	GDArrayRef _gdDialogObjects;   // the GD API's m_dialogObjects: _objects + what mods add
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/DialogLayer.inc>
+#endif
 };

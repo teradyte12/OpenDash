@@ -64,7 +64,8 @@ namespace
 FRequestProfilePage* FRequestProfilePage::create(int tab)
 {
 	auto ret = new FRequestProfilePage();
-	if (ret && ret->init(tab))
+	ret->_createTab = tab;
+	if (ret && ret->init(tab == 1))
 	{
 		ret->autorelease();
 		return ret;
@@ -73,7 +74,12 @@ FRequestProfilePage* FRequestProfilePage::create(int tab)
 	return nullptr;
 }
 
-bool FRequestProfilePage::init(int tab)
+bool FRequestProfilePage::init(bool sent)
+{
+	return initTab(sent ? 1 : (_createTab == 2 ? 2 : 0));
+}
+
+bool FRequestProfilePage::initTab(int tab)
 {
 	if (!PopupLayer::init())
 		return false;
@@ -113,14 +119,14 @@ bool FRequestProfilePage::init(int tab)
 	_mainLayer->addChild(_loading, 10);
 
 	_buttonMenu = GDMenu::create();
-	_buttonMenu->setPosition(Vec2::zero);
+	_buttonMenu->setPosition({cx - 220.f + 10.f, cy + 145.f - 10.f});   // init 0x20f420: the menu sits on the back button
 	_mainLayer->addChild(_buttonMenu, 30);
 
 	auto backBtn = MenuItemSpriteExtra::create(Sprite::createWithSpriteFrameName("GJ_backBtn_001.png"),
 		[this](Node* s) { onClose(s); });
 	backBtn->setSizeMult(1.6f);
 	_buttonMenu->addChild(backBtn);
-	backBtn->setPosition(_buttonMenu->convertToNodeSpace({cx - 220.f + 10.f, cy + 145.f - 10.f}));
+	backBtn->setPosition(Vec2::zero);
 
 	// delete / ignore of the selected rows (ButtonSprite "Ignore" or "Delete", GJ_button_06) and the "All" toggler
 	const bool ignoredTab = tab == 2;

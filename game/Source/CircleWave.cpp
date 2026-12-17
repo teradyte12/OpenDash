@@ -49,7 +49,7 @@ bool CircleWave::init(float startRadius, float endRadius, float duration, bool f
 		_opacity = 0.f;
 		auto* opacity = Sequence::create(ActionTween::create(duration * 0.5f, "opacity", _opacity, 255.f),
 										 ActionTween::create(duration * 0.5f, "opacity", 255.f, 0.f),
-										 CallFunc::create([this]() { removeFromParent(); }), nullptr);
+										 CallFunc::create([this]() { removeMeAndCleanup(); }), nullptr);
 		tweens = Spawn::create(ActionTween::create(duration, "radius", startRadius, endRadius), opacity, nullptr);
 	}
 	else
@@ -62,7 +62,7 @@ bool CircleWave::init(float startRadius, float endRadius, float duration, bool f
 			opacity = EaseOut::create(opacity, 2.f);
 		}
 		tweens = Sequence::create(Spawn::create(radius, opacity, nullptr),
-								  CallFunc::create([this]() { removeFromParent(); }), nullptr);
+								  CallFunc::create([this]() { removeMeAndCleanup(); }), nullptr);
 	}
 	Director::getInstance()->getActionManager()->addAction(static_cast<Action*>(tweens), this, false);
 	scheduleUpdate();
@@ -83,6 +83,39 @@ void CircleWave::updateTweenAction(float value, std::string_view key)
 void CircleWave::update(float)
 {
 	syncFollow();
+#ifndef OD_GEODE_HOST
+	buildCircle();
+#endif
+}
+
+#ifdef OD_GEODE_HOST
+void CircleWave::draw()
+{
+	buildCircle();
+	DrawNode::draw();
+}
+
+void CircleWave::setPosition(const ax::Vec2& position)
+{
+	DrawNode::setPosition(0.f, 0.f);   // (the float overload: the Vec2 one calls back into ours)
+	_circlePos = position;
+}
+#endif
+
+void CircleWave::removeMeAndCleanup()
+{
+	if (_delegate) _delegate->circleWaveWillBeRemoved(this);
+	removeFromParent();
+}
+
+// 0x513870
+void CircleWaveArrayDelegate::circleWaveWillBeRemoved(CircleWave* circleWave)
+{
+	array->remove(circleWave);
+}
+
+void CircleWave::buildCircle()
+{
 	clear();
 	unsigned int segments = 10;
 	if (_radius >= 10.f) segments = _radius >= 20.f ? (_radius >= 40.f ? (_radius < 200.f ? 30 : 50) : 20) : 15;
@@ -90,12 +123,12 @@ void CircleWave::update(float)
 	const ax::Color c{_color.r / 255.f, _color.g / 255.f, _color.b / 255.f, alpha / 255.f};
 	if (_filled)
 	{
-		drawSolidCircle(Vec2(0.f, 0.f), _radius, 0.f, segments, c);
+		drawSolidCircle(_circlePos, _radius, 0.f, segments, c);
 		return;
 	}
 	float viewScale = 1.f;
 	if (auto* view = Director::getInstance()->getRenderView()) viewScale = std::max(view->getScaleY(), 0.001f);
-	drawCircle(Vec2(0.f, 0.f), _radius, 0.f, segments, false, c, _lineWidth / viewScale);
+	drawCircle(_circlePos, _radius, 0.f, segments, false, c, _lineWidth / viewScale);
 }
 
 void CircleWave::followNode(Node* node)
@@ -345,7 +378,7 @@ LightFlash* LightFlash::create()
 
 void LightFlash::playEffect(Vec2 pos, Color32 color, float startW, float startWVar, float endW, float endWVar,
 							float height, float dur, float durVar, float delayStep, float delayBase, float delayVar,
-							float rot, float rotVar, float op, float opVar, int count, float fadeDelay)
+							float rot, float rotVar, float op, float opVar, int count, bool, bool, float fadeDelay)
 {
 	// evenly spread slots ("%0.1f" strings in GD)
 	std::vector<float> slots;
@@ -355,10 +388,11 @@ void LightFlash::playEffect(Vec2 pos, Color32 color, float startW, float startWV
 	float maxDelay = 0.f;
 	for (int i = 0; i < count; i++)
 	{
+		// rand() order of 0x470c0: delay, duration, end width, start width
 		const float delay = (delayBase + i * delayStep) + delayVar * lightRand2();
-		const float w0 = startW + startWVar * lightRand2();
-		const float w1 = endW + endWVar * lightRand2();
 		const float d = dur + durVar * lightRand2();
+		const float w1 = endW + endWVar * lightRand2();
+		const float w0 = startW + startWVar * lightRand2();
 		auto strip = LightStrip::create(w0, w1, height, d, delay);
 		if (!strip) continue;
 		addChild(strip, 1);

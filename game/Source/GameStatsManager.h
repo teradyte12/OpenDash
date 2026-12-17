@@ -18,11 +18,23 @@ class GJRewardItem;
 // mcs/ocs/gcs/tcs_ os/ts_ gds/tds_ <ck>, ugv_, ach_. Not ported: challenges / paths, +404 cache byte.
 namespace GameStatsManager
 {
+	// GD's GameStatsManager object (sharedState 0x2d6890): OpenDash keeps its data in the GameManager save
+	// and the rest of this namespace, but the GD functions mods hook are its members here; the namespace functions of
+	// the same name call them
+	class Manager
+	{
+	public:
+		static Manager* sharedState();
+		OD_HOOKABLE int getStat(const char* key);                     // 0x2db160
+		OD_HOOKABLE void incrementStat(const char* key, int amount);  // 0x2da460
+		OD_HOOKABLE bool isItemUnlocked(int type, int id);            // 0x2e9470
+	};
+
 	inline void save() { GameManager::getInstance()->save(); }
 	// m_skipIncrementChallenge: on while registerRewardsFromItem pays a chest (no "14" -> "22" mirror)
 	inline bool skipIncrementChallenge = false;
 
-	inline int getStat(const std::string& key) { return GameManager::getInstance()->get<int>("gsm_stat_" + key); }
+	inline int getStat(const std::string& key) { return Manager::sharedState()->getStat(key.c_str()); }
 
 	inline void setStat(const std::string& key, int value)
 	{
@@ -30,26 +42,11 @@ namespace GameStatsManager
 		AchievementManager::checkStatAchievement(key);
 	}
 
-	// GameStatsManager::incrementStat (gd-ida-decomp.cpp:355252-355300; 1-arg overload :355316). "14" (orbs) is mirrored into "22" while
+	// GameStatsManager::incrementStat (:355252-355300; 1-arg overload :355316). "14" (orbs) is mirrored into "22" while
 	// m_skipIncrementChallenge (2.2091 0x2da460) is false (true only in registerRewardsFromItem); "13" (diamonds) into "29" always.
 	inline void incrementStat(const std::string& key, int amount = 1, bool doSave = true)
 	{
-		std::string k = key;
-		int n = 0;
-		do
-		{
-			while (true)
-			{
-				if (amount)
-					setStat(k, getStat(k) + amount);
-				else
-					AchievementManager::checkStatAchievement(k);
-				n = std::atoi(k.c_str());
-				if (n == 14 && !skipIncrementChallenge) { k = "22"; continue; }
-				break;
-			}
-			k = "29";
-		} while (n == 13);
+		Manager::sharedState()->incrementStat(key.c_str(), amount);
 		if (doSave) save();
 	}
 
@@ -130,7 +127,7 @@ namespace GameStatsManager
 	}
 
 	// 0x2e9470: bought, or in an unlocked chest. (12, 4) = Master Emblem
-	bool isItemUnlocked(int type, int key);
+	inline bool isItemUnlocked(int type, int key) { return Manager::sharedState()->isItemUnlocked(type, key); }
 
 	// GameStatsManager::isItemEnabled / toggleEnableItem: switch items (12/17 Practice Music Sync) in the stats dictionary (+0x378).
 	// No shop here, so 12/17 counts as bought (practiceMusicSyncUnlocked)
@@ -143,7 +140,7 @@ namespace GameStatsManager
 	// item (12, 16) the Music Customizer (SongInfoLayer's Menu / Practice music toggles): no shop either - it counts as bought
 	inline bool musicCustomizerUnlocked() { return true; }
 
-	inline bool getUGV(const std::string& key) { return GameManager::getInstance()->get<bool>("ugv_" + key); }
+	inline bool getUGV(const std::string& key) { return GameManager::getInstance()->getUGV(key.c_str()); }
 
 	inline void setUGV(const std::string& key, bool value)
 	{
@@ -192,6 +189,35 @@ namespace GameStatsManager
 	inline bool hasCompletedMainLevelID(int id) { return hasCompletedKey("n_" + std::to_string(id)); }
 	inline bool hasCompletedOnlineLevelID(int id) { return hasCompletedKey("c_" + std::to_string(id)); }
 	inline bool hasCompletedGauntletLevelID(int id) { return hasCompletedKey("g_" + std::to_string(id)); }
+	// GameStatsManager::hasCompletedMapPack (0x2e2890): "pack_%i" in m_completedLevels ("gsm_cl_"); a claim stored by
+	// older OpenDash versions ("gsm_mpack_") counts too
+	inline bool hasCompletedMapPack(int packID)
+	{
+		auto gm = GameManager::getInstance();
+		return gm->get<bool>("gsm_cl_pack_" + std::to_string(packID)) || gm->get<bool>("gsm_mpack_" + std::to_string(packID));
+	}
+	// GameStatsManager::setStarsForMapPack (0x2e2970): m_completedMappacks (GS_5) "pack_%i" = the stars ("gsm_cmp_")
+	inline void setStarsForMapPack(int packID, int stars)
+	{
+		GameManager::getInstance()->set<int>("gsm_cmp_pack_" + std::to_string(packID), stars);
+	}
+	// GameStatsManager::completedMapPack (0x2e26f0, MapPackCell::onClaimReward): "pack_%i" into m_completedLevels; a pack
+	// of 3+ levels pays its stars (0 above 10) into "6", its coins (0 above 2) into "8", "7" + 1, and setStarsForMapPack
+	inline void completedMapPack(int packID, int levelCount, int packStars, int packCoins)
+	{
+		if (hasCompletedMapPack(packID))
+			return;
+		GameManager::getInstance()->set<bool>("gsm_cl_pack_" + std::to_string(packID), true);
+		if (levelCount >= 3)
+		{
+			const int stars = packStars <= 10 ? packStars : 0;
+			incrementStat("6", stars, false);
+			incrementStat("8", packCoins <= 2 ? packCoins : 0, false);
+			incrementStat("7", 1, false);
+			setStarsForMapPack(packID, stars);
+		}
+	}
+
 	// GameStatsManager::getGauntletRewardKey (:353958): "g_" + the pack id
 	inline std::string gauntletRewardKey(int id) { return "g_" + std::to_string(id); }
 	// GameStatsManager::isSpecialChestUnlocked (2.2091 0x2ee780): the key is in m_miscChests (GS_21). Written by
