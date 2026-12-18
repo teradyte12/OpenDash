@@ -42,16 +42,16 @@ public:
 	// ProfilePage::onClose (0x5551f0) / keyBackClicked (0x555280): close the popup
 	void onClose();
 
-	// ProfilePage::onUpdate (0x54df70): refresh button ("GJ_updateBtn_001")
-	void onUpdate(ax::Node* sender);
+	// ProfilePage::onUpdate (0x551c60): refresh button ("GJ_updateBtn_001")
+	OD_HOOKABLE void onUpdate(ax::Object* sender);
 
-	// ProfilePage::onStatInfo (0x552000): tag 1 stars, 2 moons, 3 demons, 4 followers (the stat icon tags)
-	void onStatInfo(ax::Node* sender);
+	// ProfilePage::onStatInfo (0x555d50): tag 1 stars, 2 moons, 3 demons, 4 followers (the stat icon tags)
+	OD_HOOKABLE void onStatInfo(ax::Object* sender);
 
-	// ProfilePage::onInfo (0x552550): the (i) button
-	void onInfo(ax::Node* sender);
+	// ProfilePage::onInfo (0x5562a0): the (i) button
+	OD_HOOKABLE void onInfo(ax::Object* sender);
 
-	// GD ProfilePage::loadPageFromUserInfo; the page's score is _userScore (GD's m_score), set by the caller
+	// GD ProfilePage::loadPageFromUserInfo: retains the score as _userScore (GD m_score)
 	OD_HOOKABLE void loadPageFromUserInfo(GJUserScore* userScore);   // 0x552b60
 
 	// GJSocialManager::UserInfoDelegate (ProfilePage::getUserInfoFinished 0x5554b0)
@@ -110,13 +110,13 @@ private:
 	void onMyLists();                                         // 0x552c50
 	void onPostComment();                                     // ProfilePage::onComment 0x552f10
 	// posts browser (ProfilePage::setupCommentsBrowser 0x5564f0)
-	void setupCommentsBrowser(const std::vector<GJComment>* comments);
+	void setupCommentsBrowser(const std::vector<ax::RefPtr<GJComment>>* comments);
 	void loadPage(int page);
 	void updatePageArrows();
 
 	int _accountID = 0;
 	bool _ownProfile = false;
-	GJUserScore* _userScore = nullptr;     // GD m_userScore (+0x2d8)
+	ax::RefPtr<GJUserScore> _userScore;    // GD m_score (+0x2d8): the downloaded score itself, retained
 
 	LoadingCircle* _loading = nullptr;     // +0x368
 	ax::Label* _errorMsg = nullptr;        // +0x2e0 "Something went wrong..."

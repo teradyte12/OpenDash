@@ -35,12 +35,14 @@ private:
 	void onSecretLevel();                             // 0x57a130
 public:
 	OD_HOOKABLE void onDoor(ax::Object* sender = nullptr);   // 0x57a3e0
+	OD_HOOKABLE void onSubmit(ax::Object* sender = nullptr);   // 0x57ad00
 private:
-	void onSubmit();                                  // 0x57ad00
 	void textInputOpened();                           // 0x57ca50
 	void textInputClosed();                           // 0x57cbb0
+public:
 	void updateSearchLabel(const std::string& text);  // 0x57cc90
 	void updateMessageLabel(const std::string& text); // 0x57cfb0
+private:
 	std::string getMessage();                         // 0x57d040
 	std::string getThreadMessage();                   // 0x57d1b0
 	std::string getBasicMessage();                    // 0x57d8b0

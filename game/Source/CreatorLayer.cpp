@@ -328,7 +328,7 @@ void CreatorLayer::onButton(int index)
 	auto dir = Director::getInstance();
 	switch (index)
 	{
-	case 0: return dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::myLevels()));   // onMyLevels
+	case 0: dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::myLevels())); return;   // onMyLevels
 	case 1:   // onSavedLevels: Favorite Lists when it was left there (unless gv 0218 / 0219 / 0077), else Saved; folder =
 	          // gv 0092, at most 999
 	{
@@ -337,9 +337,9 @@ void CreatorLayer::onButton(int index)
 			&& !gm->getGameVariable("0077");
 		auto* search = GJSearchObject::create(lists ? (SearchType)0x67 : kGJSearchTypeSavedLevels);
 		search->_folder = std::clamp(GameManager::getInstance()->getIntGameVariable("0092"), 0, 999);
-		return dir->pushScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(search)));
+		dir->pushScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(search))); return;
 	}
-	case 2: return dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::leaderboards()));   // onLeaderboards
+	case 2: dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::leaderboards())); return;   // onLeaderboards
 	case 3: return onChallenge();   // onChallenge
 	case 4: return onMultiplayer();   // onMultiplayer
 	case 5: return onAdventureMap();   // onAdventureMap
@@ -347,11 +347,11 @@ void CreatorLayer::onButton(int index)
 	case 7: return onDailyPage(1);   // onWeeklyLevel
 	case 8: return onDailyPage(2);   // onEventLevel
 	case 9: return onGauntlets();   // onGauntlets
-	case 10: return dir->pushScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(GJSearchObject::create(kGJSearchTypeFeatured))));   // onFeaturedLevels
-	case 11: return dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::topLists()));   // onTopLists
+	case 10: dir->pushScene(TransitionFade::create(0.5f, LevelBrowserLayer::scene(GJSearchObject::create(kGJSearchTypeFeatured)))); return;   // onFeaturedLevels
+	case 11: dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::topLists())); return;   // onTopLists
 	case 12: return CreatorDestinations::showPaths();   // onPaths
-	case 13: return dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::mapPacks()));   // onMapPacks
-	case 14: return dir->pushScene(TransitionFade::create(0.5f, LevelSearchLayer::scene()));   // onOnlineLevels
+	case 13: dir->pushScene(TransitionFade::create(0.5f, CreatorDestinations::mapPacks())); return;   // onMapPacks
+	case 14: dir->pushScene(TransitionFade::create(0.5f, LevelSearchLayer::scene())); return;   // onOnlineLevels
 	}
 }
 

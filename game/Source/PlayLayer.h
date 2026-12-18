@@ -2,6 +2,7 @@
 #include "GameToolbox/scenetime.h"
 #include "OdThread.h"
 #include <cfloat>
+#include <cmath>
 #include <functional>
 #include <string_view>
 #include <unordered_map>
@@ -334,7 +335,6 @@ public:
 	bool tracksPercent() const { return !isPlatformer() || _hasProgressObject; }
 	bool _hasProgressObject = false;           // +0x3b80 (Android +0x38f0): set by PlayLayer::addObject for id 3663
 	std::vector<GameObject*> _startPosObjects; // GJBaseGameLayer +0x3098 m_startPosObjects (sortStartPosObjects order)
-	std::vector<std::unique_ptr<StartPosSettings>> _startPosSettings;   // the objects' settings (GameObject::_startPos)
 	void parseStartPosKey(GameObject* startPos, std::string_view key, std::string_view value);
 	void registerStartPos(GameObject* startPos);   // PlayLayer::addObject: StartPosObject -> m_startPosObjects
 	void sortStartPosObjects();                     // GJBaseGameLayer::sortStartPosObjects (Android 0x99da10)
@@ -538,7 +538,7 @@ public:
 	void replayBeginTick();
 	// GJBaseGameLayer::handleButton's tail (:463999): every press/release of player 1's button reaches the
 	// registered touch actions while player 1 is alive. `_buttonHeld` = the physical button (edges only).
-	void buttonEdge(bool down);
+	void buttonEdge(bool down, bool player1 = true);
 	// Click Between Steps / Click On Steps (gv 0177 / 0176): presses go into the timestamped queue (+0x3300), processQueuedButtons
 	// applies the due ones; Click Between Steps splits a step in two on a press in its second half (GJBaseGameLayer::update).
 	struct QueuedButton { bool down; double t; int button = 1; bool player1 = true; };   // button: PlayerButton 1 jump, 2 left, 3 right
@@ -652,6 +652,13 @@ public:
 		_appliedWarp = w;
 		_timeSpeedPending = false;
 		ax::Director::getInstance()->getScheduler()->setTimeScale(w * _editorTimeSpeed);
+	}
+	// GJBaseGameLayer::updateTimeWarp (0x33ef60): m_timeWarp = clamp(0.1, 2); applied at once only when that is 1.
+	// (GD also zeroes m_queuedTimeWarp, which OpenDash does not keep)
+	void updateTimeWarp(float timeWarp)
+	{
+		_timeWarp = fmaxf(0.1f, fminf(timeWarp, 2.0f));
+		if (_timeWarp == 1.0f) applyTimeWarp(_timeWarp);
 	}
 	// LevelEditorLayer +0x3560 / +0x3564: the pause screen's Time slider in a playtest (0x33efbe: warp x it; 0x33f044:
 	// the music's time scale)

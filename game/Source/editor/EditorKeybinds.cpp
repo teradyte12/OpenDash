@@ -556,6 +556,7 @@ void EditorUI::focusOn(Vec2 p)
 void EditorUI::goToBuildTab(int tab)
 {
 	if (_selectedTab == tab || (_selectedMode != 2 && _selectedTab != -1)) return;
+	gdReadBackTabs();
 	const int last = (int)_createBars.size() - 1;
 	if ((unsigned)last < (unsigned)tab) tab = last;
 	selectBuildTab(tab);

@@ -9,6 +9,8 @@
 #include "external/json.hpp"
 #include "axmol/base/Object.h"
 #include "axmol/base/RefPtr.h"
+#include "GJUserScore.h"
+#include "GJFriendRequest.h"
 #include "LevelManagerDelegate.h"
 #include "GDArrayRef.h"
 #ifdef OD_GEODE  // headers the GD API below uses
@@ -22,7 +24,7 @@ class GJUserScore;
 struct GJMapPack;
 
 // GJComment::create(CCDictionary*) (0x270a60): keys "~" separated
-struct GJComment
+struct GJCommentData
 {
 	int levelID = 0;          // 1
 	std::string text;         // 2 (url-safe base64)
@@ -41,10 +43,26 @@ struct GJComment
 	int commentType = 0;
 	unsigned char r = 255, g = 255, b = 255;   // 12 "r,g,b" (only with a badge)
 	std::string userName;
-	std::shared_ptr<GJUserScore> user;   // the ":"-separated user section
+	ax::RefPtr<GJUserScore> user;        // the ":"-separated user section
 	bool hasLevelID = false;             // +0x1c8: key 1 != 0 (GJComment::create 0x270a60)
 	bool commentDeleted = false;         // GD m_commentDeleted: set once the comment's delete was sent (CommentCell)
+};
 
+// A CCNode as in GD (GJComment::create 0x270a60): the download's object is the one the lists and cells hold. A copy is
+// a new node with the same values.
+class GJComment : public ax::Node, public GJCommentData
+{
+public:
+	GJComment() = default;
+	GJComment(const GJComment& other) : ax::Node(), GJCommentData(other) {}
+	GJComment& operator=(const GJComment& other)
+	{
+		GJCommentData::operator=(other);
+		return *this;
+	}
+	// autoreleased, as GD's create
+	static GJComment* create();
+	static GJComment* createWithDict(const GJUserScore::ResponseDict& dict);   // create(CCDictionary*) 0x270a60
 
 #ifdef OD_GEODE  // GD API for Geode mods
 #    include <Geode/opendash/mixin/GJComment.inc>
@@ -108,7 +126,7 @@ public:
 	{
 		std::vector<GJGameLevel*> levels;
 		std::vector<std::shared_ptr<GJLevelList>> lists;    // search mode 1 (getLevelLists)
-		std::vector<std::shared_ptr<GJUserScore>> users;   // search type 14 (getUsers)
+		std::vector<ax::RefPtr<GJUserScore>> users;   // search type 14 (getUsers)
 		std::vector<std::shared_ptr<GJMapPack>> packs;     // search type 9 (getGJMapPacks21)
 		PageInfo page;
 		double time = 0.0;
@@ -141,9 +159,10 @@ public:
 
 	struct CommentResult
 	{
-		std::vector<GJComment> comments;
+		std::vector<ax::RefPtr<GJComment>> comments;
 		PageInfo page;
 		double time = 0.0;
+		std::string pageInfo;   // the reply's "total:offset:count" (setupPageInfo)
 	};
 	struct CommentDelegate
 	{
@@ -152,6 +171,54 @@ public:
 		virtual void loadCommentsFailed(const std::string& key) = 0;
 	};
 	CommentDelegate* _commentDelegate = nullptr;
+
+	// LeaderboardManagerDelegate (GD m_leaderboardManagerDelegate): the global and level leaderboards
+	struct LeaderboardDelegate
+	{
+		virtual ~LeaderboardDelegate() = default;
+		virtual void loadLeaderboardFinished(const std::vector<ax::RefPtr<GJUserScore>>& scores, const std::string& key) = 0;
+		virtual void loadLeaderboardFailed(const std::string& key) = 0;
+	};
+	LeaderboardDelegate* _leaderboardDelegate = nullptr;
+	// the stored leaderboards ("lb_%i_%i" / "ll_%i_%i_%i", storeSearchResult 0x221580)
+	const std::vector<ax::RefPtr<GJUserScore>>* getStoredScores(const std::string& key) const;
+	void resetStoredScores(const std::string& key);
+	// getLeaderboardScores (0x2380b0): getGJScores20.php under "lb_%i_%i" (type, stat)
+	void getLeaderboardScores(int type, int stat);
+	// getUserSearch (inline in 2.2091, FriendPickerPopup 0xe79e0): getGJUserSearch.php under "userSearch". False when
+	// that search is still in flight.
+	bool getUserSearch(const std::string& str);
+
+	// ---- GD's response handlers (onProcessHttpRequestCompleted 0x2195e0 hands every reply on with its download key)
+	OD_HOOKABLE void onGetLevelCommentsCompleted(std::string response, std::string tag);       // 0x23c890
+	OD_HOOKABLE void onGetAccountCommentsCompleted(std::string response, std::string tag);     // 0x23d100
+	OD_HOOKABLE void onGetGJUserInfoCompleted(std::string response, std::string tag);          // 0x23a830
+	OD_HOOKABLE void onGetFriendRequestsCompleted(std::string response, std::string tag);      // 0x254400
+	OD_HOOKABLE void onGetLeaderboardScoresCompleted(std::string response, std::string tag);   // 0x2384c0
+	OD_HOOKABLE void onGetLevelLeaderboardCompleted(std::string response, std::string tag);    // 0x239480
+	OD_HOOKABLE void onGetUsersCompleted(std::string response, std::string tag);               // 0x23a170
+	OD_HOOKABLE void onGetUserSearchCompleted(std::string response, std::string tag);          // 0x253530
+
+	// GD's download keys (m_downloadObjects): OpenDash keeps them per request kind, here and in GJSocialManager
+	bool isDLActive(char const* tag);            // 0x2219d0
+	void addDLToActive(char const* key);         // 0x221aa0
+	void removeDLFromActive(char const* key);    // 0x221b70
+	int getSplitIntFromKey(char const* key, int index);   // 0x23dde0
+	int levelIDFromCommentKey(char const* key);           // 0x23def0
+	// responseToDict (0x261840): "~" separated pairs when colon is set, else ":"
+	static GJUserScore::ResponseDict parseResponseDict(std::string_view response, bool colon);
+	// createAndGetCommentsFull (0x23d680): id = the level (keyType 0 / 2) or the account of account comments
+	std::vector<ax::RefPtr<GJComment>> createAndGetCommentsFull(const std::string& str, int id, bool accountComments, int keyType);
+	// createAndGetScores (0x21ec40): '|' separated records, each GJUserScore gets type as its m_scoreType
+	std::vector<ax::RefPtr<GJUserScore>> createAndGetScores(const std::string& str, int type);
+	// storeCommentsResult (0x23e010): comments, or the scores of a friend request page ("fReq...")
+	void storeCommentsResult(std::vector<ax::RefPtr<GJComment>> comments, const std::string& pageInfo, const std::string& key);
+	void storeCommentsResult(std::vector<ax::RefPtr<GJUserScore>> scores, const std::string& pageInfo, const std::string& key);
+	// storeSearchResult (0x221580): a user search or a leaderboard
+	void storeSearchResult(std::vector<ax::RefPtr<GJUserScore>> scores, const std::string& pageInfo, const std::string& key);
+	void storeUserInfo(GJUserScore* score);              // inline in 2.2091 (onGetGJUserInfoCompleted)
+	void storeFriendRequest(GJFriendRequest* request);   // inline in 2.2091 (onGetFriendRequestsCompleted)
+
 	// getCommentKey (:265434): "comment_%i_%i_%i_%i" (id, page, mode, type)
 	static std::string getCommentKey(int id, int page, int mode, int type);
 	// getLevelComments (:281731): getGJComments21.php (type 1: getGJCommentHistory.php)
@@ -342,7 +409,6 @@ private:
 	std::set<int> _deathFetched;                // +0x190
 	std::set<int> _deathRequests;               // the active "GetDeathData_%i" downloads
 	void handleLevelsResponse(const std::string& key, const std::string& response, bool filterNames = false);
-	void handleUsersResponse(const std::string& key, const std::string& response);
 	void handleListsResponse(const std::string& key, const std::string& response);
 	void handleMapPacksResponse(const std::string& key, const std::string& response);
 	static std::string specialFilters(GJSearchObject* s);
@@ -365,10 +431,18 @@ private:
 	std::map<int, std::pair<int, std::string>> _userNames;
 	std::map<std::string, CommentResult> _storedComments;
 	std::set<std::string> _activeComments;
+	std::set<std::string> _activeDownloads;              // the other GD download keys (leaderboards)
+	std::set<std::string> _friendReqAndUserBlocks;       // GD m_friendReqAndUserBlocks: the user search in flight
+	struct StoredScores
+	{
+		std::vector<ax::RefPtr<GJUserScore>> scores;
+		std::string pageInfo;
+		double time = 0.0;
+	};
+	std::map<std::string, StoredScores> _storedScores;   // GD m_storedLevels of the leaderboard keys
 	std::set<std::string> _activeUploads;               // pending uploads (GD dict entry keyed by the post key)
 	std::map<std::string, double> _timeStamps;          // makeTimeStamp / getTimeLeft (GD client timers)
 	void resetCommentKey(const std::string& key);       // GD resetTimerForKey for comment keys
-	CommentResult parseCommentResponse(const std::string& body, int id, bool accountPosts, int commentType);
 	bool postComment(bool accountPost, int levelID, int percent, const std::string& text);
 
 

@@ -1345,7 +1345,7 @@ bool EditorUI::onCreate()
 // not 1 gets it (setObjectScale)
 EdObj* EditorUI::createObject(int id, Vec2 pos)
 {
-	EdObj* o = _editorLayer->createObject(id, pos, false);
+	EdObj* o = _editorLayer->createEntry(id, pos, false);
 	if (!o) return nullptr;
 	gdobj::GDObj& g = *o->gd;
 	if (g.f<float>(0x528) != 1.f || g.f<float>(0x52c) != 1.f)
@@ -1359,7 +1359,7 @@ EdObj* EditorUI::createObject(int id, Vec2 pos)
 
 // EditorUI::onCreateObject (0x1b2930): the object at +0x618's grid cell (clamped to the level) plus the id's offset;
 // a selected object of the same id passes on its rotation / flips (duplicateValues)
-EdObj* EditorUI::onCreateObject(int id)
+GameObject* EditorUI::onCreateObject(int id)
 {
 	Vec2 p = gridPosition(_lastTouchWorld);
 	const Vec2 cell = p;
@@ -1460,7 +1460,7 @@ EdObj* EditorUI::onCreateObject(int id)
 	selectObject(o, false);
 	// (+0x4e8 == 1 speed objects: DrawGridLayer's speed-change list - not ported yet)
 	updateSlider();
-	return o;
+	return o->main();
 }
 
 // EditorUI::showMaxError (0x1b50d0) / showMaxBasicError (0x1b5210): once (+0x2a8), FLAlertLayer "Max Objects" (380 wide)
@@ -1574,7 +1574,7 @@ void EditorUI::onDelete()
 	{
 		o->gd->f<bool>(0x474) = o->gd->f<bool>(0x475);
 		deselectObject(o);
-		_editorLayer->removeObject(o, sticky);
+		_editorLayer->removeEntry(o, sticky);
 		hideTransformControls();
 	}
 	_deleteList.clear();
@@ -2703,7 +2703,19 @@ void EditorUI::toggleObjectInfoLabel()
 
 // EditorUI::getCreateBtn (0x1f1390): the object as the top sprite of a 32 x 32 ButtonSprite on GJ_button_0<bg> (else 01),
 // shrunk to 32 / max(w, h) of getObjectRect when needed; the item at 0.9, the id at +0x228
-MenuItemSpriteExtra* EditorUI::getCreateBtn(int id, int bg)
+CreateMenuItem* CreateMenuItem::create(Node* sprite, std::function<void(Node*)> callback)
+{
+	auto* item = new (std::nothrow) CreateMenuItem(sprite, std::move(callback));
+	if (item && item->init())
+	{
+		item->autorelease();
+		return item;
+	}
+	AX_SAFE_DELETE(item);
+	return nullptr;
+}
+
+CreateMenuItem* EditorUI::getCreateBtn(int id, int bg)
 {
 	const char* tex = bg == 2 ? "GJ_button_02.png" : bg == 3 ? "GJ_button_03.png" : bg == 4 ? "GJ_button_04.png"
 					  : bg == 5 ? "GJ_button_05.png" : bg == 6 ? "GJ_button_06.png" : "GJ_button_01.png";
@@ -2730,7 +2742,9 @@ MenuItemSpriteExtra* EditorUI::getCreateBtn(int id, int bg)
 			if (32.f / m < obj->getScale() || 1.f < obj->gdPixelScale().x) obj->setScale(32.f / m);
 		}
 	}
-	auto* item = MenuItemSpriteExtra::create(bs, [this, id](Node*) { onCreateButton(id); });
+	auto* item = CreateMenuItem::create(bs, [this, id](Node*) { onCreateButton(id); });
+	if (const char* frame = GameObject::gdFrameForKey(id)) item->_spriteFileName = frame;
+	item->_objectID = id;
 	item->setTag(id);
 	item->setScale(0.9f);   // (and +0x194 = 0.9)
 	CreateMenuItemInfo info{item, id, obj};
@@ -2866,7 +2880,7 @@ void EditorUI::setupCreateMenu()
 		const bool custom = std::string(tab.icon) == "custom";
 		std::vector<Node*> items;
 		if (custom)
-			items = createCustomItems();   // (0x1f6210: the custom tab's bar is +0x2a0)
+			items = customItems();   // (createCustomItems 0x1f6210: the custom tab's bar is +0x2a0)
 		else
 			for (int i = 0; i < tab.count; i++) items.push_back(getCreateBtn(tab.items[i].id, tab.items[i].bg));
 		auto* bar = EditButtonBar::create(items, barPos, t, true, perRow, rows);
@@ -2915,9 +2929,17 @@ void EditorUI::setupCreateMenu()
 	selectBuildTab(0);
 }
 
+// the build tabs' bars and toggles as their GD arrays now hold them (a mod may change m_createButtonBars / m_tabsArray)
+void EditorUI::gdReadBackTabs()
+{
+	gdReadBackArray<EditButtonBar>(_gdCreateButtonBars, _createBars);
+	gdReadBackArray<MenuItemToggler>(_gdTabsArray, _tabToggles);
+}
+
 // onSelectBuildTab -> selectBuildTab (0x1b56c0): the tab's bar shown, its toggle on
 void EditorUI::selectBuildTab(int tab)
 {
+	gdReadBackTabs();
 	_selectedTab = std::clamp(tab, 0, (int)_createBars.size() - 1);
 	for (size_t i = 0; i < _tabToggles.size(); i++) _tabToggles[i]->toggle((int)i == _selectedTab);
 	updateCreateMenu(false);
@@ -2934,6 +2956,7 @@ void EditorUI::onCreateButton(int objectID)
 // create button reset and the selected id's tinted. (The scale control and selectTab's page jump: not ported yet.)
 void EditorUI::updateCreateMenu(bool)
 {
+	gdReadBackTabs();
 	const bool show = !_hideModeMenus && _selectedMode == 2;
 	for (size_t t = 0; t < _createBars.size(); t++) _createBars[t]->setVisible(show && (int)t == _selectedTab);
 	if (_tabsMenu) _tabsMenu->setVisible(show);
@@ -3951,7 +3974,7 @@ void EditorUI::orderDownCustomItem()
 
 // 0x1f6210: one button per custom object (keys ascending, newest first), then the up / down / add / delete buttons
 // (made once, +0x3c0)
-std::vector<Node*> EditorUI::createCustomItems()
+std::vector<Node*> EditorUI::customItems()
 {
 	_customButtons.clear();
 	std::vector<Node*> items;
@@ -3984,7 +4007,7 @@ void EditorUI::reloadCustomObjectItems()
 	auto* gm = GameManager::getInstance();
 	const int columns = gm->getIntGameVariable("0049"), rows = gm->getIntGameVariable("0050");
 	for (auto& b : _customTabButtons) b->removeFromParentAndCleanup(false);   // (they move to the new pages)
-	const std::vector<Node*> items = createCustomItems();
+	const std::vector<Node*> items = customItems();
 	_customBar->loadFromItems(items, columns, rows, true);
 }
 
@@ -4241,6 +4264,7 @@ void EditButtonBar::onRight() { goToPage(_page + 1); }
 // loadFromItems(bar, bar +0x150 = its own items, ..): the buttons leave their old pages first
 void EditButtonBar::reload(int columns, int rows, bool keepPage)
 {
+	gdReadBackArray<Node>(_gdButtonArray, _items);
 	const std::vector<RefPtr<Node>> keep = _items;
 	std::vector<Node*> items;
 	for (const auto& n : keep)
@@ -4256,6 +4280,7 @@ void EditButtonBar::reload(int columns, int rows, bool keepPage)
 void EditorUI::reloadBars()
 {
 	_reloadBars = false;
+	gdReadBackTabs();
 	auto* gm = GameManager::getInstance();
 	const int perRow = gm->getIntGameVariable("0049"), rows = gm->getIntGameVariable("0050");
 	for (auto* bar : _createBars) bar->reload(perRow, rows, false);

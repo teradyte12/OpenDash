@@ -335,7 +335,7 @@ bool DemonFilterSelectLayer::initLayer()
 		auto spr = Sprite::createWithSpriteFrameName(i == 0 ? std::string("difficulty_06_btn_001.png") : fmt::format("difficulty_{:02}_btn2_001.png", kTags[i]));
 		spr->setScale(1.1f);
 		const int tag = kTags[i];
-		auto item = OnlineUI::item(spr, [this, tag](Node*) { selectRating(tag); });
+		auto item = OnlineUI::item(spr, [this](Node* sender) { selectRating(sender); });
 		menu->addChild(item);
 		_items.push_back(item);
 		item->setTag(tag);
@@ -348,16 +348,15 @@ bool DemonFilterSelectLayer::initLayer()
 	menu->addChild(ok);
 	ok->setPosition(OnlineUI::toMenu(menu, {cx, cy - 90.f + 25.f}));
 
-	if (selected)
-		selectRating(selected->getTag());
-	else
-		selectRating(0);
+	// (no stored tier: the first face, tag 0)
+	selectRating(selected ? selected : _items[0]);
 	return true;
 }
 
-// selectRating (:240759-240789): the picked face white, the others grey
-void DemonFilterSelectLayer::selectRating(int tag)
+// selectRating (0x441230): the sender's tag is the picked tier; that face white, the others grey
+void DemonFilterSelectLayer::selectRating(ax::Object* sender)
 {
+	const int tag = static_cast<Node*>(sender)->getTag();
 	_selected = tag;
 	for (auto item : _items)
 		if (auto spr = dynamic_cast<Sprite*>(item->getSprite()))

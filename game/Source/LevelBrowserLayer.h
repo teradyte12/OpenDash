@@ -33,6 +33,7 @@ public:
 	static LevelBrowserLayer* createForList(const std::shared_ptr<GJLevelList>& list);
 	OD_HOOKABLE bool init(GJSearchObject* search);
 	bool initBrowser(GJSearchObject* search);
+	LevelBrowserLayer();   // (out of line: _strip's type is incomplete here)
 	~LevelBrowserLayer() override;
 
 	void onEnter() override;

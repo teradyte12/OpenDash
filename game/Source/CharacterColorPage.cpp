@@ -230,9 +230,9 @@ int CharacterColorPage::activeColorForMode(int mode)
 	auto gm = GameManager::getInstance();
 	switch (mode)
 	{
-	case 0: return gm->_playerColor;
-	case 1: return gm->_playerColor2;
-	case 2: return gm->_playerGlowColor;
+	case 0: return gm->m_playerColor;
+	case 1: return gm->m_playerColor2;
+	case 2: return gm->m_playerGlowColor;
 	default: return 0;
 	}
 }
@@ -451,9 +451,9 @@ void CharacterColorPage::createColorMenu()
 void CharacterColorPage::updateIconColors()
 {
 	auto gm = GameManager::getInstance();
-	const Color32 c1 = GameToolbox::colorForIdx(gm->_playerColor);
-	const Color32 c2 = GameToolbox::colorForIdx(gm->_playerColor2);
-	const int glow = gm->_playerGlowColor;
+	const Color32 c1 = GameToolbox::colorForIdx(gm->m_playerColor);
+	const Color32 c2 = GameToolbox::colorForIdx(gm->m_playerColor2);
+	const int glow = gm->m_playerGlowColor;
 	for (auto player : _playerObjects)
 	{
 		player->setColors(c1, c2);
@@ -491,9 +491,9 @@ void CharacterColorPage::onPlayerColor(MenuItemSpriteExtra* item)
 	auto gm = GameManager::getInstance();
 	switch (_colorMode)
 	{
-	case 0: gm->_playerColor = id; break;
-	case 1: gm->_playerColor2 = id; break;
-	case 2: gm->_playerGlowColor = id; break;
+	case 0: gm->m_playerColor = id; break;
+	case 1: gm->m_playerColor2 = id; break;
+	case 2: gm->m_playerGlowColor = id; break;
 	default: break;
 	}
 	_cursors[_colorMode]->setPosition(_mainLayer->convertToNodeSpace(_buttonMenu->convertToWorldSpace(item->getPosition())));

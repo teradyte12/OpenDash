@@ -39,7 +39,9 @@ public:   // public as in GD
 	OD_HOOKABLE void onSelectItem(ax::Node* sender);           // 0x56bb80
 private:
 	void onShop(ax::Node* sender);                   // 0x56c130
-	void onSpecialItem(ax::Node* sender);            // 0x56c540
+public:   // public as in GD
+	OD_HOOKABLE void onSpecialItem(ax::Node* sender);          // 0x56c540
+private:
 	void switchToOpenedState(MenuItemSpriteExtra* button);   // 0x56c960
 	void updateUnlockedLabel();                      // 0x56ca40
 public:   // public as in GD

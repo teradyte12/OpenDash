@@ -129,7 +129,7 @@ bool InfoLayer::init(GJGameLevel* level, const GJUserScore* score, const std::sh
 		return false;
 	if (score)
 	{
-		_score = std::make_shared<GJUserScore>(*score);
+		_score = ax::RefPtr<GJUserScore>(const_cast<GJUserScore*>(score));   // GD m_score: the score itself, retained
 		_mode = 1;
 	}
 	else if (list)
@@ -490,7 +490,7 @@ void InfoLayer::reloadWindow()
 }
 
 // setupCommentsBrowser (0x3d1af0); on a list the cells know whether the viewer owns it (comment +0x1ca)
-void InfoLayer::setupCommentsBrowser(const std::vector<GJComment>* comments)
+void InfoLayer::setupCommentsBrowser(const std::vector<ax::RefPtr<GJComment>>* comments)
 {
 	if (_list)
 		_list->removeFromParent();
@@ -519,7 +519,7 @@ void InfoLayer::setupCommentsBrowser(const std::vector<GJComment>* comments)
 			opts.listOwner = listOwner;
 			opts.small = small;
 			opts.row = row++;
-			view->pushBackCustomItem(CommentCell::create(c, opts, 340.f));
+			view->pushBackCustomItem(CommentCell::create(c.get(), opts, 340.f));
 		}
 		if (comments->size() * cellH <= h)
 			view->setBounceEnabled(false);

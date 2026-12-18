@@ -1,4 +1,5 @@
 #include "LevelCell.h"
+#include "GJDifficultySprite.h"
 #include "GameToolbox/conv.h"
 
 #include <cmath>
@@ -119,15 +120,6 @@ void LevelCell::updateBGColor(int row)
 }
 
 // GJDifficultySprite::updateFeatureStateFromLevel (:508874-508905) + updateFeatureState (:508781)
-static const char* featureCoinFrame(GJGameLevel* level)
-{
-	if (level->_epic <= 0 && level->_featureScore <= 0) return nullptr;
-	if (level->_epic <= 0) return "GJ_featuredCoin_001.png";
-	if (level->_epic == 1) return "GJ_epicCoin_001.png";
-	if (level->_epic == 2) return "GJ_epicCoin2_001.png";
-	return "GJ_epicCoin3_001.png";
-}
-
 // loadCustomLevelCell (2.2091 0x149120): the rating, a demon's icon instead
 static int difficultyIndex(GJGameLevel* level)
 {
@@ -565,16 +557,10 @@ void LevelCell::loadCustomLevelCell()
 	if (stars > 0) vy += coinsBelow ? 14.f : 5.f;
 	else vy += coinsBelow ? 5.f : 0.f;
 	if (isDaily) vy += 10.f;
-	const std::string faceFrame = level->_auto ? std::string("difficulty_auto_btn_001.png") : fmt::format("difficulty_{:02}_btn_001.png", diff);
-	auto face = createDifficultyFace ? createDifficultyFace(faceFrame.c_str()) : Sprite::createWithSpriteFrameName(faceFrame);
+	auto face = GJDifficultySprite::create(level->_auto ? -1 : diff, 0);   // 0x14af4b
+	face->updateFeatureStateFromLevel(level);
 	diffNode->addChild(face, 3);
 	face->setPosition({0.f, vy});
-	if (const char* coinFrame = featureCoinFrame(level))
-	{
-		auto fc = Sprite::createWithSpriteFrameName(coinFrame);
-		face->addChild(fc, -2);
-		fc->setPosition(face->getContentSize() / 2);
-	}
 
 	// stars / moons (:131551-131585)
 	if (stars > 0)

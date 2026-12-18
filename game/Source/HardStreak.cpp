@@ -30,10 +30,15 @@ bool HardStreak::init()
 	return true;
 }
 
+// HardStreak::addPoint (0x3c0710): a point within 0.1 of the last one is not added. The caller commits vertices only
+// at direction / gravity / scale changes (PlayerObject::placeStreakPoint); the head segment stretches live in between.
 void HardStreak::addPoint(Vec2 point)
 {
-	// No distance threshold here: the CALLER commits vertices only at direction/gravity/scale
-	// changes (PlayerObject::placeStreakPoint); the head segment stretches live in between.
+	if (!_points.empty())
+	{
+		const Vec2 d = _points.back() - point;
+		if (d.x * d.x + d.y * d.y < 0.01f) return;
+	}
 	_points.push_back(point);
 }
 

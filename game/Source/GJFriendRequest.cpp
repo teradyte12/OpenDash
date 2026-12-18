@@ -21,11 +21,15 @@ GJFriendRequest* GJFriendRequest::createWithResponse(std::string_view backendRes
 	auto stuff = GameToolbox::splitByDelimStringView(backendResponse, ':');
 	for (size_t i = 0; i + 1 < stuff.size(); i += 2)
 		d[std::string(stuff[i])] = std::string(stuff[i + 1]);
+	return createWithDict(d);
+}
 
+GJFriendRequest* GJFriendRequest::createWithDict(const std::map<std::string, std::string, std::less<>>& d)
+{
 	auto intOf = [&](const char* k) { auto it = d.find(k); return it == d.end() ? 0 : std::atoi(it->second.c_str()); };
 	auto strOf = [&](const char* k) { auto it = d.find(k); return it == d.end() ? std::string() : it->second; };
 
-	GJFriendRequest* r = new GJFriendRequest();
+	GJFriendRequest* r = create();
 	r->_requestID = intOf("32");
 	r->_accountID = intOf("33");
 	r->_unusedToAccountID = intOf("34");
@@ -42,5 +46,8 @@ GJFriendRequest* GJFriendRequest::createWithResponse(std::string_view backendRes
 
 GJFriendRequest* GJFriendRequest::create()
 {
-	return new GJFriendRequest();
+	auto r = new GJFriendRequest();
+	r->init();
+	r->autorelease();
+	return r;
 }

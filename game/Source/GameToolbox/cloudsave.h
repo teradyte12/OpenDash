@@ -95,9 +95,9 @@ namespace GameToolbox
 		if (const GDNode* u = root.get("playerUDID"); u)   // getStringForKey -> +396
 			gm->set<std::string>("udid", dsString(root, "playerUDID"));
 		gm->_selectedCube = dsInt(root, "playerFrame");               // setPlayerFrame (no clamp)
-		gm->_playerColor = dsInt(root, "playerColor");
-		gm->_playerColor2 = dsInt(root, "playerColor2");
-		gm->_playerGlowColor = dsInt(root, "playerColor3");
+		gm->m_playerColor = dsInt(root, "playerColor");
+		gm->m_playerColor2 = dsInt(root, "playerColor2");
+		gm->m_playerGlowColor = dsInt(root, "playerColor3");
 		auto atLeast1 = [&](const char* k) { const int v = dsInt(root, k); return v <= 1 ? 1 : v; };
 		gm->_selectedShip = atLeast1("playerShip");
 		gm->_selectedBall = atLeast1("playerBall");

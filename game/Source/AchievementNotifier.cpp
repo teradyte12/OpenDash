@@ -245,6 +245,7 @@ bool AchievementNotifier::init()
 // AchievementNotifier::notifyAchievement (0x3abe0)
 void AchievementNotifier::notifyAchievement(const char* title, const char* desc, const char* icon, bool quest)
 {
+	gdReadBackArray<AchievementBar>(_gdAchievementBarArray, _achievementBarArray);
 	if (auto bar = AchievementBar::create(title, desc, icon, quest))
 		_achievementBarArray.pushBack(bar);
 	if (!_activeAchievementBar)
@@ -254,6 +255,7 @@ void AchievementNotifier::notifyAchievement(const char* title, const char* desc,
 // AchievementNotifier::showNextAchievement (0x3acc0)
 void AchievementNotifier::showNextAchievement()
 {
+	gdReadBackArray<AchievementBar>(_gdAchievementBarArray, _achievementBarArray);
 	if (_achievementBarArray.empty())
 	{
 		s_shownInRun = 0;

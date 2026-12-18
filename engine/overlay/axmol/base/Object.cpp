@@ -68,12 +68,11 @@ Object::~Object()
     AXASSERT(_internalIndex == -1, "Weak-tracked Object must be destroyed through release().");
 
 #if AX_ENABLE_SCRIPT_BINDING
+    // CCObject::~CCObject (libcocos2d 0xea00): an object the engine tagged (m_nLuaID), or any object when the engine is
+    // a JavaScript one, is reported to it
     ScriptEngineProtocol* pEngine = ScriptEngineManager::getInstance()->getScriptEngine();
-    if (pEngine != nullptr && _luaID)
-    {
-        // if the object is referenced by Lua engine, remove it
+    if (pEngine != nullptr && (_luaID || pEngine->getScriptType() == kScriptTypeJavascript))
         pEngine->removeScriptObjectByObject(this);
-    }
 #endif  // AX_ENABLE_SCRIPT_BINDING
 
 #if AX_OBJECT_LEAK_DETECTION

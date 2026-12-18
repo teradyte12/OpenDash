@@ -21,6 +21,7 @@ namespace ax
 
 // GD LevelInfoLayer (init :248859-249931, setupLevelInfo :248597, updateLabelValues
 // :248076, setupProgressBars :246915, onPlay :247297): the page of one online level.
+class GJDifficultySprite;
 class LevelInfoLayer : public ax::Layer, public GameLevelManager::LevelDownloadDelegate
 {
 public:
@@ -83,8 +84,7 @@ private:
 	bool _highObjectsAccepted = false;    // level +776
 
 	ax::Vec2 _diffPos;                    // +456
-	ax::Sprite* _diffFace = nullptr;
-	ax::Sprite* _featureCoin = nullptr;
+	GJDifficultySprite* _diffFace = nullptr;   // m_difficultySprite
 	ax::Sprite* _starIcon = nullptr;
 	ax::Label* _starLabel = nullptr;
 	float _starLabelY = 0.f;              // +464

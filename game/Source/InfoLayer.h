@@ -5,6 +5,7 @@
 
 #include "PopupLayer.h"
 #include "GameLevelManager.h"
+#include "axmol/base/RefPtr.h"
 
 class GJGameLevel;
 class GJUserScore;
@@ -44,7 +45,7 @@ public:
 	OD_HOOKABLE void loadPage(int page, bool force);
 
 private:
-	void setupCommentsBrowser(const std::vector<GJComment>* comments);
+	void setupCommentsBrowser(const std::vector<ax::RefPtr<GJComment>>* comments);
 	void setupPageInfo(const GameLevelManager::PageInfo& info);
 	void updateCommentModeButtons();
 	void reloadWindow();
@@ -56,7 +57,7 @@ private:
 	void onLevelInfo();            // 0x3d0d00
 
 	GJGameLevel* _level = nullptr;
-	std::shared_ptr<GJUserScore> _score;          // m_score (mode 1)
+	ax::RefPtr<GJUserScore> _score;          // m_score (mode 1)
 	std::shared_ptr<GJLevelList> _levelList;      // m_levelList (mode 2)
 	int _mode = 0;                                // m_mode: the comment key's type
 	void onComment();   // 0x3d0780

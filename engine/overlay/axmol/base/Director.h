@@ -189,9 +189,13 @@ public:
 #endif
     static void willSwitchToScene(Scene* scene)
     {
-        if (s_odWillSwitchToScene && scene)
+        if (!s_odDontCallWillSwitch && s_odWillSwitchToScene && scene)
             s_odWillSwitchToScene(scene);
     }
+    // CCDirector m_dontCallWillSwitch: while set, willSwitchToScene does nothing (0xc3b40)
+    static inline bool s_odDontCallWillSwitch = false;
+    bool getDontCallWillSwitch() const { return s_odDontCallWillSwitch; }
+    void setDontCallWillSwitch(bool dontCall) { s_odDontCallWillSwitch = dontCall; }
 
     /** Gets the FPS value. */
     float getAnimationInterval() { return _animationInterval; }
@@ -332,8 +336,9 @@ public:
      * The new scene will be executed.
      * Try to avoid big stacks of pushed scenes to reduce memory allocation.
      * ONLY call it if there is a running scene.
+     * (OpenDash: CCDirector::pushScene 0xc27e0: refused, false, while a transition runs)
      */
-    void pushScene(Scene* scene);
+    bool pushScene(Scene* scene);
 
     /**
      * Pops out a scene from the stack.
@@ -359,8 +364,11 @@ public:
 
     /** Replaces the running scene with a new one. The running scene is terminated.
      * ONLY call it if there is a running scene.
+     * (OpenDash: CCDirector::replaceScene 0xc2980: a transition is refused, false, while another runs)
      */
-    void replaceScene(Scene* scene);
+    bool replaceScene(Scene* scene);
+    // CCDirector m_isTransitioning: the last scene replaceScene / pushScene took was a transition
+    bool getIsTransitioning() const { return _odIsTransitioning; }
 
     /** Removes the previous scene from the stack if it exists, and returns it
      * If there are less than 2 scenes in the stack, or if there is a
@@ -407,6 +415,8 @@ public:
     /** Draw the scene.
      * This method is called every frame. Don't call it manually.
      */
+    // (OpenDash: GD's CCDirector::purgeDirector, what the main loop runs after end(): the director is torn down)
+    AX_OD_HOOKABLE void purgeDirector();
     AX_OD_HOOKABLE void drawScene();   // (OpenDash: GD's CCDirector::drawScene: records the frame)
     /** OpenDash: renders and presents the frame drawScene recorded (a no-op when it recorded none). Called after
      * drawScene returns, so what a drawScene hook adds after the original call lands in the same frame. */
@@ -759,6 +769,7 @@ protected:
     /* will be the next 'runningScene' in the next frame
      nextScene is a weak reference. */
     Scene* _nextScene = nullptr;
+    bool _odIsTransitioning = false;
 
     /* If true, then "old" scene will receive the cleanup message */
     bool _sendCleanupToScene = false;

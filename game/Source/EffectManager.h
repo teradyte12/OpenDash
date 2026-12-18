@@ -46,11 +46,12 @@ class EffectManager : public ax::Node
 		std::vector<RotateFrameAction> _activeRotateActions;
 		std::vector<FollowFrameAction> _activeFollowActions;
 
-		// GJEffectManager::m_playerVelocity: the player's translation this substep, which lock-to-player moves follow
+		// GJEffectManager +0x808 / +0x80c: the player's translation this substep, which lock-to-player moves follow
+		// (prepareMoveActions 0x369d48 / 0x369d7a)
 		float _xAccel = 0.f, _yAccel = 0.f;
 		void setPlayerAccel(float x, float y) { _xAccel = x; _yAccel = y; }
-		// GJEffectManager +0x808/+0x80c (2.2081 GJBaseGameLayer::update win 0x238296): this tick's movement of the
-		// zoom-corrected camera centre, read by Lock to Camera moves (prepareMoveActions win 0x25f65c)
+		// GJEffectManager +0x810 / +0x814: this tick's movement of the zoom-corrected camera centre, read by Lock to
+		// Camera moves (prepareMoveActions 0x369da6 / 0x369de6)
 		float _camXAccel = 0.f, _camYAccel = 0.f;
 		void setCameraAccel(float x, float y) { _camXAccel = x; _camYAccel = y; }
 

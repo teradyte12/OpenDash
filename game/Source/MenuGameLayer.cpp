@@ -103,6 +103,7 @@ bool MenuGameLayer::init()
 	player->setPosition({0.f, 105.f});
 	player->setMainColor(GameToolbox::colorForIdx((int)(rand01() * 108.f)));
 	player->setSecondaryColor(GameToolbox::colorForIdx((int)(rand01() * 108.f)));
+	player->storeOriginalColors();   // updateGlowColor
 	player->updateGlowColor();
 	player->setHasGlow(false);   // GameManager +656 (playerGlow) is zeroed while the bot is built
 
@@ -269,6 +270,7 @@ void MenuGameLayer::resetPlayer()
 	player->setHasGlow(rand01() > 0.8f);
 	player->setMainColor(GameToolbox::colorForIdx((int)(rand01() * 108.f)));
 	player->setSecondaryColor(GameToolbox::colorForIdx((int)(rand01() * 108.f)));
+	player->storeOriginalColors();   // updateGlowColor
 	player->flipGravity(false, true);
 	player->update(0.f);
 

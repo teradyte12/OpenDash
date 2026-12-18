@@ -1724,7 +1724,7 @@ void LevelEditorLayer::removeSpecial(EdObj* obj)
 	if (_traceOut == obj) _traceOut = nullptr;
 }
 
-EdObj* LevelEditorLayer::createObject(int id, ax::Vec2 pos, bool noUndo)
+GameObject* LevelEditorLayer::createObject(int id, ax::Vec2 pos, bool noUndo)
 {
 	auto gd = gdobj::createObject(id, pos.x, pos.y, _currentLayer);
 	if (!gd) return nullptr;
@@ -1734,7 +1734,7 @@ EdObj* LevelEditorLayer::createObject(int id, ax::Vec2 pos, bool noUndo)
 	addSpecial(obj);
 	if (!noUndo) pushUndo(makeUndoWithObject(obj, EditorUndoCommand::New));
 	makeTwin(obj);
-	return obj;
+	return obj->main();
 }
 
 EdObj* LevelEditorLayer::addObjectFromString(const std::string& str)
@@ -1750,7 +1750,21 @@ EdObj* LevelEditorLayer::addObjectFromString(const std::string& str)
 	return obj;
 }
 
-void LevelEditorLayer::removeObject(EdObj* obj, bool noUndo)
+void LevelEditorLayer::removeEntry(EdObj* obj, bool noUndo)
+{
+	if (!obj) return;
+	if (GameObject* node = obj->main())
+		removeObject(node, noUndo);
+	else
+		removeObjectEntry(obj, noUndo);
+}
+
+void LevelEditorLayer::removeObject(GameObject* node, bool noUndo)
+{
+	removeObjectEntry(entryForNode(node), noUndo);
+}
+
+void LevelEditorLayer::removeObjectEntry(EdObj* obj, bool noUndo)
 {
 	if (!obj) return;
 	if (!noUndo)

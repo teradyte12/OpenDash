@@ -77,6 +77,10 @@ private:
 	MenuItemSpriteExtra* _load = nullptr;
 	MenuItemSpriteExtra* _help = nullptr;
 	MenuItemSpriteExtra* _more = nullptr;
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/AccountLayer.inc>
+#endif
 };
 
 // GD AccountHelpLayer (2.2091 0x94ce0-0x95920): "Account Help", opened by AccountLayer's More; closing it reopens

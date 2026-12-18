@@ -309,10 +309,10 @@
           var e = new URLSearchParams(location.search).get('env');
           if (e) e.split(',').forEach(function(kv) { var i = kv.indexOf('='); if (i > 0) ENV[kv.slice(0, i)] = kv.slice(i + 1); });
         } catch (err) {}
-        // extra WebGL context attributes: a desynchronized (low-latency) canvas on Windows desktops only. ?glattr= overrides
+        // extra WebGL context attributes from ?glattr= (none by default: a desynchronized canvas flickers when the browser
+        // repaints its own UI)
         try {
-          var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-          var extra = /Windows/.test(navigator.userAgent) && !coarse ? { desynchronized: true } : {};
+          var extra = {};
           var ga = new URLSearchParams(location.search).get('glattr');
           if (ga) ga.split(',').forEach(function(kv) { var i = kv.indexOf(':'); if (i > 0) { var v = kv.slice(i + 1); extra[kv.slice(0, i)] = v === 'true' ? true : v === 'false' ? false : v; } });
           var gc = HTMLCanvasElement.prototype.getContext;
@@ -908,9 +908,11 @@
           dropStale();
           if (!eager) restored = restore();
         }
-        Module.preRun.push(function() {
-          addRunDependency('od_assets');
-          ready.then(function() { makeFiles(); removeRunDependency('od_assets'); });
+        var made = new Promise(function(ok) {
+          Module.preRun.push(function() {
+            addRunDependency('od_assets');
+            ready.then(function() { makeFiles(); removeRunDependency('od_assets'); ok(); });
+          });
         });
 
         // ---- background fetches: the newest request first, three at a time ----
@@ -1015,6 +1017,33 @@
                 .catch(function() {}).then(function() { active--; next(); pump(); });   // (failed: a read fetches it)
             }
             next(); next(); next();
+          });
+        };
+        // every file under a folder that has no bytes yet, in requests of up to 1 MB, three at a time; resolves when all
+        // are in (one that failed is read when asked for). The mods' loader reads its whole resources folder at start:
+        // one synchronous request per file otherwise.
+        Module.odPrefetchDir = function(prefix) {
+          return made.then(function() { return restored; }).then(function() {
+            if (eager || !byBlob) return;
+            var list = idx.files.filter(function(e) {
+              var n = nodes[e[0]];
+              return e[0].indexOf(prefix) === 0 && n && n.odEnt && !n.odComp && !blobData[e[1]];
+            });
+            list.sort(function(a, b) { return a[1] - b[1] || a[2] - b[2]; });
+            var chunks = [], cur = null;
+            list.forEach(function(e) {
+              if (!cur || cur.blob !== e[1] || e[2] - cur.end > 16384 || e[2] + e[3] - cur.start > 1048576) {
+                chunks.push(cur = { blob: e[1], start: e[2], end: e[2] });
+              }
+              cur.end = e[2] + e[3];
+            });
+            function next() {
+              var c = chunks.shift();
+              if (!c) return Promise.resolve();
+              return getRange(c.blob, c.start, c.end - c.start).then(function(b) { stats.prefetched += spread(c.blob, c.start, b); })
+                .catch(function() {}).then(next);
+            }
+            return Promise.all([next(), next(), next()]);
           });
         };
         Module.odPrefetch = function(path) {

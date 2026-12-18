@@ -29,6 +29,16 @@ public:
 	std::map<std::string, ax::Object*, std::less<>> _userObjects;
 };
 
+// what the Geode runtime attaches to a level (its mods' m_fields): freed with the level, never copied
+struct GJGameLevelExt {
+	struct Data { virtual ~Data() = default; };
+	Data* data = nullptr;
+	GJGameLevelExt() = default;
+	GJGameLevelExt(const GJGameLevelExt&) {}
+	GJGameLevelExt& operator=(const GJGameLevelExt&) { return *this; }
+	~GJGameLevelExt() { delete data; }
+};
+
 class GJGameLevel : public GJGameLevelObject {
 public:
 
@@ -211,6 +221,7 @@ public:
 		}
 	}
 
+	GJGameLevelExt _geodeExt;   // (last: members before it keep their offsets)
 
 #ifdef OD_GEODE  // GD API for Geode mods
 #    include <Geode/opendash/mixin/GJGameLevel.inc>

@@ -48,6 +48,10 @@ public:
     explicit constexpr LabelString(std::string_view text) : std::string_view(text) {}
     LabelString(const std::string& text) : std::string_view(text) {}
     operator const char*() const { return data() ? data() : ""; }
+#ifdef OD_GEODE_MOD
+    // a mod's `std::string s = label->getString();` / `return label->getString();` (GD's char const* converts)
+    operator std::string() const { return std::string(std::string_view(*this)); }
+#endif
     friend bool operator==(LabelString a, LabelString b) { return std::string_view(a) == std::string_view(b); }
     friend bool operator==(LabelString a, const char* b) { return std::string_view(a) == std::string_view(b ? b : ""); }
     friend bool operator==(LabelString a, std::string_view b) { return std::string_view(a) == b; }

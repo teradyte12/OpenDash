@@ -124,6 +124,7 @@ namespace FPSDisplay
 {
 	void apply();    // show or hide per gv 0115
 	void detach();   // drop the label (before a texture reload purges its font)
+	ax::Label* label();   // the label while it is shown, else null
 }
 
 // Side effects of toggling a game variable that act at once (Smooth Fix 0023, FPS label 0115, Fast Menu 0168). Call

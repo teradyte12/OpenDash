@@ -139,17 +139,28 @@ GJUserScore* GJUserScore::createWithResponse(std::string_view backendResponse)
 	for (size_t i = 0; i + 1 < fields.size(); i += 2)
 		pairs[std::string(fields[i])] = std::string(fields[i + 1]);
 
-	auto user = new GJUserScore();
-	applyInitDefaults(user);
-	fillUserScore(user, pairs);
+	return createWithDict(pairs);
+}
+
+GJUserScore* GJUserScore::createWithDict(const ResponseDict& dict)
+{
+	auto user = create();
+	fillUserScore(user, dict);
 	return user;
 }
 
 GJUserScore* GJUserScore::create()
 {
 	auto user = new GJUserScore();
-	applyInitDefaults(user);
+	user->init();
+	user->autorelease();
 	return user;
+}
+
+bool GJUserScore::init()
+{
+	applyInitDefaults(this);
+	return true;
 }
 
 // GJUserScore::isCurrentUser (GD 2.209 RVA 0x26b940): with a session, the accountID decides; without one the

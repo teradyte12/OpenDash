@@ -290,11 +290,11 @@ void GarageLayer::updatePlayerColors()
 {
 	auto gm = GameManager::getInstance();
 	_playerObject->m_hasGlowOutline = gm->_playerGlow;
-	_playerObject->setColors(GameToolbox::colorForIdx(gm->_playerColor), GameToolbox::colorForIdx(gm->_playerColor2));
-	if (gm->_playerGlowColor < 0)
+	_playerObject->setColors(GameToolbox::colorForIdx(gm->m_playerColor), GameToolbox::colorForIdx(gm->m_playerColor2));
+	if (gm->m_playerGlowColor < 0)
 		_playerObject->disableCustomGlowColor();
 	else
-		_playerObject->enableCustomGlowColor(GameToolbox::colorForIdx(gm->_playerGlowColor));
+		_playerObject->enableCustomGlowColor(GameToolbox::colorForIdx(gm->m_playerGlowColor));
 	_playerObject->updateColors();
 }
 

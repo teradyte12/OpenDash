@@ -1,6 +1,7 @@
 #include "GameToolbox/scenetime.h"
 #include "WindowLayout.h"
 #include "LevelInfoLayer.h"
+#include "GJDifficultySprite.h"
 #include "editor/LevelPagePopups.h"
 #include "ODEnv.h"
 
@@ -119,24 +120,6 @@ std::string LevelInfoLayer::pointsToString(int value)
 			out.insert(out.begin(), ',');
 	}
 	return value < 0 ? "-" + out : out;
-}
-
-static int difficultyFace(GJGameLevel* level)
-{
-	if (level->_demon)
-	{
-		switch (level->_demonDifficulty)
-		{
-		case 3: return 7;
-		case 4: return 8;
-		case 5: return 9;
-		case 6: return 10;
-		default: return 6;
-		}
-	}
-	if (level->_difficultyDenominator <= 0)
-		return 0;
-	return (int)std::lround((double)level->_difficultyNumerator / (double)level->_difficultyDenominator);
 }
 
 bool LevelInfoLayer::init(GJGameLevel* level, bool challenge)
@@ -549,7 +532,7 @@ void LevelInfoLayer::setupLevelInfo()
 	_orbsLabel->setVisible(hasStars);
 
 	_diffPos = Vec2(win.width * 0.5f - 100.f, y + 5.f);
-	_diffFace = LevelCell::createDifficultyFace ? LevelCell::createDifficultyFace("difficulty_01_btn_001.png") : Sprite::createWithSpriteFrameName("difficulty_01_btn_001.png");
+	_diffFace = GJDifficultySprite::create(1, 1);   // setupLevelInfo 0x420489
 	addChild(_diffFace, 3);
 	_diffFace->setPosition(_diffPos);
 	_starIcon = Sprite::createWithSpriteFrameName(platformer ? "moon_small01_001.png" : "star_small01_001.png");
@@ -597,33 +580,20 @@ void LevelInfoLayer::updateLabelValues()
 	GameToolbox::limitLabelWidth(_likesLabel, 60.f, 0.5f, 0.f);
 	GameToolbox::limitLabelWidth(_orbsLabel, 60.f, 0.5f, 0.f);
 
-	// difficulty face + feature coin
+	// difficulty face + feature state (0x424940: the rating once 5 are in, demons by tier, auto -1; the long name)
 	Vec2 point = _diffPos;
-	int face = difficultyFace(_level);
+	int face = _level->getAverageDifficulty();
 	float yOff = 0.f;
 	if (_level->_demon)
 	{
 		point.y += 5.f;
 		yOff = -4.f;
+		face = GJGameLevel::demonIconForDifficulty(_level->_demonDifficulty);
 	}
-	_diffFace->setSpriteFrame(_level->_auto ? std::string("difficulty_auto_btn_001.png") : fmt::format("difficulty_{:02}_btn_001.png", face));
+	if (_level->_auto) face = -1;
+	_diffFace->updateDifficultyFrame(face, 1);
 	_diffFace->setPosition(point);
-	if (_featureCoin)
-	{
-		_featureCoin->removeFromParent();
-		_featureCoin = nullptr;
-	}
-	const char* coinFrame = nullptr;
-	if (_level->_epic > 0)
-		coinFrame = _level->_epic == 1 ? "GJ_epicCoin_001.png" : _level->_epic == 2 ? "GJ_epicCoin2_001.png" : "GJ_epicCoin3_001.png";
-	else if (_level->_featureScore > 0)
-		coinFrame = "GJ_featuredCoin_001.png";
-	if (coinFrame)
-	{
-		_featureCoin = Sprite::createWithSpriteFrameName(coinFrame);
-		_diffFace->addChild(_featureCoin, -2);
-		_featureCoin->setPosition(_diffFace->getContentSize() / 2);
-	}
+	_diffFace->updateFeatureStateFromLevel(_level);
 
 	const bool hasStars = _level->_stars > 0;
 	_starLabel->setString(fmt::format("{}", _level->_stars));

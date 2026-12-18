@@ -315,7 +315,17 @@ void RenderContextImpl::endRenderPass()
     AX_SAFE_RELEASE_NULL(_instanceBuffer);
 }
 
-void RenderContextImpl::endFrame() {}
+void RenderContextImpl::endFrame()
+{
+#if defined(__EMSCRIPTEN__)
+    _screenRT->bindFrameBuffer();
+    __state->disableScissor();
+    __state->colorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glClearColor(0.f, 0.f, 0.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    __state->colorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+#endif
+}
 
 void RenderContextImpl::prepareDrawing() const
 {

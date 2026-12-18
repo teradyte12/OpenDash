@@ -17,8 +17,6 @@ class GJGameLevel;
 class LevelCell : public TableViewCell {
 public:
 	LevelCell(char const* identifier, float width, float height);   // 0x148990
-	// builds a difficulty face (LevelCell, LevelInfoLayer) as GD's GJDifficultySprite (0x3aaf10) when set by a host that has the class
-	inline static ax::Sprite* (*createDifficultyFace)(char const* frame) = nullptr;
 	GJGameLevel* m_level = nullptr;   // GD m_level (the row's level)
 	class MenuItemToggler* _toggler = nullptr;   // +0x248
 	class MenuItemSpriteExtra* _button = nullptr;   // +0x230 m_button (the View / Get It / play button)

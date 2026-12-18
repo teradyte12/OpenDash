@@ -63,7 +63,11 @@ public:
 
 	// FLAlertLayer::keyBackClicked (:40970): onBtn1 (onBtn2 only with m_reverseKeyBack, not ported)
 	void onKeyBack() override;
+	// (replace the button's whole action: the callback closes the alert itself)
 	void setBtn1Callback(std::function<void(Node*)> btn1Callback);
 	void setBtn2Callback(std::function<void(Node*)> btn2Callback);
+	void close() override;   // once, however often it is asked
 
+private:
+	bool _closing = false;
 };

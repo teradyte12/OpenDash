@@ -42,7 +42,9 @@ public:
 private:
 	bool initLayer(int value, int min, int max, const std::string& title, const std::string& button, bool reset, int defaultValue,
 				   float yOffset);
+public:
 	void updateTextInputLabel();
+private:
 	void finish(bool cancelled);
 
 	GDTextInput* _input = nullptr;

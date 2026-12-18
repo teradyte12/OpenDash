@@ -219,6 +219,12 @@ ExplodeItemNode* ExplodeItemNode::create(Texture2D* tex, bool texFlippedY)
 	return nullptr;
 }
 
+ExplodeItemNode* ExplodeItemNode::create(RenderTexture* texture)
+{
+	if (!texture || !texture->getSprite()) return nullptr;
+	return create(texture->getSprite()->getTexture(), !texture->getSprite()->isFlippedY());
+}
+
 static float explodeRand() { return (float)(GameToolbox::crand() % 32768) / 32767.f; }   // MSVC rand()/32767
 static float explodeRand2() { return (float)GameToolbox::crand() / 32767.f; }           // PC: rand()/32767 (Android's rand()*4.6566e-10 is ~0 on MSVC)
 

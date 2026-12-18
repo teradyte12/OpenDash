@@ -14,6 +14,8 @@ public:
 	// GJGameState +0x240 m_currentProgress / +0x238 m_commandIndex at the checkpoint
 	int savedCurrentProgress() const;
 	int savedCommandIndex() const;
+	// GJGameState m_levelTime at the checkpoint
+	double savedLevelTime() const;
 
 #ifdef OD_GEODE  // GD API for Geode mods
 	// GD m_gameState: the members of the saved GJGameState a checkpoint keeps (read-only)
@@ -22,8 +24,10 @@ public:
 		const CheckpointObject* object;
 		__declspec(property(get = currentProgress)) unsigned int m_currentProgress;
 		__declspec(property(get = commandIndex)) unsigned int m_commandIndex;
+		__declspec(property(get = levelTime)) double m_levelTime;
 		unsigned int currentProgress() const { return static_cast<unsigned int>(object->savedCurrentProgress()); }
 		unsigned int commandIndex() const { return static_cast<unsigned int>(object->savedCommandIndex()); }
+		double levelTime() const { return object->savedLevelTime(); }
 	};
 #    include <Geode/opendash/mixin/CheckpointObject.inc>
 #endif

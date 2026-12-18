@@ -7,6 +7,7 @@
 #include "axmol/math/Vec2.h"
 
 #include "GameToolbox/enums.h"
+#include "GameToolbox/SeedValue.h"
 #ifdef OD_GEODE  // headers the GD API below uses
 #    include <Geode/opendash/mixin/GameManager.pre.inc>
 #endif
@@ -80,9 +81,9 @@ public:
 	int _selectedRobot = 0, _selectedSpider = 0, _selectedSpecial = 0, _selectedDeathEffect = 0;
 	// GD m_playerColor / m_playerColor2 / m_playerGlowColor (colorForIdx indices; defaults 0 / 3, glow -1 = automatic)
 	// and the 2.2 swing / jetpack selections (default 1).
-	int _playerColor = 0;
-	int _playerColor2 = 3;
-	int _playerGlowColor = -1;
+	SeedValueRSV m_playerColor{0, 0};
+	SeedValueRSV m_playerColor2{3, 0};
+	SeedValueRSV m_playerGlowColor{-1, 0};
 	int _selectedSwing = 1;
 	int _selectedJetpack = 1;
 	int _savedMode = 0;      // +0x514: Saved (99) or Favorite Lists (0x67), LevelBrowserLayer::onSavedMode 0x3e8140

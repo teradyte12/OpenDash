@@ -1,17 +1,18 @@
 #pragma once
 #include <string>
+#include <map>
 #include <string_view>
 
-#include "axmol/base/Object.h"
+#include "axmol/scene/Node.h"
 
 class GJUserScore;
 
-// GD's GJUserScore is a CCNode: it goes into CCArrays (the user lists / user search a Geode mod receives). OpenDash keeps
-// it by value or in a shared_ptr, so a copy is a new object (count 1) and an assignment keeps the target's count.
-class GJUserScoreObject : public ax::Object {
+// GD's GJUserScore is a CCNode (0x218550): the downloads hand the same object to the screens (ProfilePage m_score, the
+// list cells), retained. A copy (the thread member caches, the canned rows) is a new node with the same values.
+class GJUserScoreObject : public ax::Node {
 public:
 	GJUserScoreObject() = default;
-	GJUserScoreObject(const GJUserScoreObject&) : ax::Object() {}
+	GJUserScoreObject(const GJUserScoreObject&) : ax::Node() {}
 	GJUserScoreObject& operator=(const GJUserScoreObject&) { return *this; }
 };
 
@@ -98,8 +99,14 @@ public:
 
 	// GJUserScore::create(CCDictionary*) (GD 2.209 RVA 0x2699d0): GD's defaults (init 0x26b8f0: icon 1, color2 3, rest 0).
 	// createWithResponse parses "key:value:..." (empty values absent, as a missing key = "" in GD); nullptr for "-1".
+	// Both autoreleased, as GD's create.
 	static GJUserScore *createWithResponse(std::string_view backendResponse);
 	static GJUserScore *create();
+	// the parsed dictionary (GameLevelManager::responseToDict 0x261840): key -> the value's string
+	using ResponseDict = std::map<std::string, std::string, std::less<>>;
+	static GJUserScore *createWithDict(const ResponseDict& dict);
+	// GJUserScore::init (0x26df60): GD's defaults
+	bool init() override;
 	// GJUserScore::isCurrentUser (RVA 0x26b940): logged in with this accountID, or logged out with this udid.
 	bool isCurrentUser() const;
 

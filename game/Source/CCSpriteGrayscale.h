@@ -19,4 +19,8 @@ namespace CCSpriteGrayscale
 	}
 
 	OD_HOOKABLE ax::Sprite* createWithSpriteFrameName(const std::string& frame);   // 0x4d150
+	// GD's inline creators (initWithTexture / initWithSpriteFrame + CCSpriteWithHue::initShader)
+	ax::Sprite* createWithTexture(ax::Texture2D* texture);
+	ax::Sprite* createWithSpriteFrame(ax::SpriteFrame* frame);
+	ax::Sprite* create(const std::string& file);
 }

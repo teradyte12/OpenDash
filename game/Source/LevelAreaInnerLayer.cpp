@@ -260,11 +260,11 @@ void LevelAreaInnerLayer::tryResumeTowerMusic()
 }
 
 // 0x3e14f0
-void LevelAreaInnerLayer::onDoor(Node* sender)
+void LevelAreaInnerLayer::onDoor(Object* sender)
 {
 	if (_enteringLevel) return;
 	_enteringLevel = true;
-	_levelID = sender->getTag();
+	_levelID = static_cast<Node*>(sender)->getTag();
 	GameManager::fmodPlayEffect("playSound_01.ogg", 1.f, 0.f, 0.3f);
 	LayerColor* shade = LayerColor::create(Color32(0, 0, 0, 0));
 	addChild(shade, 90);

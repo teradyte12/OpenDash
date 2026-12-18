@@ -299,7 +299,9 @@ ax_setup_app_props(${APP_NAME})
 # into the executable (Linux, every symbol exported with -rdynamic) or libOpenDash.so (Android, whose symbols a
 # shared library exports anyway; mods name it as DT_NEEDED) or OpenDash.exe (Windows, clang-cl: an export list of every
 # symbol, OpenDash.lib for the mod DLLs to link). OFF = OpenDash's own build, unchanged. Without ../geode it is OFF.
-if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../geode/runtime/CMakeLists.txt)
+# (through the real path: configured through a link to game/, a lexical ../ would leave the repo)
+get_filename_component(OD_GEODE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../geode" REALPATH)
+if(NOT EXISTS ${OD_GEODE_DIR}/runtime/CMakeLists.txt)
     set(OPENDASH_GEODE OFF)
 elseif((LINUX AND NOT ANDROID) OR (ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
        OR (WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_SIZEOF_VOID_P EQUAL 8))
@@ -312,7 +314,7 @@ if(OPENDASH_GEODE)
     # the engine's Geode hooks (Node data, draw / render / IME points): every target that includes Axmol sees them
     target_compile_definitions(${_AX_CORE_LIB} PUBLIC OD_GEODE_HOST=1)
     set(OD_GEODE_HOST_INCLUDES ${GAME_INC_DIRS})
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../geode/runtime ${CMAKE_CURRENT_BINARY_DIR}/geode)
+    add_subdirectory(${OD_GEODE_DIR}/runtime ${CMAKE_CURRENT_BINARY_DIR}/geode)
     if(WIN32)
         # the engine's classes are exported (AX_DLLEXPORT: their inline members and static data too); mods build
         # with AX_DLLIMPORT
@@ -335,7 +337,7 @@ if(OPENDASH_GEODE)
     if(NOT ANDROID AND NOT WIN32)
         target_link_options(${APP_NAME} PRIVATE -rdynamic)
     endif()
-    target_include_directories(${APP_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../geode/runtime/include)
+    target_include_directories(${APP_NAME} PRIVATE ${OD_GEODE_DIR}/runtime/include)
     # OPENDASH_GEODE_BUNDLED (Android): the APK carries mod packages (assets/geode-bundled, put there by gradle's
     # OD_GEODE_BUNDLED) that are installed into the mods folder at startup; gradle passes the same switch here
     # OPENDASH_GEODE_ASAN=ON (Linux): AddressSanitizer on the loader and its cocos2d layer (heap corruption hunting)
@@ -362,7 +364,7 @@ if(OPENDASH_GEODE)
 endif()
 # the version and the commit bug reports name (only BugReportLayer.cpp sees them: a new commit rebuilds that file alone);
 # "+" after the commit = built with uncommitted changes
-set(OPENDASH_VERSION "0.2.0" CACHE STRING "OpenDash version")
+set(OPENDASH_VERSION "0.2.1" CACHE STRING "OpenDash version")
 set(OPENDASH_COMMIT "" CACHE STRING "Commit to report (empty: read from git at configure time)")
 set(_od_commit "${OPENDASH_COMMIT}")
 if(_od_commit STREQUAL "")

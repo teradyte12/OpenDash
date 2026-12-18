@@ -4,6 +4,9 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "axmol/base/RefPtr.h"
+#include "GJFriendRequest.h"
+#include "GJUserScore.h"
 
 class GJUserScore;
 class GJFriendRequest;
@@ -11,7 +14,7 @@ class GJFriendRequest;
 // GameLevelManager::onGetFriendRequestsCompleted result (GD storeCommentsResult + the CCArray of user scores)
 struct FriendRequestResult
 {
-	std::vector<std::shared_ptr<GJUserScore>> users;   // the page, in server order
+	std::vector<ax::RefPtr<GJUserScore>> users;   // the page, in server order
 	std::string pageInfo;                                // "total:offset:count" of the page (setupPageInfo)
 	double time = 0.0;
 };
@@ -73,10 +76,10 @@ public:
 	{
 		virtual ~UserListDelegate() = default;
 		// GD onGetUserListCompleted: slot 0 = finished(list, type), slot +8 = failed(type, code)
-		virtual void getUserListFinished(const std::vector<std::shared_ptr<GJUserScore>>& list, int type) = 0;
+		virtual void getUserListFinished(const std::vector<ax::RefPtr<GJUserScore>>& list, int type) = 0;
 		virtual void getUserListFailed(int type, int code) = 0;
 		// GD slot +0x10 (removeUserFromList) and +0x18 (forceReloadList, called after follow / mute / block)
-		virtual void userListChanged(const std::vector<std::shared_ptr<GJUserScore>>& list, int type) = 0;
+		virtual void userListChanged(const std::vector<ax::RefPtr<GJUserScore>>& list, int type) = 0;
 		virtual void forceReloadList(int type) = 0;
 	};
 	UserListDelegate* _userListDelegate = nullptr;
@@ -119,7 +122,7 @@ public:
 	// (&getSent=1); ignored = the ignored list (fReqI, &getSent=2).
 	void getFriendRequests(int getSent, int page, int total, const std::string& search = std::string(), bool ignored = false);
 	const FriendRequestResult* getStoredFriendRequests(const std::string& key) const;
-	std::shared_ptr<GJFriendRequest> getStoredFriendRequest(int accountID) const;
+	ax::RefPtr<GJFriendRequest> getStoredFriendRequest(int accountID) const;
 	// GameLevelManager::uploadFriendRequest (0x2524b0): friendReq_%i dedupe; returns false if one is in flight.
 	bool uploadFriendRequest(int toAccountID, const std::string& comment);
 	// GameLevelManager::deleteFriendRequests (0x252ac0): accountIDs.size()==1 -> targetAccountID, more -> &accounts=
@@ -144,7 +147,7 @@ public:
 	// (key get_friends / get_following / get_muted / get_blocked, getGJUserList20.php "&type=%i")
 	void getUserList(int type);
 	// the stored list of a type (GD +0x480 dictionary); nullptr when it has not been loaded
-	const std::vector<std::shared_ptr<GJUserScore>>* getStoredUserList(int type) const;
+	const std::vector<ax::RefPtr<GJUserScore>>* getStoredUserList(int type) const;
 
 	// ---- follow / mute ----
 	// GameLevelManager::isFollowingUser (0x2222c0): the local following set (GD +0x368)
@@ -180,14 +183,15 @@ public:
 	void saveFollowing();
 
 private:
+	friend class GameLevelManager;   // GD's GameLevelManager owns these (its response handlers fill them)
 	GJSocialManager() = default;
 	void removeFromRequestLists(int accountID, bool isSender);
 	void resetUserList(int type);
 
-	std::map<int, std::shared_ptr<GJUserScore>> _userInfos;          // GD +0x4d0 (stored user infos keyed by accountID)
-	std::map<int, std::shared_ptr<GJFriendRequest>> _friendRequests; // GD +0x4d8 (keyed by accountID)
+	std::map<int, ax::RefPtr<GJUserScore>> _userInfos;          // GD +0x4d0 (stored user infos keyed by accountID)
+	std::map<int, ax::RefPtr<GJFriendRequest>> _friendRequests; // GD +0x4d8 (keyed by accountID)
 	std::map<std::string, FriendRequestResult> _friendRequestResults; // GD storeCommentsResult per key
-	std::map<int, std::vector<std::shared_ptr<GJUserScore>>> _userLists; // GD +0x480 (by list type)
+	std::map<int, std::vector<ax::RefPtr<GJUserScore>>> _userLists; // GD +0x480 (by list type)
 	std::set<std::string> _inFlight;                                 // GD +0x4b0 / +0x140 (in-flight keys)
 	std::set<int> _following;                                        // GD +0x368 (followed accountIDs)
 	bool _followingLoaded = false;

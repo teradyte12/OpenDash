@@ -345,7 +345,6 @@ namespace
 			if (auto s = GJUserScore::createWithResponse(resp))
 			{
 				out.push_back(*s);
-				delete s;
 			}
 		}
 		return out;

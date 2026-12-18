@@ -121,11 +121,15 @@ public:
 	void updateHiddenObjects();                       // LevelEditorLayer::updateVisibility's hide test (gv 0121, gv 0209)
 
 	// objects (2.2091 RVAs). LevelEditorLayer::createObject (0x3f0820): new object at GD position `pos` (y includes the ground's 90), on the
-	// current editor layer (+0x3a12 unless -1), filed in its section and m_objects; unless noUndo a New UndoObject
-	EdObj* createObject(int id, ax::Vec2 pos, bool noUndo);
+	// current editor layer (+0x3a12 unless -1), filed in its section and m_objects; unless noUndo a New UndoObject. Returns
+	// the object's node (GD's GameObject); createEntry gives the object itself
+	OD_HOOKABLE GameObject* createObject(int id, ax::Vec2 pos, bool noUndo);
+	EdObj* createEntry(int id, ax::Vec2 pos, bool noUndo) { return entryForNode(createObject(id, pos, noUndo)); }
 	// LevelEditorLayer::removeObject (0x3f21b0): unless noUndo a Delete UndoObject; deactivated, out of its section,
-	// removeSpecial. (The object is kept: an undo re-adds it.)
-	void removeObject(EdObj* obj, bool noUndo);
+	// removeSpecial. (The object is kept: an undo re-adds it.) removeEntry goes through it when the object has a node
+	OD_HOOKABLE void removeObject(GameObject* obj, bool noUndo);
+	void removeEntry(EdObj* obj, bool noUndo);
+	void removeObjectEntry(EdObj* obj, bool noUndo);
 	// GameObject::deactivateObject(true) (vtable +0x488, 0x28dd80) as the editor uses it: the object is drawn no more
 	void deactivateEditorObject(EdObj* obj);
 	// the counterpart when an undo re-adds a removed object (GD's object is still there; OpenDash draws it again)

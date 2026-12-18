@@ -1,4 +1,5 @@
 #include "FriendPickerPopup.h"
+#include "GameLevelManager.h"
 
 #include <algorithm>
 #include <cctype>
@@ -139,8 +140,8 @@ FriendPickerPopup* FriendPickerPopup::create(const std::vector<GJUserScore*>& fr
 
 FriendPickerPopup::~FriendPickerPopup()
 {
-	if (_alive)
-		*_alive = false;
+	auto social = GJSocialManager::getInstance();
+	if (social->_userListDelegate == this) social->_userListDelegate = nullptr;
 }
 
 // FUN_1400e5c70 (2.209 RVA 0xe5c70): the popup body
@@ -151,7 +152,6 @@ bool FriendPickerPopup::initLayer(const std::vector<GJUserScore*>& friends, Opti
 	_onDone = std::move(onDone);
 	_memberState = std::move(memberState);
 	_friends = friends;
-	_alive = std::make_shared<bool>(true);
 
 	const Size win = Director::getInstance()->getCanvasSize();
 	const float cx = win.width * 0.5f, cy = win.height * 0.5f;
@@ -458,31 +458,27 @@ void FriendPickerPopup::runSearch()
 	// 0xe79e0: &str= ZipUtils::base64URLEncode of the text ('+' -> '-', '/' -> '_', padding kept)
 	std::string str = ax::utils::base64Encode((const unsigned char*)text.data(), (unsigned int)text.size());
 	for (char& c : str) c = c == '+' ? '-' : c == '/' ? '_' : c;
-	const std::string post = GameToolbox::getBasePostString() + "&secret=" + GameToolbox::kGJSecret + "&str=" + str;
-	auto alive = _alive;
-	GameToolbox::executeHttpRequest(
-		"https://www.boomlings.com/database/getGJUserSearch.php", post, ax::network::HttpRequest::Type::POST,
-		[this, alive](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-			if (!*alive)
-				return;
-			auto body = GameToolbox::getResponse(response);
-			std::vector<GJUserScore*> found;
-			if (body)
-			{
-				if (auto u = GJUserScore::createWithResponse(*body))
-					found.push_back(u);
-			}
-			finishSearch(found, body.has_value());
-		});
+	if (GameLevelManager::getInstance()->getUserSearch(str))
+		GJSocialManager::getInstance()->_userListDelegate = this;
 	rebuildList();
 }
 
-void FriendPickerPopup::finishSearch(const std::vector<GJUserScore*>& results, bool ok)
+void FriendPickerPopup::getUserListFinished(const std::vector<ax::RefPtr<GJUserScore>>& list, int type)
+{
+	if (type == 2)
+		finishSearch(list, true);
+}
+
+void FriendPickerPopup::getUserListFailed(int type, int code)
+{
+	if (type == 2)
+		finishSearch({}, false);
+}
+
+void FriendPickerPopup::finishSearch(const std::vector<ax::RefPtr<GJUserScore>>& results, bool ok)
 {
 	(void)ok;
-	_found.clear();
-	for (GJUserScore* u : results)
-		_found.emplace_back(u);
+	_found = results;
 	rebuildList();
 }
 
@@ -528,7 +524,10 @@ namespace
 			std::snprintf(buf, sizeof(buf), "1:%s:2:%d:9:%d:10:%d:11:%d:14:%d:16:%d", r.name, r.id + 500, r.icon, r.c1, r.c2,
 						  r.type, r.id);
 			if (auto u = GJUserScore::createWithResponse(buf))
+			{
+				u->retain();   // kept by the static list
 				friends.push_back(u);
+			}
 		}
 		return friends;
 	}

@@ -392,7 +392,6 @@ namespace
 				continue;
 			FriendRequestRow r;
 			r.user = *s;
-			delete s;
 			r.requestID = 300 + tab * 10 + i;
 			r.comment = comments[i];
 			r.timeAgo = ages[i];

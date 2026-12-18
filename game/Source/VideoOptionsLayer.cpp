@@ -1188,6 +1188,11 @@ namespace FPSDisplay
 	static int s_frames = 0;
 	static float s_accum = 0.f;
 
+	ax::Label* label()
+	{
+		return s_label;
+	}
+
 	// The label is drawn over the scene on the director's after-visit event, like GD's CCDirector draws its FPS label
 	// itself - not as the director's notification node
 	void detach()

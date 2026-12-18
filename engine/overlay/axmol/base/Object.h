@@ -173,13 +173,19 @@ public:
      */
     unsigned int getReferenceCount() const;
 
+#ifdef OD_GEODE_MOD
+public:   // cocos2d 2.2's CCObject constructor is public (`new CCObject`)
+#else
 protected:
+#endif
     /**
      * Constructor
      *
      * The Object's reference count is 1 after construction.
      */
     Object();
+
+protected:
 
     /**
      * @brief Virtual cleanup hook function called before object destruction (prior to ~Object()).

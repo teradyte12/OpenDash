@@ -38,10 +38,35 @@ struct Hitbox
 	float h, w, x, y;
 };
 
-// StartPosObject's LevelSettingsObject (+0x730): the start position's kA keys (LevelSettingsObject::objectFromDict).
-struct StartPosSettings
+class GJGameLevel;
+
+// GD LevelSettingsObject (a CCNode) holds both the level's settings and a start position's; OpenDash splits them into
+// LevelSettings (BaseGameLayer.h) and StartPosSettings, which share this base. gdKind tells them apart for the Geode
+// API's LevelSettingsObject.
+struct LevelSettingsNode : public ax::Node
 {
-	uint8_t gdKind = 1;            // (LevelSettings::gdKind: which of the two GD's LevelSettingsObject view is reading)
+	const uint8_t gdKind;   // 0: LevelSettings, 1: StartPosSettings
+	// a copy (a practice checkpoint's saved settings) copies the settings, never the node's own state
+	LevelSettingsNode(const LevelSettingsNode& other) : ax::Node(), gdKind(other.gdKind) {}
+	LevelSettingsNode& operator=(const LevelSettingsNode&) { return *this; }
+protected:
+	explicit LevelSettingsNode(uint8_t kind) : gdKind(kind) {}
+};
+
+// StartPosObject's LevelSettingsObject (+0x730, retained): the start position's kA keys (LevelSettingsObject::objectFromDict).
+struct StartPosSettings : public LevelSettingsNode
+{
+	StartPosSettings() : LevelSettingsNode(1) {}
+	// GD inline create(): new + init, autoreleased
+	static StartPosSettings* create()
+	{
+		auto* s = new StartPosSettings();
+		s->init();
+		s->autorelease();
+		return s;
+	}
+	// LevelSettingsObject::objectFromDict (0x410b20): one key a start position uses (PlayLayer.cpp StartPos.inl)
+	void setKey(std::string_view key, std::string_view value);
 	int gamemode = 0;              // kA2 +0x148
 	int speed = 0;                 // kA4 +0x14c
 	bool mini = false;             // kA3 +0x150
@@ -61,6 +86,7 @@ struct StartPosSettings
 	int spawnGroup = 0;            // kA54 +0x1d8: spawned by setupLevelStart
 	float yVelocity = 0.f;         // kA52 +0x1dc
 	std::string name;              // kA53 +0x1e0 (base64, StartPosObject::getDisplayName)
+	GJGameLevel* level = nullptr;  // m_level (not retained)
 };
 
 class GameObject : public ax::Sprite
@@ -572,9 +598,10 @@ class GameObject : public ax::Sprite
 	// CheckpointGameObject 2063 (2.2081 0x4b9d90): parts tagged 1125-1127 = checkpoint_d_01..03 (off), 1128 = on
 	void setCheckpointActivated(bool on);   // resetCheckpoint / triggerActivated's sprite swap
 	void updateCheckpointAnimation(double t);   // CheckpointGameObject::updateSyncedAnimation (0x4ba870)
-	// EnhancedGameObject::updateUserCoin (:181626): the idle particle only for a coin not collected before, the "_b" frames
-	// for one that was
-	void updateUserCoin(bool hasUniqueCoin);
+	// EnhancedGameObject::updateUserCoin (0x2a3970): m_hasUniqueCoin, and the idle particle for a coin not collected before
+	OD_HOOKABLE void updateUserCoin();
+	// a coin collected before animates the "_b" frames (GameManager::setupGameAnimations keys -142 / -1329)
+	void showCollectedCoinFrames();
 	static constexpr int kCoinIdleAnimTag = 0x0C011D1E;
 	void playShineEffect();   // GD GameObject::playShineEffect (portal activation flash)
 	bool isRingObject();
@@ -675,7 +702,7 @@ class GameObject : public ax::Sprite
 		std::vector<ax::Mat4> _ckBaseLocal;
 		std::vector<int8_t> _ckPart;   // per flattened part: 0..3 = tag 1125..1128, -1 = not a checkpoint piece
 		std::string _text;                // TextGameObject 914 key 31 (base64-decoded)
-		StartPosSettings* _startPos = nullptr;   // StartPosObject (id 31) settings, owned by PlayLayer::_startPosSettings
+		ax::RefPtr<StartPosSettings> _startPos;   // StartPosObject (id 31) settings (GD m_startSettings, retained)
 		int _textKerning = 0;   // 914 key 488: CCLabelBMFont::createBatched's extra kerning (font pixels per character)
 		ax::Label* _textLabel = nullptr;   // 914 text / 1615 counter: a BMFont label following the object
 		int _labelValue = -1;

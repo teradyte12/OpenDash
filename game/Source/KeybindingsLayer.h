@@ -62,6 +62,10 @@ private:
 	MenuItemSpriteExtra* _searchBtn = nullptr;  // GD 0x458
 	int _searchTab = 5;                         // GD 0x498: the "S" tab
 	std::string _lastSearch;                    // GD 0x488: the text the rows were last built for
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/KeybindingsLayer.inc>
+#endif
 };
 
 // KeybindingsSettingsPopup (GD 2.209 0x3d72c0.., FLAlertLayer: create FUN_1403d5770, init FUN_1403d63c0, ui209.cpp 14977-15045 and

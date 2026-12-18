@@ -18,6 +18,10 @@ struct GDArrayRef
 	ax::Object* array = nullptr;
 	// removes every node in the array from its parent and empties the array
 	inline static void (*purge)(ax::Object* array) = nullptr;
+	// the objects in an array (set by the GD API with the array): game code reads back what a mod did to it
+	inline static std::vector<ax::Object*> (*contents)(ax::Object* array) = nullptr;
+	// a mod stored an array of its own: the game's list is read back from it at its next use
+	bool adopted = false;
 	// what the game last put in the container (gdMirror*): objects a mod added are not in it and survive a refresh
 	std::vector<ax::Object*> seen;
 	std::map<std::string, std::vector<ax::Object*>> seenKeyed;   // per dictionary key
@@ -64,6 +68,18 @@ void gdSyncArray(Array* arr, std::vector<ax::Object*>& seen, const std::vector<a
 	seen = game;
 }
 
+// GDArrayRef::contents for arrays of type Array
+template <class Array>
+void gdSetContents()
+{
+	GDArrayRef::contents = [](ax::Object* array) {
+		std::vector<ax::Object*> out;
+		for (auto* o : *static_cast<Array*>(array))
+			out.push_back(o);
+		return out;
+	};
+}
+
 // the array of `ref`, made on first use and brought in step with `game`
 template <class Array>
 Array* gdMirrorArray(GDArrayRef& ref, const std::vector<ax::Object*>& game)
@@ -74,9 +90,50 @@ Array* gdMirrorArray(GDArrayRef& ref, const std::vector<ax::Object*>& game)
 		made->retain();
 		ref.array = made;
 	}
+	gdSetContents<Array>();
 	auto arr = static_cast<Array*>(ref.array);
 	gdSyncArray(arr, ref.seen, game);
 	return arr;
+}
+
+// an array a mod stores in place of the mirror (GD code makes it itself, create + retain): it takes over that reference,
+// is released with the owner and becomes the game's list at its next use (gdReadBackArray)
+template <class Array>
+void gdAdoptArray(GDArrayRef& ref, Array* arr)
+{
+	gdSetContents<Array>();
+	if (ref.array == arr)
+		return;
+	if (ref.array)
+		ref.array->release();
+	ref.array = arr;
+	ref.seen.clear();
+	ref.adopted = arr != nullptr;
+}
+
+// the game's list brought in step with its GD array when a mod changed the array (added, removed, stored its own):
+// the array's objects of the list's type, in the array's order
+template <class T, class List>
+void gdReadBackArray(GDArrayRef& ref, List& game)
+{
+	if (!ref.array || !GDArrayRef::contents)
+		return;
+	const auto now = GDArrayRef::contents(ref.array);
+	if (!ref.adopted && now == ref.seen)
+		return;
+	ref.adopted = false;
+	game.clear();
+	std::vector<ax::Object*> kept;
+	for (auto* o : now)
+		if (auto* t = dynamic_cast<T*>(o))
+		{
+			if constexpr (requires { game.pushBack(t); })
+				game.pushBack(t);
+			else
+				game.emplace_back(t);
+			kept.push_back(o);
+		}
+	ref.seen = std::move(kept);
 }
 
 template <class Key>

@@ -112,6 +112,8 @@ LevelBrowserLayer* LevelBrowserLayer::createForList(const std::shared_ptr<GJLeve
 	return nullptr;
 }
 
+LevelBrowserLayer::LevelBrowserLayer() = default;
+
 LevelBrowserLayer::~LevelBrowserLayer()
 {
 	auto glm = GameLevelManager::getInstance();

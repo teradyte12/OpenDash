@@ -97,7 +97,6 @@ ProfilePage::~ProfilePage()
 		glm->_commentUploadDelegate = nullptr;
 	if (social->_followDelegate == static_cast<GJSocialManager::FollowDelegate*>(this))
 		social->_followDelegate = nullptr;
-	delete _userScore;
 }
 
 std::string ProfilePage::nameOrDash() const
@@ -284,9 +283,7 @@ void ProfilePage::requestUserInfo()
 void ProfilePage::getUserInfoFinished(GJUserScore* user)
 {
 	if (!user || user->_accountID != _accountID) return;
-	delete _userScore;
-	_userScore = new GJUserScore(*user);
-	loadPageFromUserInfo(_userScore);
+	loadPageFromUserInfo(user);
 }
 
 // the failure slot (+8) for this account
@@ -299,9 +296,7 @@ void ProfilePage::getUserInfoFailed(int accountID)
 void ProfilePage::userInfoChanged(GJUserScore* user)
 {
 	if (!user || user->_accountID != _accountID) return;
-	delete _userScore;
-	_userScore = new GJUserScore(*user);
-	loadPageFromUserInfo(_userScore);
+	loadPageFromUserInfo(user);
 	if (_userScore->_friendState == 2)
 	{
 		setupCommentsBrowser(nullptr);
@@ -321,6 +316,7 @@ void ProfilePage::onUserInfoFailed()
 // m_pageNodes (+0x348) and is removed by the next load.
 void ProfilePage::loadPageFromUserInfo(GJUserScore* userScore)
 {
+	_userScore = ax::RefPtr<GJUserScore>(userScore);   // retain the new score, release the old one
 	const GJUserScore& score = *userScore;
 	_gdButtons.clear();
 	for (auto* n : _pageNodes) n->removeFromParent();
@@ -456,7 +452,7 @@ void ProfilePage::onCommentHistory()
 {
 	if (!_userScore)
 		return;
-	auto layer = InfoLayer::create(nullptr, _userScore, nullptr);
+	auto layer = InfoLayer::create(nullptr, _userScore.get(), nullptr);
 	layer->_scene = this;
 	layer->show();
 }
@@ -687,7 +683,7 @@ void ProfilePage::onPostComment()
 }
 
 // ProfilePage::setupCommentsBrowser (0x5564f0)
-void ProfilePage::setupCommentsBrowser(const std::vector<GJComment>* comments)
+void ProfilePage::setupCommentsBrowser(const std::vector<ax::RefPtr<GJComment>>* comments)
 {
 	if (_postsList) _postsList->removeFromParent();
 	_postsList = nullptr;
@@ -709,7 +705,7 @@ void ProfilePage::setupCommentsBrowser(const std::vector<GJComment>* comments)
 			opts.isAccountPost = true;
 			opts.ownerAccountID = _accountID;
 			opts.row = row++;
-			view->pushBackCustomItem(CommentCell::create(c, opts, 340.0f));
+			view->pushBackCustomItem(CommentCell::create(c.get(), opts, 340.0f));
 		}
 	}
 	_postsList = CommentCell::createListLayer(view, { 191, 114, 62, 255 }, 340.0f, 100.0f);
@@ -789,8 +785,8 @@ void ProfilePage::commentDeleteFailed(int id, int commentID)
 	if (!stored) return;
 	for (auto& c : stored->comments)
 	{
-		if (c.commentID != commentID) continue;
-		c.commentDeleted = false;
+		if (c->commentID != commentID) continue;
+		c->commentDeleted = false;
 		loadPage(_page);
 		return;
 	}
@@ -917,7 +913,7 @@ void ProfilePage::followFinished(int accountID, bool follow)
 	if (accountID != _accountID || !_userScore) return;
 	_userScore->_isFollowing = follow;
 	_userScore->_followers = std::max(0, _userScore->_followers + (follow ? 1 : -1));
-	loadPageFromUserInfo(_userScore);
+	loadPageFromUserInfo(_userScore.get());
 	addChild(TextAlertPopup::create(follow ? "Following" : "Unfollowed", 0.5f, 0.6f, 150, ""), 100);
 }
 
@@ -979,7 +975,7 @@ void ProfilePage::onFriendAction(Node*)
 	auto social = GJSocialManager::getInstance();
 	social->_userInfoDelegate = this;
 	if (!_userScore) return;
-	auto openRequest = [this](const std::shared_ptr<GJFriendRequest>& fr, bool sent) {
+	auto openRequest = [this](const ax::RefPtr<GJFriendRequest>& fr, bool sent) {
 		FriendRequestRow row;
 		row.user = *_userScore;
 		row.requestID = fr->_requestID;
@@ -1179,11 +1175,11 @@ void ProfilePage::addIconRow(const GJUserScore& score)
 	}
 }
 
-// ProfilePage::onStatInfo (2.209 RVA 0x552000)
-void ProfilePage::onStatInfo(Node* sender)
+// ProfilePage::onStatInfo (0x555d50)
+void ProfilePage::onStatInfo(Object* sender)
 {
 	if (!_userScore) return;
-	switch (sender->getTag())
+	switch (static_cast<Node*>(sender)->getTag())
 	{
 		case 1: if (auto p = StarInfoPopup::createFromString(_userScore->_starInfo)) p->show(); break;          // +0x368
 		case 2: if (auto p = StarInfoPopup::createFromStringMoons(_userScore->_moonInfo)) p->show(); break;     // +0x388
@@ -1196,7 +1192,7 @@ void ProfilePage::onStatInfo(Node* sender)
 }
 
 // ProfilePage::onInfo (2.209 RVA 0x552550): the stats text, plus creator points when > 0
-void ProfilePage::onInfo(Node* sender)
+void ProfilePage::onInfo(Object* sender)
 {
 	(void)sender;
 	if (!_userScore) return;
@@ -1217,7 +1213,7 @@ void ProfilePage::onInfo(Node* sender)
 // Own page: a 5 s "upd_profile" cooldown, then the cached posts, both message boxes and both friend-request lists are
 // dropped before the reload. Not ported there: m_userReplies, the stored user lists (0x257e70 types 0 / 1 / 3 / 4) and
 // the loading circle's sprite move.
-void ProfilePage::onUpdate(Node* sender)
+void ProfilePage::onUpdate(Object* sender)
 {
 	(void)sender;
 	auto glm = GameLevelManager::getInstance();
@@ -1257,9 +1253,9 @@ void ProfilePage::onClose()
 #include "SmokeRegistry.h"
 OD_SMOKE_UI(prof_view) { ProfilePage::create(std::atoi(arg.c_str()), false)->show(); }
 // canned states for the other-user button row (friend 1 = friends, 2 = blocked, 0 = stranger)
-static GJUserScore cannedOther(int friendState)
+static GJUserScore* cannedOther(int friendState)
 {
-	GJUserScore canned;
+	GJUserScore& canned = *GJUserScore::create();
 	canned._accountID = 71;
 	canned._userName = "RobTop";
 	canned._userID = 71;
@@ -1271,15 +1267,15 @@ static GJUserScore cannedOther(int friendState)
 	canned._friendsState = friendState == 1 ? 1 : 0;
 	canned._messageState = 0;
 	canned._modlevel = 0;
-	return canned;
+	return &canned;
 }
 
-static void showCanned(int accountID, GJUserScore canned)
+static void showCanned(int accountID, GJUserScore* canned)
 {
 	ProfilePage::smokeNoRequest = true;
 	auto page = ProfilePage::create(accountID, false);
 	ProfilePage::smokeNoRequest = false;
-	page->loadPageFromUserInfo(&canned);
+	page->loadPageFromUserInfo(canned);
 	page->show();
 }
 
@@ -1293,7 +1289,7 @@ OD_SMOKE_UI(prof_own)
 	ProfilePage::smokeNoRequest = true;
 	auto page = ProfilePage::create(71, true);
 	ProfilePage::smokeNoRequest = false;
-	GJUserScore canned;
+	GJUserScore& canned = *GJUserScore::create();
 	canned._userName = "PlayerTest";
 	canned._stars = 1234; canned._moons = 3; canned._diamonds = 12; canned._secretCoins = 5; canned._usercoins = 9;
 	canned._demons = 2; canned._creatorpoints = 17; canned._accIcon = 12; canned._accShip = 3; canned._accBall = 4;

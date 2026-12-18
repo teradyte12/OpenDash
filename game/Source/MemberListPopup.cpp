@@ -499,7 +499,10 @@ namespace
 			std::snprintf(buf, sizeof(buf), "1:%s:2:%d:9:%d:10:%d:11:%d:14:%d:16:%d", r.name, r.id + 500, r.icon, r.c1, r.c2,
 						  r.type, r.id);
 			if (auto u = GJUserScore::createWithResponse(buf))
+			{
+				u->retain();   // kept by the static list
 				users.push_back(u);
+			}
 		}
 		return users;
 	}

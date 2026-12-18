@@ -38,7 +38,9 @@ private:
 public:   // public as in GD
 	OD_HOOKABLE void onPlayerColor(MenuItemSpriteExtra* item);
 private:
+public:
 	void toggleShip(MenuItemSpriteExtra* item);
+private:
 public:
 	OD_HOOKABLE void toggleGlow(ax::Object* sender = nullptr);
 private:

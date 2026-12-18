@@ -69,15 +69,6 @@ namespace
 		return "-1";
 	}
 
-	// does the server "key:value:..." string contain the key (GD responseToDict + objectForKey != null)
-	bool hasKey(std::string_view body, std::string_view key)
-	{
-		auto parts = GameToolbox::splitByDelimStringView(body, ':');
-		for (size_t i = 0; i + 1 < parts.size(); i += 2)
-			if (parts[i] == key) return true;
-		return false;
-	}
-
 	// GD list type -> GLM dictionary key (+0x480): 0 get_friends, 3 get_following, 4 get_muted, else get_blocked
 	const char* listKey(int type)
 	{
@@ -109,35 +100,8 @@ void GJSocialManager::getGJUserInfo(int accountID)
 	std::string post = GameToolbox::getBasePostString()
 		+ fmt::format("&targetAccountID={}&notifMask={}&secret={}", accountID, notifMask, kSecret);
 	GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJUserInfo20.php", post, ax::network::HttpRequest::Type::POST,
-		[this, key, accountID](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-			// GameLevelManager::onGetGJUserInfoCompleted (2.209 RVA 0x238570)
-			_inFlight.erase(key);
-			const std::string body = bodyOr1(response);
-			if (body == "-1")
-			{
-				if (_userInfoDelegate) _userInfoDelegate->getUserInfoFailed(accountID);   // slot +8
-				return;
-			}
-			auto user = std::shared_ptr<GJUserScore>(GJUserScore::createWithResponse(body));
-			if (!user)
-			{
-				if (_userInfoDelegate) _userInfoDelegate->getUserInfoFailed(accountID);
-				return;
-			}
-			if (user->_accountID > 0) _userInfos[user->_accountID] = user;
-
-			// friendState 4 (sent) with a requestID ("32") in the dictionary, or 3 (received): a friend request too
-			const bool sentWithRequest = user->_friendState == 4 && hasKey(body, "32");
-			if (user->_friendState == 3 || sentWithRequest)
-			{
-				auto fr = std::shared_ptr<GJFriendRequest>(GJFriendRequest::createWithResponse(body));
-				if (fr)
-				{
-					fr->_accountID = accountID;
-					if (accountID > 0) _friendRequests[accountID] = fr;
-				}
-			}
-			if (_userInfoDelegate) _userInfoDelegate->getUserInfoFinished(user.get());   // slot +0
+		[key](ax::network::HttpClient*, ax::network::HttpResponse* response) {
+			GameLevelManager::getInstance()->onGetGJUserInfoCompleted(bodyOr1(response), key);
 		});
 }
 
@@ -154,7 +118,7 @@ void GJSocialManager::userInfoChanged(GJUserScore* user)
 	if (!user || user->_accountID <= 0) return;
 	auto it = _userInfos.find(user->_accountID);
 	if (it != _userInfos.end() && it->second.get() == user) return;
-	_userInfos[user->_accountID] = std::make_shared<GJUserScore>(*user);
+	_userInfos[user->_accountID] = ax::RefPtr<GJUserScore>(user);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -166,7 +130,7 @@ const FriendRequestResult* GJSocialManager::getStoredFriendRequests(const std::s
 	return it == _friendRequestResults.end() ? nullptr : &it->second;
 }
 
-std::shared_ptr<GJFriendRequest> GJSocialManager::getStoredFriendRequest(int accountID) const
+ax::RefPtr<GJFriendRequest> GJSocialManager::getStoredFriendRequest(int accountID) const
 {
 	auto it = _friendRequests.find(accountID);
 	return it == _friendRequests.end() ? nullptr : it->second;
@@ -190,41 +154,8 @@ void GJSocialManager::getFriendRequests(int getSent, int page, int total, const 
 	if (!search.empty()) post += "&search=" + base64UrlEncode(search);
 
 	GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJFriendRequests20.php", post, ax::network::HttpRequest::Type::POST,
-		[this, key, getSent, ignored](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-			// GameLevelManager::onGetFriendRequestsCompleted (2.209 RVA 0x251de0)
-			_inFlight.erase(key);
-			const std::string body = bodyOr1(response);
-			if (body == "-1")
-			{
-				if (_friendRequestDelegate) _friendRequestDelegate->loadFRequestsFailed(key, -1);   // slot +8
-				return;
-			}
-			// "<records>#<total>:<offset>:<count>": the page info goes to setupPageInfo before the records are read
-			auto parts = splitStr(body, "#");
-			FriendRequestResult result;
-			result.time = nowSeconds();
-			if (parts.size() > 1)
-			{
-				result.pageInfo = parts[1];
-				if (_friendRequestDelegate) _friendRequestDelegate->setupPageInfo(parts[1], key);   // slot +0x10
-				for (const auto& rec : splitStr(parts[0], "|"))
-				{
-					if (rec.empty()) continue;
-					auto user = std::shared_ptr<GJUserScore>(GJUserScore::createWithResponse(rec));
-					if (!user) continue;
-					auto fr = std::shared_ptr<GJFriendRequest>(GJFriendRequest::createWithResponse(rec));
-					if (!fr) continue;
-					user->_friendState = getSent != 0 ? 4 : 3;     // (sent flag != 0) + 3
-					fr->_isRead = user->_newFriendRequest == 0;    // m_isRead = !newFriendRequest of the user
-					fr->_isIgnored = ignored;                      // +0x191 = (key == "fReqI")
-					fr->_accountID = user->_accountID;
-					if (user->_accountID > 0) _friendRequests[user->_accountID] = fr;
-					result.users.push_back(user);
-					GameLevelManager::getInstance()->storeUserName(user->_userID, user->_accountID, user->_userName);
-				}
-			}
-			_friendRequestResults[key] = result;
-			if (_friendRequestDelegate) _friendRequestDelegate->loadFRequestsFinished(_friendRequestResults[key], key);   // slot 0
+		[key](ax::network::HttpClient*, ax::network::HttpResponse* response) {
+			GameLevelManager::getInstance()->onGetFriendRequestsCompleted(bodyOr1(response), key);
 		});
 }
 
@@ -519,7 +450,7 @@ void GJSocialManager::resetUserList(int type)
 	_userLists.erase(type);
 }
 
-const std::vector<std::shared_ptr<GJUserScore>>* GJSocialManager::getStoredUserList(int type) const
+const std::vector<ax::RefPtr<GJUserScore>>* GJSocialManager::getStoredUserList(int type) const
 {
 	auto it = _userLists.find(type);
 	return it == _userLists.end() ? nullptr : &it->second;
@@ -550,10 +481,10 @@ void GJSocialManager::getUserList(int type)
 				if (_userListDelegate) _userListDelegate->getUserListFailed(type, -2);
 				return;
 			}
-			std::vector<std::shared_ptr<GJUserScore>> list;
+			std::vector<ax::RefPtr<GJUserScore>> list;
 			for (const auto& rec : splitStr(body, "|"))
 			{
-				auto user = std::shared_ptr<GJUserScore>(GJUserScore::createWithResponse(rec));
+				auto user = ax::RefPtr<GJUserScore>(GJUserScore::createWithResponse(rec));
 				if (!user) continue;
 				// the list flags of GD (0x31b / 0x318 / 0x31a): following 3 -> 0x318, muted 4 -> 0x31a, friends 0 -> state 1
 				if (type == 0) user->_friendState = 1;

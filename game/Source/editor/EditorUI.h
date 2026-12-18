@@ -12,6 +12,7 @@
 #include "axmol/base/KeyboardEvent.h"
 #include "LevelEditorLayer.h"
 #include "GDArrayRef.h"
+#include "MenuItemSpriteExtra.h"
 
 namespace ax { class Menu; class Sprite; class Label; class PointerEvent; }
 class GameObject;
@@ -46,6 +47,24 @@ struct GJBaseTransformState
 	ax::Vec2 pos;                 // +0x14
 	float scaleX = 0.f, scaleY = 0.f;   // +0x1c / +0x20
 	float rotX = 0.f, rotY = 0.f;       // +0x24 / +0x28
+};
+
+// GD CreateMenuItem (2.2091 create 0x19f300, 0x238 bytes): a build tab's create button (EditorUI::getCreateBtn)
+class CreateMenuItem : public MenuItemSpriteExtra
+{
+public:
+	CreateMenuItem(ax::Node* sprite, std::function<void(ax::Node*)> callback)
+		: MenuItemSpriteExtra("", sprite, std::move(callback)) {}
+	static CreateMenuItem* create(ax::Node* sprite, std::function<void(ax::Node*)> callback);
+
+	std::string _spriteFileName;   // +0x208 (getCreateBtn: the id's frame, ObjectToolbox::intKeyToFrame)
+	int _objectID = 0;             // +0x228
+	int _pageIndex = 0;            // +0x22c
+	int _tabIndex = 0;             // +0x230
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/CreateMenuItem.inc>
+#endif
 };
 
 class EditorUI : public ax::Layer
@@ -90,7 +109,7 @@ public:
 	// --- objects ---
 	void clickOnPosition(ax::Vec2 screen);    // 0x1ada10
 	bool onCreate();                          // 0x1b2460: the selected create button's object at +0x618
-	EdObj* onCreateObject(int id);            // 0x1b2930
+	GameObject* onCreateObject(int id);       // 0x1b2930: the new object, null when none was made
 	EdObj* createObject(int id, ax::Vec2 pos);   // 0x1b32a0: LevelEditorLayer::createObject + the id's default scale
 	void showMaxError();                      // 0x1b50d0
 	void showMaxBasicError();                 // 0x1b5210
@@ -181,7 +200,9 @@ public:
 	void selectBuildTab(int tab);             // onSelectBuildTab 0x1b56c0
 	void onCreateButton(int objectID);        // CreateMenuItem's callback: the build tab's selected object
 	void updateCreateMenu(bool selectTab);    // 0x1b2140
-	MenuItemSpriteExtra* getCreateBtn(int id, int bg);   // 0x1f1390
+	CreateMenuItem* getCreateBtn(int id, int bg);   // 0x1f1390
+	void resetUI();                           // 0x1afc20 (the mode buttons' backgrounds + each mode's menus)
+	void setDpadStep(int step);               // 0x1f3e60
 	void classifyCreateObject(CreateMenuItemInfo& info, int id);
 	OD_HOOKABLE void createMoveMenu();                    // 0x1f1a70
 
@@ -227,7 +248,7 @@ public:
 	void onDeleteCustomItem();                            // 0x1f5fa0
 	void orderUpCustomItem();                             // 0x1f60f0
 	void orderDownCustomItem();                           // 0x1f6180
-	std::vector<ax::Node*> createCustomItems();           // 0x1f6210
+	std::vector<ax::Node*> customItems();                 // createCustomItems 0x1f6210
 	OD_HOOKABLE void reloadCustomObjectItems();                     // 0x1f6770 (the bindings' reloadCustomItems: the custom tab)
 	MenuItemSpriteExtra* menuItemFromObjectString(const std::string& str, int key);   // 0x1f1160
 	ax::Sprite* spriteFromObjectString(const std::string& str, bool absoluteCenter, int limit);   // 0x1f0860
@@ -359,10 +380,8 @@ private:
 	void setButtonBG(MenuItemSpriteExtra* item, bool on);
 	// the enabled look GD gives a button (CCMenuItem +0x198 m_bEnabled, colour (166, 166, 166) / white, opacity 175 / 255)
 	void setButtonUsable(MenuItemSpriteExtra* item, bool on);
-	void resetUI();                           // 0x1afc20 (the mode buttons' backgrounds + each mode's menus)
 	void updateEditMenu();                    // 0x1ba2a0 (the d-pad / the legacy move bar: edit mode only)
 	void setupDpad(const std::vector<ax::Node*>& transformItems);   // 0x1f33b0 (gv 0191 "Legacy Move Menu" off)
-	void setDpadStep(int step);               // 0x1f3e60
 	void updateDpadLabel();                   // 0x1f4000
 	void onDpadStep(ax::Node* sender);        // 0x1f3f90
 	// the rotation / scale / transform controls' hide (0x202720 / 0x202dd0 / 0x2034c0)
@@ -528,6 +547,7 @@ private:
 	GDArrayRef _gdDpadArrowButtons;      // m_dpadArrowButtons: _dpadArrows + what mods add
 	GDArrayRef _gdDpadStepButtons;       // m_dpadStepButtons: _dpadSteps + what mods add
 	GDArrayRef _gdSelectedObjects;       // m_selectedObjects: the selected objects' main nodes + what mods add
+	void gdReadBackTabs();               // _createBars / _tabToggles read back from their GD arrays
 
 #ifdef OD_GEODE  // GD API for Geode mods
 #    include <Geode/opendash/mixin/EditorUI.inc>

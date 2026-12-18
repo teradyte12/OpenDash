@@ -151,4 +151,8 @@ private:
 	friend class AchievementBar;   // (sets GD's m_height after creating it)
 	friend class LevelLeaderboard;
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/TextArea.inc>
+#endif
 };

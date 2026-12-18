@@ -314,6 +314,7 @@ CheckpointObject* CheckpointObject::create()
 }
 int CheckpointObject::savedCurrentProgress() const { return static_cast<const LevelCheckpoint*>(this)->pl._currentProgress; }
 int CheckpointObject::savedCommandIndex() const { return static_cast<const LevelCheckpoint*>(this)->commandIndex; }
+double CheckpointObject::savedLevelTime() const { return static_cast<const LevelCheckpoint*>(this)->pl._levelTime; }
 
 // per level: every object's level-start record (the stored objects are the ones that differ from it)
 struct PlayLayer::CkptTest

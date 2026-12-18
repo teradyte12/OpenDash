@@ -9,6 +9,7 @@
 #include <vector>
 #include "axmol/2d/Sprite.h"
 #include "axmol/2d/ParticleSystem.h"
+#include "axmol/2d/RenderTexture.h"
 
 namespace ax 
 {
@@ -163,6 +164,8 @@ private:
 class ExplodeItemNode : public ax::Node {
 public:
 	static ExplodeItemNode* create(ax::Texture2D* tex, bool texFlippedY);
+	// ExplodeItemNode::create(CCRenderTexture*) (0x4e2910): the render texture's picture
+	static ExplodeItemNode* create(ax::RenderTexture* texture);
 	void createSprites(int countX, int countY, float xVel, float xVar, float yVel, float yVar, float life,
 					   float lifeVar, ax::Color startColor, ax::Color endColor, bool noParticles);
 	void update(float dt) override;

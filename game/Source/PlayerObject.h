@@ -419,6 +419,10 @@ public:
 	bool _hasGlow = false;                // +1482: GameManager m_playerGlow (setupStreak :160732)
 	bool _hasCustomGlowColor = false;     // +1904 / +1905 enableCustomGlowColor
 	ax::Color32 _customGlowColor{255, 255, 255, 255};
+	// +0x982 / +0x985 m_originalMainColor / m_originalSecondColor: the icon and secondary sprites' colours when
+	// updateGlowColor (0x4fb750) ran, which GD calls once the player is coloured (createPlayer, the menu player)
+	ax::Color32 _originalMainColor{0, 0, 0, 255}, _originalSecondColor{0, 0, 0, 255};
+	void storeOriginalColors() { _originalMainColor = _dispMain; _originalSecondColor = _dispSec; }
 	void setCubeFrame(int id);            // updatePlayerFrame :146398 (icon, secondary, glow, extra)
 	// updatePlayerShipFrame (:146816) / updatePlayerJetpackFrame (:146912): the vehicle sprite takes the selected ship,
 	// or in platformer the selected jetpack (clamped to the sheets there are)

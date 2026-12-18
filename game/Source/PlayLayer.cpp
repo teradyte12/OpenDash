@@ -4191,7 +4191,9 @@ void PlayLayer::handleJumpButton(bool down, bool player1)
 		if (down) _player2->pushJumpInput();
 		else _player2->releaseJumpInput();
 	}
-	if (player1) buttonEdge(down);
+	// (player 1 moves for player 2's button outside two-player levels: the held state follows it, the effect manager
+	// still sees player 2's button, handleButton 0x33c5b0)
+	if (player1 || !two) buttonEdge(down, player1);
 	else if (!_player1->isDead()) _effectManager->playerButton(down, false);
 }
 
@@ -4268,13 +4270,13 @@ void PlayLayer::removeReleasedButtons()
 	}
 }
 
-void PlayLayer::buttonEdge(bool down)
+void PlayLayer::buttonEdge(bool down, bool player1)
 {
 	if (down == _buttonHeld) return;
 	_buttonHeld = down;
 	// a press between ticks lands in the next physics tick = the harness's toggle at that tick (applied at its start)
 	if (!_replay.active) _recToggles.push_back(_inQueuedButton ? _recTick : _recTick + 1);
-	if (_player1 && !_player1->isDead()) _effectManager->playerButton(down, true);
+	if (_player1 && !_player1->isDead()) _effectManager->playerButton(down, player1);
 }
 
 void PlayLayer::replayEndTick()
@@ -5427,9 +5429,11 @@ void PlayLayer::setupCoins()
 			userCoins.push_back(o);
 	std::stable_sort(userCoins.begin(), userCoins.end(),
 					 [](GameObject* a, GameObject* b) { return a->getStartPositionX() < b->getStartPositionX(); });
-	for (size_t i = 0; i < userCoins.size(); i++)
-		userCoins[i]->cold()._coinIndex = (int)i + 1;
 	const bool editor = isEditorLevel();
+	auto update = [](GameObject* o) {
+		o->updateUserCoin();
+		if (o->coldc()._hasUniqueCoin) o->showCollectedCoinFrames();
+	};
 	for (GameObject* o : _pObjects)
 	{
 		if (!o || (o->getID() != 142 && o->getID() != 1329))
@@ -5442,7 +5446,13 @@ void PlayLayer::setupCoins()
 			o->setColor(Color32{255, 175, 75, op});   // setColor(Color32) sets the opacity too: re-set it after
 			o->setOpacity(op);
 		}
-		o->updateUserCoin(hasUniqueCoin(o));
+		if (o->getID() == 142) update(o);   // (GameObject::objectFromVector)
+	}
+	// only the first 3 user coins are numbered and updated (0x50c270)
+	for (size_t i = 0; i < userCoins.size() && i < 3; i++)
+	{
+		userCoins[i]->cold()._coinIndex = (int)i + 1;
+		update(userCoins[i]);
 	}
 }
 
@@ -12168,6 +12178,8 @@ void PlayLayer::pauseGame(bool unfocused)
 	_buttonHeld = false;
 	_jumpPointersHeld.clear();   // (the pause menu takes the touches / keys that end now)
 	_jumpKeysHeld.clear();
+	m_pHudLayer->_jumpTouch[0] = m_pHudLayer->_jumpTouch[1] = -1;   // pauseGame: UILayer +0x248 / +0x24c
+	m_pHudLayer->resetUINodeState();
 	pauseAudio();                       // GJBaseGameLayer::pauseAudio 0x340330
 	_resumeAudioPending = false;
 	m_pHudLayer->toggleMenuVisibility(false);

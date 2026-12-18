@@ -133,9 +133,6 @@ const IntSlot kIntSlots[] = {
 	{"_selectedSpider", &GameManager::_selectedSpider, false},
 	{"_selectedSpecial", &GameManager::_selectedSpecial, false},
 	{"_selectedDeathEffect", &GameManager::_selectedDeathEffect, false},
-	{"_playerColor", &GameManager::_playerColor, true},
-	{"_playerColor2", &GameManager::_playerColor2, true},
-	{"_playerGlowColor", &GameManager::_playerGlowColor, true},
 	{"_selectedSwing", &GameManager::_selectedSwing, true},
 	{"_selectedJetpack", &GameManager::_selectedJetpack, true},
 };
@@ -153,6 +150,14 @@ const FloatSlot kFloatSlots[] = {
 };
 
 // int members stored only when present in the file
+// GD's seed-value members (GameManager m_playerColor...), saved under OpenDash's old keys; absent in old saves = keep the default
+struct SeedSlot { const char* key; SeedValueRSV GameManager::* field; };
+const SeedSlot kSeedSlots[] = {
+	{"_playerColor", &GameManager::m_playerColor},
+	{"_playerColor2", &GameManager::m_playerColor2},
+	{"_playerGlowColor", &GameManager::m_playerGlowColor},
+};
+
 struct OptionalIntSlot { const char* key; int GameManager::* field; };
 const OptionalIntSlot kOptionalIntSlots[] = {
 	{"_practiceSongID", &GameManager::_practiceSongID},
@@ -362,6 +367,7 @@ void GameManager::storeMembers()
 	for (const auto& s : kBoolSlots) g_save.bools[s.key] = this->*s.field;
 	for (const auto& s : kIntSlots) g_save.ints[s.key] = this->*s.field;
 	for (const auto& s : kOptionalIntSlots) g_save.ints[s.key] = this->*s.field;
+	for (const auto& s : kSeedSlots) g_save.ints[s.key] = (this->*s.field).value();
 	for (const auto& s : kFloatSlots) g_save.strings[s.key] = std::to_string(this->*s.field);
 	g_save.ints["_mainSelectedMode"] = static_cast<int>(_mainSelectedMode);
 	g_save.ints["_texQuality"] = _texQuality;
@@ -376,6 +382,8 @@ void GameManager::restoreMembers()
 	for (const auto& s : kIntSlots)
 		if (!s.optional || g_save.ints.count(s.key)) this->*s.field = valueOr(g_save.ints, s.key, 0);
 	for (const auto& s : kOptionalIntSlots)
+		if (g_save.ints.count(s.key)) this->*s.field = g_save.ints[s.key];
+	for (const auto& s : kSeedSlots)
 		if (g_save.ints.count(s.key)) this->*s.field = g_save.ints[s.key];
 	for (const auto& s : kFloatSlots)
 	{

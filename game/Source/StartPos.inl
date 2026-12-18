@@ -1,11 +1,16 @@
 // Start positions (StartPosObject 31), #included at the end of PlayLayer.cpp. GD 2.2091: all go into m_startPosObjects, sorted at
 // setup; only an editor level activates the last enabled one; elsewhere via the pause menu / keybinds in practice mode (kA50).
 
-// LevelSettingsObject::objectFromDict (Android 0x7a9fe4): the keys a start position uses
 void PlayLayer::parseStartPosKey(GameObject* startPos, std::string_view key, std::string_view value)
 {
 	if (!startPos->coldc()._startPos) registerStartPos(startPos);
-	StartPosSettings& s = *startPos->coldc()._startPos;
+	startPos->cold()._startPos->setKey(key, value);
+}
+
+// LevelSettingsObject::objectFromDict (0x410b20): the keys a start position uses
+void StartPosSettings::setKey(std::string_view key, std::string_view value)
+{
+	StartPosSettings& s = *this;
 	const int i = GameToolbox::stoi(value);
 	if (key == "kA2") s.gamemode = i;
 	else if (key == "kA3") s.mini = i != 0;
@@ -32,8 +37,7 @@ void PlayLayer::parseStartPosKey(GameObject* startPos, std::string_view key, std
 void PlayLayer::registerStartPos(GameObject* startPos)
 {
 	if (startPos->coldc()._startPos) return;
-	_startPosSettings.push_back(std::make_unique<StartPosSettings>());
-	startPos->cold()._startPos = _startPosSettings.back().get();
+	startPos->cold()._startPos = StartPosSettings::create();
 	_startPosObjects.push_back(startPos);
 }
 

@@ -63,10 +63,11 @@ public:
 	static DemonFilterSelectLayer* create(LevelSearchLayer* delegate);
 	OD_HOOKABLE bool init() override;
 	void close() override;
+	// selectRating (0x441230), public as in GD
+	OD_HOOKABLE void selectRating(ax::Object* sender);
 
 private:
 	bool initLayer();
-	void selectRating(int tag);
 
 	LevelSearchLayer* _delegate = nullptr;
 	std::vector<MenuItemSpriteExtra*> _items;

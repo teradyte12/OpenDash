@@ -46,14 +46,21 @@ DialogObject* DialogObject::create(std::string_view character, std::string_view 
 	auto ret = new (std::nothrow) DialogObject();
 	if (!ret)
 		return nullptr;
-	ret->_character = character;
-	ret->_text = text;
-	ret->_characterFrame = characterFrame;
-	ret->_textScale = textScale;
-	ret->_unskippable = unskippable;
-	ret->_nameColor = Color32(nameColor.r, nameColor.g, nameColor.b, 255);
+	ret->init(std::string(character), std::string(text), characterFrame, textScale, unskippable, nameColor);
 	ret->autorelease();
 	return ret;
+}
+
+bool DialogObject::init(std::string character, std::string text, int characterFrame, float textScale,
+						bool unskippable, Color32 nameColor)
+{
+	_character = std::move(character);
+	_text = std::move(text);
+	_characterFrame = characterFrame;
+	_textScale = textScale;
+	_unskippable = unskippable;
+	_nameColor = Color32(nameColor.r, nameColor.g, nameColor.b, 255);
+	return true;
 }
 
 // DialogLayer::createDialogLayer (2.2091 0x174ae0)

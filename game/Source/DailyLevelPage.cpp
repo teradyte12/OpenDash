@@ -292,13 +292,18 @@ void DailyLevelNode::onSkipLevel(Node*)
 	const std::string desc = fmt::format("There is a <cy>new</c> {} available.\nSkip the current level and load the next?", what);
 	Object* self = this;
 	self->retain();
-	auto alert = AlertLayer::create("Skip level", desc, "Cancel", "Skip", 330.f,
-		[self](Node*) { self->release(); },
-		[this, self](Node*) {
-			_claimed = true;
-			if (getParent()) _page->skipDailyLevel(this, _level);
-			self->release();
-		});
+	auto alert = AlertLayer::create("Skip level", desc, "Cancel", "Skip", 330.f, nullptr, nullptr);
+	// (the alert closes on either button, as FLAlertLayer does)
+	alert->setBtn1Callback([alert, self](Node*) {
+		alert->close();
+		self->release();
+	});
+	alert->setBtn2Callback([this, alert, self](Node*) {
+		alert->close();
+		_claimed = true;
+		if (getParent()) _page->skipDailyLevel(this, _level);
+		self->release();
+	});
 	alert->show();
 }
 

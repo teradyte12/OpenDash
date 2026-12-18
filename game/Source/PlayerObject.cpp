@@ -209,7 +209,7 @@ void PlayerObject::playDefaultDeathEffect()
 		rt->end();
 		Node::setPosition(saved);
 		setVisible(vis);
-		if (auto node = ExplodeItemNode::create(rt->getSprite()->getTexture(), !rt->getSprite()->isFlippedY()))
+		if (auto node = ExplodeItemNode::create(rt))
 		{
 			BaseGameLayer::addWorldChildTo(layer, node, BaseGameLayer::kDeathFxLocalZ + 1);
 			node->setPosition(pos);
@@ -286,7 +286,7 @@ void PlayerObject::setupStreak()
 	_waveTrail = HardStreak::create();
 	// setupStreak tail (2.2081 :421731): a black primary (colour index 15) without "Switch Wave Trail Color" makes the
 	// HardStreak solid (+0x1b8, one pass) and leaves its default blend; otherwise it is additive (SRC_ALPHA, ONE)
-	if (GameManager::getInstance()->_playerColor == 15 && !_switchWaveTrailColor)
+	if (GameManager::getInstance()->m_playerColor == 15 && !_switchWaveTrailColor)
 		_waveTrail->_isSolid = true;
 	else
 		_waveTrail->setBlendFunc(GameToolbox::getBlending());   // (770, 1) on straight colour; DrawNode premultiplies -> ONE, ONE
@@ -5812,18 +5812,19 @@ void PlayerObject::updateMiniIconFrames()
 void PlayerObject::applyGameManagerIcons(bool player2)
 {
 	auto gm = GameManager::getInstance();
-	const Color32 c1 = GameToolbox::colorForIdx(gm->_playerColor);
-	const Color32 c2 = GameToolbox::colorForIdx(gm->_playerColor2);
+	const Color32 c1 = GameToolbox::colorForIdx(gm->m_playerColor);
+	const Color32 c2 = GameToolbox::colorForIdx(gm->m_playerColor2);
 	setMainColor(player2 ? c2 : c1);
 	setSecondaryColor(player2 ? c1 : c2);
-	if (gm->_playerGlowColor >= 0)
+	if (gm->m_playerGlowColor >= 0)
 	{
 		_hasCustomGlowColor = true;
-		_customGlowColor = GameToolbox::colorForIdx(gm->_playerGlowColor);
+		_customGlowColor = GameToolbox::colorForIdx(gm->m_playerGlowColor);
 	}
 	else
 		_hasCustomGlowColor = false;
 	updateRobotSpiderColors();   // -> updateGlowColor
+	storeOriginalColors();
 }
 
 // PlayerFireBoostSprite::loopFireAnimation / animateFireIn / animateFireOut

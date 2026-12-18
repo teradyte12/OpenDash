@@ -51,11 +51,10 @@ namespace ax
 
 // layout: private members, public members, private functions, public functions
 
-struct LevelSettings
+// the level's settings (GD m_levelSettings, a LevelSettingsObject: LevelSettingsNode in GameObject.h)
+struct LevelSettings : public LevelSettingsNode
 {
-	// GD keeps the level's and every start position's settings in one class (LevelSettingsObject); OpenDash in this and
-	// StartPosSettings (GameObject.h). The first byte tells them apart for GD's LevelSettingsObject view
-	uint8_t gdKind = 0;   // 0: LevelSettings, 1: StartPosSettings
+	LevelSettings() : LevelSettingsNode(0) {}
 	PlayerGamemode gamemode;
 	bool mini, dual, twoPlayer, flipGravity;
 	int speed;

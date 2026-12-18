@@ -40,20 +40,6 @@ USING_NS_AX;
 
 namespace
 {
-	std::vector<std::string> split(std::string_view s, char sep)
-	{
-		std::vector<std::string> out;
-		size_t p = 0;
-		for (;;)
-		{
-			size_t q = s.find(sep, p);
-			out.emplace_back(s.substr(p, q == std::string_view::npos ? std::string_view::npos : q - p));
-			if (q == std::string_view::npos) break;
-			p = q + 1;
-		}
-		return out;
-	}
-
 	std::string msToTimeString(int ms)
 	{
 		const int minutes = ms / 60000, seconds = (ms / 1000) % 60, millis = ms % 1000;
@@ -61,41 +47,41 @@ namespace
 	}
 
 	// GJLevelScoreCell::loadFromScore (:136344-136610)
-	ui::Widget* createScoreCell(const LevelScore& s, float w, float h, bool platformer, bool pointsMode, int row)
+	ui::Widget* createScoreCell(const GJUserScore& s, float w, float h, bool platformer, bool pointsMode, int row)
 	{
 		auto cell = ui::Widget::create();
 		cell->setContentSize({w, h});
 		Color32 bg = (row & 1) ? Color32(194, 114, 62) : Color32(161, 88, 44);
-		if (s.accountID > 0 && s.accountID == GameToolbox::accountID())
+		if (s._accountID > 0 && s._accountID == GameToolbox::accountID())
 			bg = Color32(230, 150, 10);
 		cell->addChild(LayerColor::create(Color32(bg.r, bg.g, bg.b, 255), w, h), -1);
 
-		auto icon = OnlineUI::createPlayerIcon(s.iconType, s.icon, s.color1, s.color2, s.special == 2);
+		auto icon = OnlineUI::createPlayerIcon(s._iconType, s._iconID, s._playerColor, s._playerColor2, s._special == 2);
 		icon->setScale(0.8f);
 		icon->setPosition({60.f, h * 0.5f});
 		cell->addChild(icon, 1);
 		auto menu = GDMenu::create();
 		cell->addChild(menu);   // GJLevelScoreCell::loadFromScore 0x157080: the menu stays at the centre
 
-		if (s.rank >= 1 && s.rank <= 3)
+		if (s._ranking >= 1 && s._ranking <= 3)
 		{
-			auto r = Sprite::createWithSpriteFrameName(s.rank == 1 ? "rankIcon_top10_001.png" : s.rank == 2 ? "rankIcon_top50_001.png" : "rankIcon_top100_001.png");
+			auto r = Sprite::createWithSpriteFrameName(s._ranking == 1 ? "rankIcon_top10_001.png" : s._ranking == 2 ? "rankIcon_top50_001.png" : "rankIcon_top100_001.png");
 			r->setPosition({22.f, h * 0.5f});
 			r->setScale(0.8f);
 			cell->addChild(r, 1);
 		}
 		else
 		{
-			auto r = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), fmt::format("{}", s.rank));
+			auto r = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), fmt::format("{}", s._ranking));
 			r->setPosition({22.f, h * 0.5f});
 			GameToolbox::limitLabelWidth(r, 20.f, 0.75f, 0.f);
 			cell->addChild(r);
 		}
 
-		auto name = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), s.userName);
+		auto name = Label::createWithBMFont(GameToolbox::getTextureString("goldFont.fnt"), s._userName);
 		if (platformer) GameToolbox::limitLabelWidth(name, 100.f, 0.7f, 0.f);
 		else GameToolbox::limitLabelWidth(name, 130.f, 0.8f, 0.f);
-		const int accountID = s.accountID;
+		const int accountID = s._accountID;
 		auto nameBtn = OnlineUI::item(name, [accountID](Node*) {
 			if (accountID > 0) ProfilePage::create(accountID, false)->show();
 		});
@@ -105,8 +91,8 @@ namespace
 		nameBtn->setPosition(base + Vec2(nameW * 0.5f, 0.f) - menu->getPosition());
 
 		std::string scoreText;
-		if (platformer) scoreText = pointsMode ? LevelInfoLayer::pointsToString(s.percent) : msToTimeString(s.percent);
-		else scoreText = fmt::format("{}%", s.percent);
+		if (platformer) scoreText = pointsMode ? LevelInfoLayer::pointsToString(s._stars) : msToTimeString(s._stars);
+		else scoreText = fmt::format("{}%", s._stars);
 		auto score = Label::createWithBMFont(GameToolbox::getTextureString("bigFont.fnt"), scoreText);
 		cell->addChild(score, 2);
 		if (platformer)
@@ -120,7 +106,7 @@ namespace
 			score->setAnchorPoint({0.f, 0.5f});
 			GameToolbox::limitLabelWidth(score, 200.f, 0.6f, 0.f);
 			score->setPosition(base + Vec2(nameW + 6.f, -1.f));
-			for (int i = 0; i < s.coins; i++)
+			for (int i = 0; i < s._secretCoins; i++)
 			{
 				auto coin = Sprite::createWithSpriteFrameName("usercoin_small01_001.png");
 				coin->setScale(0.9f);
@@ -129,9 +115,9 @@ namespace
 			}
 		}
 
-		if (!s.age.empty())
+		if (!s._age.empty())
 		{
-			auto age = Label::createWithBMFont(GameToolbox::getTextureString("chatFont.fnt"), fmt::format("{} ago", s.age));
+			auto age = Label::createWithBMFont(GameToolbox::getTextureString("chatFont.fnt"), fmt::format("{} ago", s._age));
 			age->setAnchorPoint({1.f, 0.5f});
 			age->setScale(0.5f);
 			age->setOpacity(125);
@@ -213,11 +199,6 @@ namespace
 		return layer;
 	}
 
-	std::map<std::string, std::vector<LevelScore>>& storedScores()
-	{
-		static std::map<std::string, std::vector<LevelScore>> s;
-		return s;
-	}
 }
 
 LevelLeaderboard* LevelLeaderboard::create(GJGameLevel* level, int type, int mode)
@@ -234,7 +215,7 @@ LevelLeaderboard* LevelLeaderboard::create(GJGameLevel* level, int type, int mod
 
 LevelLeaderboard::~LevelLeaderboard()
 {
-	if (_alive) *_alive = false;
+	releaseDelegate();
 }
 
 std::string LevelLeaderboard::key() const
@@ -247,7 +228,6 @@ bool LevelLeaderboard::init(GJGameLevel* level, int type, int mode)
 {
 	if (!PopupLayer::init())
 		return false;
-	_alive = std::make_shared<bool>(true);
 	_level = level;
 	_platformer = level->_length == 5;
 	if (type == 3 && !_platformer) type = 1;
@@ -313,7 +293,7 @@ bool LevelLeaderboard::init(GJGameLevel* level, int type, int mode)
 	_updateBtn = OnlineUI::item(updSpr, [this](Node*) {
 		if (GameToolbox::accountID() <= 0)
 			return;
-		storedScores().erase(key());
+		GameLevelManager::getInstance()->resetStoredScores(key());
 		loadScores(true);
 	});
 	_updateBtn->setSizeMult(1.5f);
@@ -434,9 +414,16 @@ void LevelLeaderboard::show(Transitions)
 	_mainLayer->runAction(EaseElasticOut::create(MoveTo::create(0.5f, p), 0.6f));
 }
 
+// the scores of a closed board go nowhere
+void LevelLeaderboard::releaseDelegate()
+{
+	auto glm = GameLevelManager::getInstance();
+	if (glm->_leaderboardDelegate == this) glm->_leaderboardDelegate = nullptr;
+}
+
 void LevelLeaderboard::close()
 {
-	if (_alive) *_alive = false;
+	releaseDelegate();
 	PopupLayer::close();
 }
 
@@ -448,13 +435,13 @@ void LevelLeaderboard::reloadLeaderboard(int type, int mode)
 		getParent()->addChild(fresh, getLocalZOrder());
 		fresh->setOpacity(getOpacity());
 	}
-	if (_alive) *_alive = false;
+	releaseDelegate();
 	removeFromParent();
 }
 
 // setupLeaderboard (0x42a960): a 340 x 220 list; type 3 lists local scores in 21.5-high rows (CustomListView type 31),
 // the others server scores in 40-high rows (type 18)
-void LevelLeaderboard::setupLeaderboard(const std::vector<LevelScore>* scores, const std::vector<LocalLevelScore>* local)
+void LevelLeaderboard::setupLeaderboard(const std::vector<ax::RefPtr<GJUserScore>>* scores, const std::vector<LocalLevelScore>* local)
 {
 	if (_list)
 		_list->removeFromParent();
@@ -484,7 +471,7 @@ void LevelLeaderboard::setupLeaderboard(const std::vector<LevelScore>* scores, c
 		view->setContentSize({340.f, 220.f});
 		int row = 0;
 		for (const auto& s : *scores)
-			view->pushBackCustomItem(createScoreCell(s, 340.f, 40.f, _platformer, _mode == 1, row++));
+			view->pushBackCustomItem(createScoreCell(*s, 340.f, 40.f, _platformer, _mode == 1, row++));
 	}
 	_list = createCommentFrame(view, 340.f, 220.f);
 	_mainLayer->addChild(_list);
@@ -507,10 +494,9 @@ void LevelLeaderboard::loadScores(bool force)
 	}
 	if (!force)
 	{
-		auto it = storedScores().find(k);
-		if (it != storedScores().end())
+		if (auto stored = GameLevelManager::getInstance()->getStoredScores(k))
 		{
-			loadFinished(k, it->second);
+			loadLeaderboardFinished(*stored, k);
 			return;
 		}
 	}
@@ -520,7 +506,7 @@ void LevelLeaderboard::loadScores(bool force)
 	setupLeaderboard(nullptr);
 	if (GameToolbox::accountID() <= 0)
 	{
-		loadFailed(k);
+		loadLeaderboardFailed(k);
 		return;
 	}
 
@@ -541,49 +527,21 @@ void LevelLeaderboard::loadScores(bool force)
 						_level->_dailyNumber, chk);
 	const char* url = _platformer ? "https://www.boomlings.com/database/getGJLevelScoresPlat.php"
 								  : "https://www.boomlings.com/database/getGJLevelScores211.php";
-	auto alive = _alive;
+	auto glm = GameLevelManager::getInstance();
+	if (glm->isDLActive(k.c_str()))
+		return;
+	glm->addDLToActive(k.c_str());
+	glm->_leaderboardDelegate = this;
 	GameToolbox::executeHttpRequest(url, post, ax::network::HttpRequest::Type::POST,
-		[this, alive, k](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-			if (!*alive)
-				return;
-			auto str = GameToolbox::getResponse(response);
-			if (!str)
-			{
-				loadFailed(k);
-				return;
-			}
-			// onGetLevelLeaderboardCompleted (:274614): rows "|", "key:value" pairs
-			std::vector<LevelScore> scores;
-			for (const auto& row : split(*str, '|'))
-			{
-				auto f = split(row, ':');
-				std::map<std::string, std::string> d;
-				for (size_t i = 0; i + 1 < f.size(); i += 2) d[f[i]] = f[i + 1];
-				if (d.empty()) continue;
-				auto get = [&](const char* key) { auto it = d.find(key); return it == d.end() ? std::string() : it->second; };
-				LevelScore s;
-				s.userName = get("1");
-				s.playerID = GameToolbox::stoi(get("2"));
-				s.percent = GameToolbox::stoi(get("3"));
-				s.rank = GameToolbox::stoi(get("6"));
-				s.icon = GameToolbox::stoi(get("9"));
-				s.color1 = GameToolbox::stoi(get("10"));
-				s.color2 = GameToolbox::stoi(get("11"));
-				s.coins = GameToolbox::stoi(get("13"));
-				s.iconType = GameToolbox::stoi(get("14"));
-				s.special = GameToolbox::stoi(get("15"));
-				s.accountID = GameToolbox::stoi(get("16"));
-				s.age = get("42");
-				GameLevelManager::getInstance()->storeUserName(s.playerID, s.accountID, s.userName);
-				scores.push_back(std::move(s));
-			}
-			storedScores()[k] = scores;
-			loadFinished(k, scores);
+		[k](ax::network::HttpClient*, ax::network::HttpResponse* response) {
+			std::string body = "-1";
+			if (auto str = GameToolbox::getResponse(response)) body = *str;
+			GameLevelManager::getInstance()->onGetLevelLeaderboardCompleted(body, k);
 		});
 }
 
 // loadLeaderboardFinished (:558209-558231)
-void LevelLeaderboard::loadFinished(const std::string& k, const std::vector<LevelScore>& scores)
+void LevelLeaderboard::loadLeaderboardFinished(const std::vector<ax::RefPtr<GJUserScore>>& scores, const std::string& k)
 {
 	if (k != key())
 		return;
@@ -594,7 +552,7 @@ void LevelLeaderboard::loadFinished(const std::string& k, const std::vector<Leve
 }
 
 // loadLeaderboardFailed (:557987-558030)
-void LevelLeaderboard::loadFailed(const std::string& k)
+void LevelLeaderboard::loadLeaderboardFailed(const std::string& k)
 {
 	if (k != key())
 		return;

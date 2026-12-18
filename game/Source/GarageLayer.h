@@ -37,7 +37,9 @@ public:
 
 private:
 	void setupIconSelect();
+public:
 	void selectTab(int type);
+private:
 	void setupSpecialPage();
 	std::vector<MenuItemSpriteExtra*> getItems(int count, int page, int type, int current);
 	std::vector<MenuItemSpriteExtra*> getItems(int type);
@@ -47,15 +49,20 @@ private:
 	void onToggleItem(MenuItemSpriteExtra* item);
 	void showUnlockPopup(int itemID, int unlockType);
 	void onArrow(bool right);
+public:
 	void onNavigate(int page);
+private:
 	void onBack();
 	void onShop();
 	void onShards();
 	void onPaint();
 	void onInfo();
 	void playRainbowEffect();
+public:
 	void updatePlayerColors();
-	void playerColorChanged();
+	// GJGarageLayer::playerColorChanged (0x380450), the CharacterColorDelegate callback
+	OD_HOOKABLE void playerColorChanged();
+private:
 	void textInputOpened();
 	void textInputClosed();
 	void update(float dt) override;

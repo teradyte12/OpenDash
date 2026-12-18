@@ -1562,19 +1562,24 @@ void Director::runWithScene(Scene* scene)
     startAnimation();
 }
 
-void Director::replaceScene(Scene* scene)
+bool Director::replaceScene(Scene* scene)
 {
     // AXASSERT(_runningScene, "Use runWithScene: instead to start the director");
     AXASSERT(scene != nullptr, "the scene should not be null");
 
+    const bool transition = dynamic_cast<TransitionScene*>(scene) != nullptr;
+    if (_odIsTransitioning && transition)
+        return false;
+
     if (_runningScene == nullptr)
     {
         runWithScene(scene);
-        return;
+        _odIsTransitioning = transition;
+        return true;
     }
 
     if (scene == _nextScene)
-        return;
+        return true;
 
     if (_nextScene)
     {
@@ -1603,14 +1608,18 @@ void Director::replaceScene(Scene* scene)
     _scenesStack.replace(index, scene);
 
     _nextScene = scene;
-    if (!dynamic_cast<TransitionScene*>(scene))
+    if (!transition)
         willSwitchToScene(scene);
+    _odIsTransitioning = transition;
+    return true;
 }
 
-void Director::pushScene(Scene* scene)
+bool Director::pushScene(Scene* scene)
 {
     AXASSERT(scene, "the scene should not null");
 
+    if (_odIsTransitioning)
+        return false;
     _sendCleanupToScene = false;
 
 #if AX_ENABLE_GC_FOR_NATIVE_OBJECTS
@@ -1622,8 +1631,11 @@ void Director::pushScene(Scene* scene)
 #endif  // AX_ENABLE_GC_FOR_NATIVE_OBJECTS
     _scenesStack.pushBack(scene);
     _nextScene = scene;
-    if (!dynamic_cast<TransitionScene*>(scene))
+    const bool transition = dynamic_cast<TransitionScene*>(scene) != nullptr;
+    if (!transition)
         willSwitchToScene(scene);
+    _odIsTransitioning = transition;
+    return true;
 }
 
 void Director::popScene()
@@ -1753,6 +1765,11 @@ void Director::end()
     if (app)
         app->applicationWillQuit();
     _cleanupDirectorInNextLoop = true;
+}
+
+void Director::purgeDirector()
+{
+    cleanupDirector();
 }
 
 void Director::restart()
@@ -2375,7 +2392,7 @@ void Director::renderFrame()
     if (_cleanupDirectorInNextLoop)
     {
         _cleanupDirectorInNextLoop = false;
-        cleanupDirector();
+        purgeDirector();
     }
     else if (_restartDirectorInNextLoop)
     {

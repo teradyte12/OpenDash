@@ -414,7 +414,7 @@ void SecretLayer2::onDoor(ax::Object*)
 }
 
 // 0x57ad00
-void SecretLayer2::onSubmit()
+void SecretLayer2::onSubmit(ax::Object*)
 {
 	const std::string input = _searchInput->getString();
 	// lower case, spaces removed

@@ -2,7 +2,11 @@
 
 #include <vector>
 #include <axmol/2d/DrawNode.h>
+#include "axmol/base/RefPtr.h"
 #include "CCDrawNode.h"
+#ifdef OD_GEODE  // headers the GD API below uses
+#    include <Geode/opendash/mixin/HardStreak.pre.inc>
+#endif
 
 // GD's wave trail node (HardStreak): committed points plus a live head, restroked every frame (two passes when not solid) as
 // one mitred quad per segment (updateStroke 0x3bfb60 -> appendQuad 0x3c0560).
@@ -45,6 +49,9 @@ public:
 private:
 	bool init() override;
 	std::vector<ax::Vec2> _points;          // committed vertices, world space
+	// the Geode API's m_pointArray (a CCArray of PointNode) and the points it holds
+	ax::RefPtr<ax::Object> _gdPointArray;
+	std::vector<ax::Vec2> _gdPointCache;
 
 
 #ifdef OD_GEODE  // GD API for Geode mods

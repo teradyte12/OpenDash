@@ -208,7 +208,7 @@ void UILayer::handleKeypress(ax::gd::enumKeyCodes key, bool down, double timesta
 		if (vk) actions = GJKeybindManager::sharedState()->actionsForKey(vk);
 	}
 	_keypressKey = vk;
-	_keypressJump = false;
+	_keypressJump = 0;
 	_inKeypress = true;
 	for (int action : actions)
 	{
@@ -221,22 +221,26 @@ void UILayer::handleKeypress(ax::gd::enumKeyCodes key, bool down, double timesta
 	}
 	_inKeypress = false;
 	_keypressKey = 0;
-	const bool jump = _keypressJump;
-	_keypressJump = false;
+	const int jump = _keypressJump;
+	_keypressJump = 0;
 	if (!jump) return;
 	if (!down)
 	{
-		if (!pl->queueButton(false, false, vk)) pl->handleButton(false, 1, true);
+		for (bool p1 : {true, false})
+			if (jump & (p1 ? 1 : 2))
+				if (!pl->queueButton(false, false, vk, 1, p1)) pl->handleButton(false, 1, p1);
 		return;
 	}
 	pl->_jumpKeysHeld.insert(vk);   // (UILayer +0x242)
 	if (ax::latprobe::on())
 		ax::latprobe::record('C', ax::latprobe::g_frame.load(), ax::latprobe::now());
-	if (!pl->queueButton(true, false, vk))
-	{
-		pl->handleButton(true, 1, true);
-		pl->_latPending = ax::latprobe::on();
-	}
+	for (bool p1 : {true, false})
+		if (jump & (p1 ? 1 : 2))
+			if (!pl->queueButton(true, false, vk, 1, p1))
+			{
+				pl->handleButton(true, 1, p1);
+				pl->_latPending = ax::latprobe::on();
+			}
 }
 
 // UILayer::handleAction (2.2091 0x6713c0). Only the gameplay actions OpenDash has act; every action GD's switch lists
@@ -249,13 +253,16 @@ bool UILayer::handleAction(int action, bool down, double timestamp)
 	switch (action)
 	{
 	case 0x2711:   // Jump P1
-	case 0x2712:   // Jump P2 (OpenDash's applyButton drives both players in dual mode)
-		(action == 0x2711 ? _p1Jumping : _p2Jumping) = down;   // UILayer +0x242 / +0x243 (0x6713c0)
+	case 0x2712:   // Jump P2: queueButton(1, down, isPlayer2) (0x6713c0)
+	{
+		const bool p1 = action == 0x2711;
+		(p1 ? _p1Jumping : _p2Jumping) = down;   // UILayer +0x242 / +0x243 (0x6713c0)
 		if (_inKeypress)
-			_keypressJump = true;
-		else if (!pl->queueButton(down, false, vk))
-			pl->handleButton(down, 1, true);
+			_keypressJump |= p1 ? 1 : 2;
+		else if (!pl->queueButton(down, false, vk, 1, p1))
+			pl->handleButton(down, 1, p1);
 		return true;
+	}
 	case 0x2713:   // Move Left P1
 	case 0x2714:   // Move Right P1
 	case 0x2715:   // Move Left P2
@@ -457,6 +464,18 @@ bool UILayer::onPointerDown(ax::PointerEvent* event)
 		queueButton(1, true, false);
 		return true;
 	}
+	// UILayer::ccTouchBegan (0x673220), outside platformer (+0x254): in dual mode (GJBaseGameLayer +0x422) or with gv 0011 the left half is
+	// player 1's and the right half player 2's, one touch each (+0x248 / +0x24c); a second touch on a held side does nothing
+	if (pl && !_platformerMode && (pl->_isDualMode || GameManager::getInstance()->getGameVariable("0011")))
+	{
+		const ax::Vec2 loc = convertToNodeSpace(event->getLocation());
+		const bool player2 = loc.x > ax::Director::getInstance()->getVisibleSize().width * 0.5f;
+		intptr_t& held = _jumpTouch[player2 ? 1 : 0];
+		if (held != -1) return true;
+		held = event->getPointerId();
+		queueButton(1, true, player2);
+		return true;
+	}
 	if (pl) pl->_jumpPointersHeld.insert(event->getPointerId());   // (+0x248: the touch holding the jump)
 	if (ax::latprobe::on())
 		ax::latprobe::record('C', ax::latprobe::g_frame.load(), ax::latprobe::now());
@@ -489,6 +508,15 @@ void UILayer::onPointerUp(ax::PointerEvent* event)
 			return;
 		}
 		processUINodesTouch(2, event);
+		return;
+	}
+	// UILayer::ccTouchEnded (0x673430): the touch that holds a player's side releases that player
+	const intptr_t id = event->getPointerId();
+	if (_jumpTouch[0] == id || _jumpTouch[1] == id)
+	{
+		const bool player2 = _jumpTouch[0] != id;
+		_jumpTouch[player2 ? 1 : 0] = -1;
+		queueButton(1, false, player2);
 		return;
 	}
 	if (pl) pl->_jumpPointersHeld.erase(event->getPointerId());

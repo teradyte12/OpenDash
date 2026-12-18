@@ -231,7 +231,7 @@ bool LevelSearchLayer::init(int mode)
 		spr->setColor(kOff);
 		_diffSprites.push_back(spr);
 		spr->setScale(0.8f);
-		auto item = OnlineUI::item(spr, [this, i](Node*) { toggleDifficulty(i); });
+		auto item = OnlineUI::item(spr, [this](Node* sender) { toggleDifficulty(sender); });
 		item->setTag(i);
 		menuDiff->addChild(item);
 		diffItems.push_back(item);
@@ -453,8 +453,10 @@ void LevelSearchLayer::toggleDifficultyNum(int index, bool value)
 
 // toggleDifficulty (:241618-241735): N/A, Demon and Auto exclude everything else; a normal
 // difficulty (or turning anything off) clears those three
-void LevelSearchLayer::toggleDifficulty(int tag)
+// toggleDifficulty (0x43abe0): the sender's tag is the difficulty
+void LevelSearchLayer::toggleDifficulty(ax::Object* sender)
 {
+	const int tag = static_cast<Node*>(sender)->getTag();
 	onClose();
 	const bool on = !checkDiff(tag);
 	if (_mode == 1)

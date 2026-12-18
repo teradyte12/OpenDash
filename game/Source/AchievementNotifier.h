@@ -2,6 +2,7 @@
 
 #include "axmol/scene/Node.h"
 #include "axmol/base/Vector.h"
+#include "GDArrayRef.h"
 
 namespace ax
 {
@@ -34,6 +35,10 @@ public:
 	ax::Label* _titleLabel = nullptr;               // +0x190
 	TextArea* _achievementDescription = nullptr;    // +0x198
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/AchievementBar.inc>
+#endif
 };
 
 // GD AchievementNotifier (PC 2.2081 0x3ab00, :21549): shows queued achievement bars one at a time,
@@ -51,5 +56,10 @@ public:
 	ax::Scene* _nextScene = nullptr;                       // +0x140
 	ax::Vector<AchievementBar*> _achievementBarArray;      // +0x148
 	AchievementBar* _activeAchievementBar = nullptr;       // +0x150
+	GDArrayRef _gdAchievementBarArray;   // the GD API's m_achievementBarArray: _achievementBarArray + what mods add
 
+
+#ifdef OD_GEODE  // GD API for Geode mods
+#    include <Geode/opendash/mixin/AchievementNotifier.inc>
+#endif
 };

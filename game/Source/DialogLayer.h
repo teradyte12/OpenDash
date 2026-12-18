@@ -24,6 +24,9 @@ public:
 	static DialogObject* create(std::string_view character, std::string_view text, int characterFrame = 0,
 								float textScale = 1.f, bool unskippable = false,
 								ax::Color32 nameColor = ax::Color32(255, 255, 255, 255));
+	// DialogObject::init (inline in create 0x174920): stores the arguments
+	bool init(std::string character, std::string text, int characterFrame, float textScale, bool unskippable,
+			  ax::Color32 nameColor);
 
 	std::string _text;          // +0x38
 	std::string _character;     // +0x58

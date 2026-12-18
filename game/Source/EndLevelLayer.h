@@ -57,7 +57,9 @@ public:   // public as in GD
 private:
 	void playCurrencyEffect(float delay);
 	void playDiamondEffect(float delay);
-	void coinEnterFinished(ax::Vec2 pos);
+public:
+	void coinEnterFinished(ax::Vec2 pos);   // 0x2071c0
+private:
 	void rewardEnterFinished(ax::Vec2 pos, ax::Color32 circleColor);   // star / currency / diamondEnterFinished
 	void playEndEffect();
 public:

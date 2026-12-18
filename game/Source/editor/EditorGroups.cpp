@@ -333,11 +333,11 @@ void LevelEditorLayer::breakApartTextObject(EdObj* obj)
 		if (!letter) continue;
 		glyphs.push_back({s, toGameLayer(letter->getParent()->convertToWorldSpace(letter->getPosition()))});
 	}
-	removeObject(obj, false);
+	removeEntry(obj, false);
 	std::vector<EdObj*> made;
 	for (const Glyph& g : glyphs)
 	{
-		EdObj* n = createObject(0x392, g.at, false);
+		EdObj* n = createEntry(0x392, g.at, false);
 		if (!n) continue;
 		if (_editorUI) _editorUI->duplicateValuesFrom(n, obj);
 		n->gd->text = g.s;

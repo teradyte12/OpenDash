@@ -34,6 +34,9 @@ public:
 	// CustomMusicCell (1,1,1,0,0,1,cellIdx==1,1,0). isMusicLibrary = the 320x50 library row; noSelect hides the select button.
 	static CustomSongWidget* create(int songID, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic, bool showDownload,
 									bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect, bool showFavourite, bool unk209b);
+	// 0x169060: GD's create, with the song object itself
+	static CustomSongWidget* create(SongInfo* songInfo, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic, bool showDownload,
+									bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect, bool showFavourite, bool unk209b);
 	// CustomSongWidget::init (2.2091 0x1692e0): GD's signature; keeps a copy of the song object (m_songInfoObject), then builds
 	// LevelInfoLayer's layout (a widget from create(songID, officialID)) or the 2.2091 one (initGD)
 	OD_HOOKABLE bool init(SongInfo* songInfo, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic, bool showDownload,
@@ -41,6 +44,8 @@ public:
 	~CustomSongWidget() override;
 	// updateSongObject (inlined): show another song
 	void updateSongObject(int songID);
+	// updateSongObject (inlined in SongSelectNode::onSongMode 0x168880): show `songInfo` (null: none)
+	void updateSongObject(SongInfo* songInfo);
 	// m_songInfoObject: the widget's song object, null when it has none
 	SongInfo* songObject() { return _hasSongObject ? &_songObject : nullptr; }
 	// getSongInfoIfUnloaded 0x16b590
@@ -75,6 +80,9 @@ public:
 	std::map<int, bool> m_songs;
 	std::map<int, bool> m_sfx;
 
+	OD_HOOKABLE void onSelect(ax::Object* sender = nullptr);     // 0x16bc40
+	OD_HOOKABLE void onPlayback(ax::Object* sender = nullptr);   // 0x16bcd0
+
 private:
 	bool init(int songID, int officialID);
 	// the 2.2091 widget (create with GD's flags)
@@ -86,8 +94,6 @@ private:
 	void updateDownloadProgressGD(float dt);
 	void startDownloadGD();
 	void onDownloadGD();
-	void onSelect();
-	void onPlayback();
 	void onFavourite();
 	void onDeleteGD2091();
 	void deleteSongGD();

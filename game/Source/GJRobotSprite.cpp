@@ -137,7 +137,7 @@ GJRobotSprite* GJRobotSprite::create(Kind kind, int iconID)
 
 bool GJRobotSprite::init(Kind kind, int iconID)
 {
-	if (!Node::init()) return false;
+	if (!Sprite::init()) return false;
 	_kind = kind;
 	Shared& s = shared(kind);
 	if (s.partTexture.empty()) return false;

@@ -170,14 +170,22 @@ bool AlertLayer::init(std::string_view title, std::string_view desc, std::string
 	auto menu = GDMenu::create();
 	_mainLayer->addChild(menu, 2);
 	_buttonMenu = menu;
-	auto cb1 = btn1Callback ? btn1Callback : [this](Node*) { close(); };
+	// FLAlertLayer::onBtn1 / onBtn2 (0x5b670): the delegate's FLAlert_Clicked, then the alert always leaves
+	auto closing = [this](std::function<void(Node*)> cb) -> std::function<void(Node*)> {
+		return [this, cb = std::move(cb)](Node* sender) {
+			RefPtr<AlertLayer> keepAlive(this);
+			if (cb) cb(sender);
+			close();
+		};
+	};
+	auto cb1 = closing(std::move(btn1Callback));
 	_btn1 = MenuItemSpriteExtra::create(button(btn1Str), cb1);
 	fitItemToScaledSprite(_btn1);
 	menu->addChild(_btn1);
 	float totalW = _btn1->getContentSize().width;
 	if (!btn2Str.empty())
 	{
-		auto cb2 = btn2Callback ? btn2Callback : [this](Node*) { close(); };
+		auto cb2 = closing(std::move(btn2Callback));
 		_btn2 = MenuItemSpriteExtra::create(button(btn2Str), cb2);
 		fitItemToScaledSprite(_btn2);
 		menu->addChild(_btn2);
@@ -248,6 +256,13 @@ void AlertLayer::onKeyBack()
 {
 	if (_btn1) _btn1->activate();
 	else close();
+}
+
+void AlertLayer::close()
+{
+	if (_closing) return;
+	_closing = true;
+	PopupLayer::close();
 }
 
 void AlertLayer::setBtn1Callback(std::function<void(Node*)> btn1Callback)

@@ -1455,19 +1455,9 @@ void GameObject::customSetup()
 		break;
 	case 142:  // secret coin
 	case 1329: // user coin
-	{
-		// idle coinEffect.plist (z 0) at (0, -19) (:181641)
-		createAndAddParticle(particleKeyType(), "coinEffect.plist", 0, 2);
-		cold()._particleOffset = {0.f, -19.f};
-		if (getID() == 1329 && _particle)
-		{
-			const float sa = _particle->getStartColor().a, ea = _particle->getEndColor().a;
-			_particle->setStartColor({1.f, 1.f, 1.f, sa});
-			_particle->setEndColor({0.5f, 0.5f, 0.5f, ea});
-		}
-		// the idle spin is a synced animation, not a cocos action (resetLevel's removeAllActions would wipe it)
+		// the idle particle comes from updateUserCoin; the idle spin is a synced animation, not a cocos action
+		// (resetLevel's removeAllActions would wipe it)
 		break;
-	}
 	case 1583: // fireball (EnhancedGameObject::customSetup :182752-182792): RELATIVE, object-layer z -2
 		cold()._particleNoRotate = true;
 		// customSetup's tail (:181388) sets +680 for music-pulse objects: claimParticle then uses particle scale 1
@@ -1622,19 +1612,26 @@ int GameObject::particleKeyType()
 	return keyById ? id : static_cast<int>(getGameObjectType());
 }
 
-// EnhancedGameObject::updateUserCoin (PC 0x1a68f0): only a coin not collected before keeps the idle coinEffect; a
-// collected one animates the "secretCoin_b_01" / "secretCoin_2_b_01" frames (key -id)
-void GameObject::updateUserCoin(bool hasUniqueCoin)
+// EnhancedGameObject::updateUserCoin (0x2a3970): a coin not collected before gets the idle coinEffect.plist (z 0, grouped)
+// at (0, -19), white to grey unless it is a secret coin (142)
+void GameObject::updateUserCoin()
 {
+	if (_editorEnabled) return;
+	auto* layer = GameManager::getInstance()->m_playLayer;
+	const bool hasUniqueCoin = layer && layer->hasUniqueCoin(this);
 	cold()._hasUniqueCoin = hasUniqueCoin;
-	if (!hasUniqueCoin)
-		return;   // keeps customSetup's particle and gold / silver animation
-	if (_particle && !_particle->getParent())
+	if (hasUniqueCoin) return;
+	if (createAndAddParticle(particleKeyType(), "coinEffect.plist", 0, 2) && getID() != 142)
 	{
-		_particle->cleanup();
-		AX_SAFE_RELEASE_NULL(_particle);
+		const float sa = _particle->getStartColor().a, ea = _particle->getEndColor().a;
+		_particle->setStartColor({1.f, 1.f, 1.f, sa});
+		_particle->setEndColor({0.5f, 0.5f, 0.5f, ea});
 	}
-	_hasParticle = false;
+	cold()._particleOffset = {0.f, -19.f};
+}
+
+void GameObject::showCollectedCoinFrames()
+{
 	// the synced animation (kGameAnims) plays the collected "_b" frames
 	_animKey = -getID();
 	if (auto f = SpriteFrameCache::getInstance()->getSpriteFrameByName(animFrameName(animBase(), 1)))

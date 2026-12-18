@@ -44,73 +44,10 @@ namespace
 	// it is treated as always ready.
 	constexpr bool kUserScoreReady = true;
 
-	// GameLevelManager leaderboard cache: a stored result per "lb_<type>_<stat>" key, and the requests in flight
-	std::map<std::string, std::vector<std::shared_ptr<GJUserScore>>> s_stored;
-	std::set<std::string> s_active;
-
 	// the leaderboard key "lb_%i_%i": the tab type, then the stat (0 for creators)
 	std::string leaderboardKey(int type, int stat)
 	{
 		return fmt::format("lb_{}_{}", type, type != 3 ? stat : 0);
-	}
-
-	// GameLevelManager::getLeaderboardScores (2.209 0x235df0): type 2 relative (count 50), 4 friends, 3 creators, else top
-	// (count 100); relative and friends fail at once without an account
-	void requestLeaderboard(LeaderboardsLayer* layer, std::shared_ptr<bool> alive, int type, int stat)
-	{
-		const std::string key = leaderboardKey(type, stat);
-		const bool loggedIn = GameToolbox::accountID() > 0;
-		if ((type == 2 || type == 4) && !loggedIn)
-		{
-			layer->loadLeaderboardFailed(key);
-			return;
-		}
-		if (s_active.contains(key))
-			return;
-		s_active.insert(key);
-
-		const char* typeName = type == 2 ? "relative" : type == 4 ? "friends" : type == 3 ? "creators" : "top";
-		const int count = type == 2 ? 50 : 100;
-		const int sentStat = type != 3 ? stat : 0;
-		std::string post = GameToolbox::getBasePostString();
-		if (loggedIn)
-			post += fmt::format("&accountID={}&gjp2={}", GameToolbox::accountID(), GameToolbox::accountGJP2());
-		post += fmt::format("&type={}&count={}&stat={}&secret={}", typeName, count, sentStat, GameToolbox::kGJSecret);
-
-		GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJScores20.php", post, ax::network::HttpRequest::Type::POST,
-			[key, type, sentStat, alive, layer](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-				s_active.erase(key);
-				if (!*alive)
-					return;
-				std::string body = "-1";
-				if (auto str = GameToolbox::getResponse(response))
-					body = *str;
-				// onGetLeaderboardScoresCompleted (2.209 0x236200): "-1" = failed
-				if (body == "-1")
-				{
-					layer->loadLeaderboardFailed(key);
-					return;
-				}
-				// createAndGetScores (2.209 0x21cb00): '|' separated user records
-				std::vector<std::shared_ptr<GJUserScore>> users;
-				for (auto rec : GameToolbox::splitByDelimStringView(body, '|'))
-				{
-					if (rec.empty())
-						continue;
-					if (GJUserScore* u = GJUserScore::createWithResponse(rec))
-					{
-						// createAndGetScores(.., type == 3) (0x238600); every entry gets the stat when non-zero (0x238658)
-						u->_scoreType = type == 3 ? 1 : 0;
-						if (sentStat != 0)
-							u->_leaderboardStat = sentStat;
-						GameLevelManager::getInstance()->storeUserName(u->_userID, u->_accountID, u->_userName);
-						users.emplace_back(u);
-					}
-				}
-				(void)type;
-				s_stored[key] = users;
-				layer->loadLeaderboardFinished(key, users);
-			});
 	}
 
 	// GJ_table layout copied from LevelBrowserLayer (GJListLayer::init, :340867-341058, no title)
@@ -167,12 +104,20 @@ LeaderboardsLayer* LeaderboardsLayer::create(int type, int stat)
 
 LeaderboardsLayer::~LeaderboardsLayer()
 {
-	*_alive = false;
+	auto glm = GameLevelManager::getInstance();
+	if (glm->_leaderboardDelegate == this) glm->_leaderboardDelegate = nullptr;
+}
+
+void LeaderboardsLayer::onEnter()
+{
+	Layer::onEnter();
+	GameLevelManager::getInstance()->_leaderboardDelegate = this;
 }
 
 void LeaderboardsLayer::onExit()
 {
-	*_alive = false;
+	auto glm = GameLevelManager::getInstance();
+	if (glm->_leaderboardDelegate == this) glm->_leaderboardDelegate = nullptr;
 	Layer::onExit();
 }
 
@@ -184,10 +129,11 @@ bool LeaderboardsLayer::init(int type, int stat)
 	const int initType = type != 0 ? type : 1;
 
 	// resetTimerForKey on every leaderboard key: each visit fetches again
+	auto glm = GameLevelManager::getInstance();
 	for (int t : {1, 4, 2})
 		for (int st = 0; st < 4; st++)
-			s_stored.erase(leaderboardKey(t, st));
-	s_stored.erase(leaderboardKey(3, 0));
+			glm->resetStoredScores(leaderboardKey(t, st));
+	glm->resetStoredScores(leaderboardKey(3, 0));
 
 	OnlineUI::addBackground(this, -2);   // :16378-16430 (addChild GJ_gradientBG, z -2) + the side arts
 
@@ -296,13 +242,15 @@ void LeaderboardsLayer::selectLeaderboard(int type, int stat)
 		return;
 
 	const std::string key = leaderboardKey(type, stat);
-	if (auto it = s_stored.find(key); it != s_stored.end())
+	auto glm = GameLevelManager::getInstance();
+	if (auto stored = glm->getStoredScores(key))
 	{
-		loadLeaderboardFinished(key, it->second);
+		loadLeaderboardFinished(*stored, key);
 		return;
 	}
 	setupLevelBrowser(nullptr);
-	requestLeaderboard(this, _alive, type, stat);
+	glm->_leaderboardDelegate = this;
+	glm->getLeaderboardScores(type, type != 3 ? stat : 0);
 }
 
 // toggleTabButtons (2.209 0x3d9cf0): all stat buttons are off for creators
@@ -325,7 +273,7 @@ void LeaderboardsLayer::toggleTabButtons()
 }
 
 // setupLevelBrowser (2.209 0x3d96b0)
-void LeaderboardsLayer::setupLevelBrowser(const std::vector<std::shared_ptr<GJUserScore>>* users)
+void LeaderboardsLayer::setupLevelBrowser(const std::vector<ax::RefPtr<GJUserScore>>* users)
 {
 	if (_list)
 		_list->removeFromParent();
@@ -368,7 +316,7 @@ std::string LeaderboardsLayer::currentKey() const
 }
 
 // loadLeaderboardFinished (2.209 0x3d9fd0)
-void LeaderboardsLayer::loadLeaderboardFinished(const std::string& key, const std::vector<std::shared_ptr<GJUserScore>>& users)
+void LeaderboardsLayer::loadLeaderboardFinished(const std::vector<ax::RefPtr<GJUserScore>>& users, const std::string& key)
 {
 	if (!isCorrect(key))
 		return;

@@ -242,7 +242,6 @@ OD_SMOKE_UI(fr_popup)
 	if (auto s = GJUserScore::createWithResponse("1:Solar_Kite:2:712:9:6:10:3:11:7:14:0:16:90123"))
 	{
 		r.user = *s;
-		delete s;
 	}
 	GameLevelManager::getInstance()->storeUserName(r.user._userID, r.user._accountID, r.user._userName);
 	r.requestID = 311;

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "PopupLayer.h"
+#include "GameLevelManager.h"
 #include "axmol/math/Vec2.h"
 
 class GJGameLevel;
@@ -18,14 +19,6 @@ namespace ax
 	class LayerColor;
 }
 
-// One getGJLevelScores211 row (leaderboardscore keys 1,2,3,6,9,10,11,13,14,15,16,42)
-struct LevelScore
-{
-	std::string userName;
-	int playerID = 0, percent = 0, rank = 0, icon = 0, color1 = 0, color2 = 0, coins = 0, iconType = 0, special = 0, accountID = 0;
-	std::string age;
-};
-
 // GD GJLocalScore: one entry of a level's local best times / points (LevelLeaderboard::getLocalScores 0x429b30)
 struct LocalLevelScore
 {
@@ -36,7 +29,7 @@ struct LocalLevelScore
 
 // GD LevelLeaderboard (init :558382): friends / top / weekly (+ local for platformer) tabs over a
 // 340 x 220 score list; logged out = the "Create an account" text and no request.
-class LevelLeaderboard : public PopupLayer
+class LevelLeaderboard : public PopupLayer, public GameLevelManager::LeaderboardDelegate
 {
 public:
 	static LevelLeaderboard* create(GJGameLevel* level, int type, int mode);
@@ -47,9 +40,10 @@ public:
 
 private:
 	void loadScores(bool force);
-	void setupLeaderboard(const std::vector<LevelScore>* scores, const std::vector<LocalLevelScore>* local = nullptr);
-	void loadFinished(const std::string& key, const std::vector<LevelScore>& scores);
-	void loadFailed(const std::string& key);
+	void setupLeaderboard(const std::vector<ax::RefPtr<GJUserScore>>* scores, const std::vector<LocalLevelScore>* local = nullptr);
+	void loadLeaderboardFinished(const std::vector<ax::RefPtr<GJUserScore>>& scores, const std::string& key) override;
+	void loadLeaderboardFailed(const std::string& key) override;
+	void releaseDelegate();
 	void reloadLeaderboard(int type, int mode);
 	MenuItemSpriteExtra* getSpriteButton(const char* frame, std::function<void(ax::Node*)> callback, ax::Node* menu, float scale,
 		ax::Vec2 offset, int bg);
@@ -64,7 +58,6 @@ private:
 	LoadingCircle* _loading = nullptr;
 	TextArea* _error = nullptr;
 	MenuItemSpriteExtra* _updateBtn = nullptr;
-	std::shared_ptr<bool> _alive;
 
 #ifdef OD_GEODE  // GD API for Geode mods
 #    include <Geode/opendash/mixin/LevelLeaderboard.inc>

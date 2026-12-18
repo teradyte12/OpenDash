@@ -90,8 +90,9 @@ namespace
 
 GJThreadManager* GJThreadManager::shared()
 {
-	static GJThreadManager instance;
-	return &instance;
+	// never destroyed: its member caches hold GJUserScore nodes, which need the Director when they go
+	static GJThreadManager* instance = new GJThreadManager();
+	return instance;
 }
 
 // FUN_140247010: threadSend. Preconditions in order (GD `goto LAB_1402470ca` skips the middle three): threadID < 0 -> no; empty body ->
@@ -284,7 +285,6 @@ void GJThreadManager::storeThreadUsers(int threadID, const std::string& body)
 					glm->storeUserName(u->_userID, u->_accountID, u->_userName);
 					members.push_back(*u);
 				}
-				delete u;
 			}
 		}
 	_threadMembers[threadID] = std::move(members);
@@ -367,14 +367,13 @@ std::vector<int> GJThreadManager::parseMembers(const std::string& body)
 	for (auto& rec : explode(body, '|'))
 	{
 		if (rec.empty()) continue;
-		if (GJUserScore* u = GJUserScore::createWithResponse(rec))   // plain object, owned here
+		if (GJUserScore* u = GJUserScore::createWithResponse(rec))
 		{
 			if (u->_accountID > 0)
 			{
 				GameLevelManager::getInstance()->storeUserName(u->_userID, u->_accountID, u->_userName);
 				accounts.push_back(u->_accountID);
 			}
-			delete u;
 		}
 	}
 	return accounts;

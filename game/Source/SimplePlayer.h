@@ -58,9 +58,11 @@ public:
 	void setGlow(bool glow) { m_hasGlowOutline = glow; updateColors(); }
 	void setGlowColor(ax::Color32 col) { enableCustomGlowColor(col); updateColors(); }
 
-private:
+public:
 	void createRobotSprite(int id);
 	void createSpiderSprite(int id);
+
+private:
 	int _robotID = 0, _spiderID = 0;
 
 

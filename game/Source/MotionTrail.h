@@ -42,6 +42,11 @@ public:
 	__declspec(property(get = _gd_getMaxSeg, put = _gd_setMaxSeg)) float m_fMaxSeg;
 	float _gd_getMaxSeg() const { return _maxSeg; }
 	void _gd_setMaxSeg(float v) { _maxSeg = v; }
+	// CCMotionStreak setM_fMaxSeg / setDontOpacityFade (inline setters) and m_bDontOpacityFade
+	void setM_fMaxSeg(float maxSeg) { _maxSeg = maxSeg; }
+	void setDontOpacityFade(bool dontFade) { _dontOpacityFade = dontFade; }
+	__declspec(property(get = _gd_getDontOpacityFade, put = setDontOpacityFade)) bool m_bDontOpacityFade;
+	bool _gd_getDontOpacityFade() const { return _dontOpacityFade; }
 #endif
 	bool _repeatMode = false;
 	float _repeatSpeed = 0.f;

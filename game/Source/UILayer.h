@@ -134,7 +134,7 @@ public:
 	OD_HOOKABLE virtual bool handleAction(int action, bool down, double timestamp);
 	int _keypressKey = 0;            // the key handleKeypress dispatches (queueButton's key)
 	bool _inKeypress = false;
-	bool _keypressJump = false;      // a Jump action came with that key
+	int _keypressJump = 0;           // the Jump actions that came with that key: 1 = player 1's, 2 = player 2's
 	void toggleCheckpointsMenu(bool on);        // 0x4cded0
 	void updateCheckState();                    // 0x4cd420
 	void relayoutForWindow();

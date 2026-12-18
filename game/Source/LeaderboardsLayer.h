@@ -1,10 +1,12 @@
 #pragma once
+#include "GameLevelManager.h"
 
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "axmol/2d/Layer.h"
+#include "axmol/base/RefPtr.h"
 
 class GJUserScore;
 class LoadingCircle;
@@ -21,7 +23,7 @@ namespace ax
 
 // GD LeaderboardsLayer (2.209 init 0x3d7a30): Top 100 / Friends / Global / Creators tabs and the stat buttons (tab
 // index = stat). The (type, stat) state is GameLevelManager's, read on open and written on every change.
-class LeaderboardsLayer : public ax::Layer
+class LeaderboardsLayer : public ax::Layer, public GameLevelManager::LeaderboardDelegate
 {
 public:
 	// CreatorLayer::onLeaderboards (2.209 0x136020): init(type, stat) from the saved state
@@ -30,18 +32,19 @@ public:
 
 	OD_HOOKABLE bool init(int type, int stat);
 	~LeaderboardsLayer() override;
+	void onEnter() override;
 	void onExit() override;
 
 	// LeaderboardsLayer::loadLeaderboardFinished (2.209 0x3d9fd0): key "lb_<type>_<stat>"
-	void loadLeaderboardFinished(const std::string& key, const std::vector<std::shared_ptr<GJUserScore>>& users);
+	void loadLeaderboardFinished(const std::vector<ax::RefPtr<GJUserScore>>& users, const std::string& key) override;
 	// LeaderboardsLayer::loadLeaderboardFailed (2.209 0x3da090)
-	void loadLeaderboardFailed(const std::string& key);
+	void loadLeaderboardFailed(const std::string& key) override;
 
 private:
 	void setupTabs();
 	void selectLeaderboard(int type, int stat);
 	void toggleTabButtons();
-	void setupLevelBrowser(const std::vector<std::shared_ptr<GJUserScore>>* users);
+	void setupLevelBrowser(const std::vector<ax::RefPtr<GJUserScore>>* users);
 	void onStat(int stat);
 	void onInfo();
 	void onBack();
@@ -53,15 +56,13 @@ private:
 	LoadingCircle* _loading = nullptr;
 	TextArea* _text = nullptr;
 	ax::LayerColor* _list = nullptr;
-	std::vector<std::shared_ptr<GJUserScore>> _users;
+	std::vector<ax::RefPtr<GJUserScore>> _users;
 
 	MenuItemToggler* _topTab = nullptr;        // type 1
 	MenuItemToggler* _friendsTab = nullptr;    // type 4
 	MenuItemToggler* _globalTab = nullptr;     // type 2
 	MenuItemToggler* _creatorsTab = nullptr;   // type 3
 	std::vector<std::pair<ButtonSprite*, MenuItemSpriteExtra*>> _statButtons;
-
-	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
 
 #ifdef OD_GEODE  // GD API for Geode mods
 #    include <Geode/opendash/mixin/LeaderboardsLayer.inc>

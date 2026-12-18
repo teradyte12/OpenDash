@@ -104,8 +104,8 @@ OD_SMOKE_UI(net_canned)
 {
 	std::ofstream f(outPath(), std::ios::trunc);
 	f << "== canned user info (GJUserScore::createWithResponse)\n";
-	std::unique_ptr<GJUserScore> u(GJUserScore::createWithResponse(kCannedUser));
-	dumpUser(f, "user", u.get());
+	GJUserScore* u = GJUserScore::createWithResponse(kCannedUser);
+	dumpUser(f, "user", u);
 	f << "== canned friend request page (records '|' separated, '#' page info)\n";
 	std::string page = kCannedFriendRequests;
 	auto hash = page.find('#');
@@ -118,10 +118,8 @@ OD_SMOKE_UI(net_canned)
 		std::string rec = records.substr(start, end == std::string::npos ? std::string::npos : end - start);
 		if (!rec.empty())
 		{
-			std::unique_ptr<GJFriendRequest> r(GJFriendRequest::createWithResponse(rec));
-			std::unique_ptr<GJUserScore> s(GJUserScore::createWithResponse(rec));
-			dumpFriendRequest(f, r.get());
-			dumpUser(f, " sender", s.get());
+			dumpFriendRequest(f, GJFriendRequest::createWithResponse(rec));
+			dumpUser(f, " sender", GJUserScore::createWithResponse(rec));
 		}
 		if (end == std::string::npos) break;
 		start = end;
@@ -130,12 +128,10 @@ OD_SMOKE_UI(net_canned)
 	std::string list = kCannedUserList;
 	for (const auto& rec : GameToolbox::splitByDelimStringView(list, '|'))
 	{
-		std::unique_ptr<GJUserScore> s(GJUserScore::createWithResponse(rec));
-		dumpUser(f, "listEntry", s.get());
+		dumpUser(f, "listEntry", GJUserScore::createWithResponse(rec));
 	}
 	f << "== the -1 transport error gives null\n";
-	std::unique_ptr<GJUserScore> none(GJUserScore::createWithResponse("-1"));
-	dumpUser(f, "minus1", none.get());
+	dumpUser(f, "minus1", GJUserScore::createWithResponse("-1"));
 }
 
 // net_mut: every mutating social POST once (the READONLY guard blocks them: check the BLOCKED lines in the netlog)

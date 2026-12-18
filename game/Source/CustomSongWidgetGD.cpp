@@ -41,10 +41,19 @@ namespace
 CustomSongWidget* CustomSongWidget::create(int songID, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic, bool showDownload,
 										   bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect, bool showFavourite, bool unk209b)
 {
-	auto ret = new (std::nothrow) CustomSongWidget();
 	SongInfo song = songObjectFor(songID);
-	if (ret && ret->init(&song, delegate, showSongSelect, showPlayMusic, showDownload, isRobtopSong, hideBackground, isMusicLibrary, noSelect,
-						 showFavourite, unk209b))
+	return create(&song, delegate, showSongSelect, showPlayMusic, showDownload, isRobtopSong, hideBackground, isMusicLibrary, noSelect,
+				  showFavourite, unk209b);
+}
+
+// 0x169060
+CustomSongWidget* CustomSongWidget::create(SongInfo* songInfo, CustomSongDelegate* delegate, bool showSongSelect, bool showPlayMusic,
+										   bool showDownload, bool isRobtopSong, bool hideBackground, bool isMusicLibrary, int noSelect,
+										   bool showFavourite, bool unk209b)
+{
+	auto ret = new (std::nothrow) CustomSongWidget();
+	if (ret && ret->init(songInfo, delegate, showSongSelect, showPlayMusic, showDownload, isRobtopSong, hideBackground, isMusicLibrary,
+						 noSelect, showFavourite, unk209b))
 	{
 		ret->autorelease();
 		return ret;
@@ -578,7 +587,7 @@ void CustomSongWidget::updateDownloadProgressGD(float)
 }
 
 // onSelect 0x16bc40
-void CustomSongWidget::onSelect()
+void CustomSongWidget::onSelect(ax::Object*)
 {
 	if (_songID <= 0)
 		return;
@@ -590,7 +599,7 @@ void CustomSongWidget::onSelect()
 }
 
 // onPlayback 0x16bcd0
-void CustomSongWidget::onPlayback()
+void CustomSongWidget::onPlayback(ax::Object*)
 {
 	if (_playbackDelegate)
 	{
@@ -692,11 +701,24 @@ void CustomSongWidget::getSongInfoIfUnloaded()
 // updateSongObject (inlined)
 void CustomSongWidget::updateSongObject(int songID)
 {
+	SongInfo song = songObjectFor(songID);
+	if (songID > 0)
+	{
+		updateSongObject(&song);
+		return;
+	}
+	_songObject = song;
+	updateSongObject(static_cast<SongInfo*>(nullptr));
+}
+
+void CustomSongWidget::updateSongObject(SongInfo* songInfo)
+{
+	const int songID = songInfo ? songInfo->songID : 0;
 	_error->setVisible(false);
 	if (_bgSpr) _bgSpr->setVisible(false);
 	_songID = songID;
-	_songObject = songObjectFor(songID);
-	_hasSongObject = songID > 0;
+	if (songInfo) _songObject = *songInfo;
+	_hasSongObject = songInfo != nullptr;
 	_waitingForInfo = false;
 	_infoRequested = false;
 	_unknown = songID > 0 && MusicDownloadManager::getInstance()->getSongInfoObject(songID) == nullptr;

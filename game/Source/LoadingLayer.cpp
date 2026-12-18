@@ -500,8 +500,8 @@ void LoadingLayer::assetLoaded(ax::Object*)
 			std::ofstream o(odGetenv("OPENDASH_SMOKE_OUT") ? odGetenv("OPENDASH_SMOKE_OUT") : "cloudtest.txt");
 			auto dump = [&](const char* tag) {
 				auto gm = GameManager::getInstance();
-				o << tag << " icons cube " << gm->_selectedCube << " ship " << gm->_selectedShip << " col " << gm->_playerColor << "/"
-				  << gm->_playerColor2 << "/" << gm->_playerGlowColor << " glow " << gm->_playerGlow << " name " << gm->get<std::string>("playerName") << '\n';
+				o << tag << " icons cube " << gm->_selectedCube << " ship " << gm->_selectedShip << " col " << gm->m_playerColor << "/"
+				  << gm->m_playerColor2 << "/" << gm->m_playerGlowColor << " glow " << gm->_playerGlow << " name " << gm->get<std::string>("playerName") << '\n';
 				o << tag << " stats";
 				for (const char* k : {"1", "2", "3", "4", "5", "6", "8", "12", "15", "22", "28"})
 					o << ' ' << k << '=' << GameStatsManager::getStat(k);

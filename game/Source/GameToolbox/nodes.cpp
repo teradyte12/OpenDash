@@ -31,6 +31,8 @@ void GameToolbox::limitLabelWidth(ax::Label* label, float width, float normalSca
 void GameToolbox::popSceneWithTransition(float duration, PopTransition type) {
 	AltDirector* director = AltDirector::getInstance();
 	if (!director->getRunningScene()) return;
+	// CCDirector::popSceneWithTransition (0xc2440): nothing while a transition runs
+	if (director->getIsTransitioning()) return;
 
 	director->popScene();
 	if (director->getScenesStack().empty())

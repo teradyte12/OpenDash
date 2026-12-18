@@ -9,7 +9,8 @@
 
 // GD's GJRobotSprite (robot + spider icons, GJRobotSprite::init :511216): a CCPartAnimSprite posed per frame from Robot_/Spider_AnimDesc.plist,
 // timings in objectDefinitions.plist ("Robot"/"Spider" -> animations). The node's origin is the robot's centre.
-class GJRobotSprite : public ax::Node
+// A CCSprite like GD's (0x3ac7f0: initWithTexture with an empty rect, m_dontDraw set): the sprite itself draws nothing.
+class GJRobotSprite : public ax::Sprite
 {
   public:
 	enum class Kind { Robot, Spider };
@@ -57,6 +58,7 @@ class GJRobotSprite : public ax::Node
 	std::function<void(GJRobotSprite*, const std::string&)> onAnimationFinished;
 
 	void update(float dt) override;
+	void axDraw(ax::Renderer*, const ax::Mat4&, uint32_t) override {}
 
   private:
 	struct PartPose

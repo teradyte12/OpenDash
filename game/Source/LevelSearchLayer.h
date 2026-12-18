@@ -62,12 +62,15 @@ private:
 	void onSpecialDemon();
 	void confirmClearFilters();
 
-	void toggleDifficulty(int tag);
+public:
+	// toggleDifficulty (0x43abe0) / checkDiff (0x43aaf0), public as in GD
+	OD_HOOKABLE void toggleDifficulty(ax::Object* sender);
+	bool checkDiff(int index) const;
+private:
 	void toggleDifficultyNum(int index, bool value);
 	void toggleTime(int tag);
 	void toggleTimeNum(int index, bool value);
 	void toggleStar();
-	bool checkDiff(int index) const;
 	bool checkTime(int index) const;
 	void updateSearchLabel();
 	void updateSpecialDemon();

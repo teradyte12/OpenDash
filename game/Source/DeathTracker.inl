@@ -171,7 +171,7 @@ DeathMarkerLayer* PlayLayer::addDeathMarkerLayer(bool global, const std::vector<
 	else
 	{
 		auto* gm = GameManager::getInstance();
-		const Color32 c = GameToolbox::colorForIdx(gm->getGameVariable("0204") ? gm->_playerColor : gm->_playerColor2);
+		const Color32 c = GameToolbox::colorForIdx(gm->getGameVariable("0204") ? gm->m_playerColor : gm->m_playerColor2);
 		l = DeathMarkerLayer::create(cells, c, false, animate, rect, deathX, deathY, durMin, durMax, window, sound, 3,
 									 _markerContainer, _dtGlobalMore, flipped);
 	}

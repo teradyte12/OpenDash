@@ -36,6 +36,7 @@
 #include "LevelTools.h"
 #include "GJSearchObject.h"
 #include "GJUserScore.h"
+#include "GJSocialManager.h"
 #include "GJMapPack.h"
 #include "MusicDownloadManager.h"
 #include "GameManager.h"
@@ -62,6 +63,14 @@ static std::vector<std::string> splitStr(std::string_view s, std::string_view se
 		p = q + sep.size();
 	}
 	return out;
+}
+
+// GD's string split (0xd2840): every piece, except an empty last one ("a#" -> 1 piece, "" -> none)
+static std::vector<std::string> gdSplit(std::string_view s, std::string_view sep)
+{
+	auto parts = splitStr(s, sep);
+	if (parts.back().empty()) parts.pop_back();
+	return parts;
 }
 
 static std::map<std::string, std::string> responseToDict(std::string_view s, std::string_view sep)
@@ -116,11 +125,9 @@ void GameLevelManager::getOnlineLevels(GJSearchObject* s)
 			+ fmt::format("&str={}&total={}&page={}&secret={}", ax::utils::urlEncode(s->_searchQuery), 0, s->_page, GameToolbox::kGJSecret);
 		GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJUsers20.php", post, ax::network::HttpRequest::Type::POST,
 			[key](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-				auto self = GameLevelManager::getInstance();
-				self->_activeLists.erase(key);
 				std::string body = "-1";
 				if (auto str = GameToolbox::getResponse(response)) body = *str;
-				self->handleUsersResponse(key, body);
+				GameLevelManager::getInstance()->onGetUsersCompleted(body, key);
 			});
 		return;
 	}
@@ -230,37 +237,6 @@ std::string GameLevelManager::specialFilters(GJSearchObject* s)
 }
 
 // onGetUsersCompleted (:274665-274730): "users#total:offset:count", users "|" separated "key:value"
-void GameLevelManager::handleUsersResponse(const std::string& key, const std::string& response)
-{
-	auto parts = splitStr(response, "#");
-	if (response == "-1" || parts.size() <= 1)
-	{
-		if (_levelManagerDelegate) _levelManagerDelegate->loadLevelsFailed(key);
-		return;
-	}
-	StoredResult result;
-	result.pageInfo = parts[1];
-	auto info = splitStr(parts[1], ":");
-	if (info.size() > 2)
-	{
-		result.page.total = GameToolbox::stoi(info[0]);
-		result.page.offset = GameToolbox::stoi(info[1]);
-		result.page.count = GameToolbox::stoi(info[2]);
-	}
-	for (const auto& rec : splitStr(parts[0], "|"))
-	{
-		if (rec.empty()) continue;
-		if (GJUserScore* u = GJUserScore::createWithResponse(rec))
-		{
-			storeUserName(u->_userID, u->_accountID, u->_userName);
-			result.users.emplace_back(u);
-		}
-	}
-	result.time = nowSeconds();
-	_stored[key] = result;
-	if (_levelManagerDelegate) _levelManagerDelegate->loadLevelsFinished(_stored[key], key);
-}
-
 // onGetLevelListsCompleted (:286171-286281): "lists#users#total:offset:count#hash"
 void GameLevelManager::handleListsResponse(const std::string& key, const std::string& response)
 {
@@ -999,90 +975,147 @@ void GameLevelManager::getLevelComments(int id, int page, int total, int mode, i
 	const char* url = type == 1 ? "https://www.boomlings.com/database/getGJCommentHistory.php"
 								: "https://www.boomlings.com/database/getGJComments21.php";
 	GameToolbox::executeHttpRequest(url, post, ax::network::HttpRequest::Type::POST,
-		[key, id, type](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-			auto self = GameLevelManager::getInstance();
-			self->_activeComments.erase(key);
+		[key](ax::network::HttpClient*, ax::network::HttpResponse* response) {
 			std::string body = "-1";
 			if (auto str = GameToolbox::getResponse(response)) body = *str;
-			auto parts = splitStr(body, "#");
-			if (body == "-1" || parts.size() <= 1)
-			{
-				if (self->_commentDelegate) self->_commentDelegate->loadCommentsFailed(key);
-				return;
-			}
-			CommentResult result = self->parseCommentResponse(body, id, false, type);
-			result.time = nowSeconds();
-			self->_storedComments[key] = result;
-			if (self->_commentDelegate) self->_commentDelegate->loadCommentsFinished(self->_storedComments[key], key);
+			GameLevelManager::getInstance()->onGetLevelCommentsCompleted(body, key);
 		});
 }
 
-// onGetLevelCommentsCompleted (0x23c890) / onGetAccountCommentsCompleted (0x23d100) parse: "<comment>|..#total:offset:count".
-// id = the level of a level comment (GD levelIDFromCommentKey) or the profile's accountID for account posts; commentType =
-// the key's type (account posts 1).
-GameLevelManager::CommentResult GameLevelManager::parseCommentResponse(const std::string& body, int id, bool accountPosts, int commentType)
+GJComment* GJComment::create()
 {
-	auto parts = splitStr(body, "#");
+	auto comment = new GJComment();
+	comment->init();
+	comment->autorelease();
+	return comment;
+}
+
+// GJComment::create(CCDictionary*) (0x270a60): the "~" pairs of one comment
+GJComment* GJComment::createWithDict(const GJUserScore::ResponseDict& d)
+{
+	auto get = [&](const char* k) { auto it = d.find(k); return it == d.end() ? std::string() : it->second; };
+	GJComment& c = *create();
+	c.levelID = GameToolbox::stoi(get("1"));
+	c.text = base64UrlDecode(get("2"));
+	c.userID = GameToolbox::stoi(get("3"));
+	c.likes = GameToolbox::stoi(get("4"));
+	c.commentID = GameToolbox::stoi(get("6"));
+	c.isSpam = GameToolbox::stoi(get("7")) != 0;
+	c.accountID = GameToolbox::stoi(get("8"));
+	c.age = get("9");
+	c.percent = GameToolbox::stoi(get("10"));
+	c.modBadge = GameToolbox::stoi(get("11"));
+	c.isFriend = GameToolbox::stoi(get("13")) != 0;
+	c.uploadTime = GameToolbox::stoi(get("15"));
+	c.hasLevelID = c.levelID != 0;   // +0x1c8 from key 1
+	if (GameToolbox::stoi(get("14")) == 6) c.commentType = 3;
+	if (c.modBadge > 0)
+	{
+		auto rgb = splitStr(get("12"), ",");
+		if (rgb.size() == 3)
+		{
+			c.r = (unsigned char)GameToolbox::stoi(rgb[0]);
+			c.g = (unsigned char)GameToolbox::stoi(rgb[1]);
+			c.b = (unsigned char)GameToolbox::stoi(rgb[2]);
+		}
+	}
+	return &c;
+}
+
+// createAndGetCommentsFull (0x23d680): "<comment>:<user>|..." ("~" pairs each); an account comment is the whole record.
+// A level comment without its user part is skipped.
+std::vector<ax::RefPtr<GJComment>> GameLevelManager::createAndGetCommentsFull(const std::string& str, int id, bool accountComments,
+	int keyType)
+{
+	std::vector<ax::RefPtr<GJComment>> comments;
+	for (const auto& chunk : gdSplit(str, "|"))
+	{
+		GJComment* c = nullptr;
+		if (accountComments)
+			c = GJComment::createWithDict(parseResponseDict(chunk, true));
+		else
+		{
+			auto pieces = gdSplit(chunk, ":");
+			if (pieces.size() >= 2)
+			{
+				c = GJComment::createWithDict(parseResponseDict(pieces[0], true));
+				if (GJUserScore* score = GJUserScore::createWithDict(parseResponseDict(pieces[1], true)))
+				{
+					c->user = ax::RefPtr<GJUserScore>(score);
+					storeUserName(c->userID, score->_accountID, score->_userName);
+				}
+			}
+		}
+		if (!c)
+			continue;
+		if (accountComments) c->accountID = id;
+		else if (c->levelID == 0) c->levelID = id;
+		if (c->commentType != 3) c->commentType = keyType;
+		comments.emplace_back(c);
+	}
+	return comments;
+}
+
+// storeCommentsResult (0x23e010): the page under its key, with the reply's "total:offset:count"
+void GameLevelManager::storeCommentsResult(std::vector<ax::RefPtr<GJComment>> comments, const std::string& pageInfo,
+	const std::string& key)
+{
 	CommentResult result;
-	auto info = splitStr(parts[1], ":");
+	result.comments = std::move(comments);
+	result.pageInfo = pageInfo;
+	auto info = splitStr(pageInfo, ":");
 	if (info.size() > 2)
 	{
 		result.page.total = GameToolbox::stoi(info[0]);
 		result.page.offset = GameToolbox::stoi(info[1]);
 		result.page.count = GameToolbox::stoi(info[2]);
 	}
-	if (!parts[0].empty())
+	result.time = nowSeconds();
+	_storedComments[key] = std::move(result);
+}
+
+// the friend request pages are stored the same way (onGetFriendRequestsCompleted 0x254400); GJSocialManager keeps them
+void GameLevelManager::storeCommentsResult(std::vector<ax::RefPtr<GJUserScore>> scores, const std::string& pageInfo,
+	const std::string& key)
+{
+	FriendRequestResult result;
+	result.users = std::move(scores);
+	result.pageInfo = pageInfo;
+	result.time = nowSeconds();
+	GJSocialManager::getInstance()->_friendRequestResults[key] = std::move(result);
+}
+
+// onGetLevelCommentsCompleted (0x23c890): the key's 5th part is the comment key type (0 without it)
+void GameLevelManager::onGetLevelCommentsCompleted(std::string response, std::string tag)
+{
+	const int parentID = levelIDFromCommentKey(tag.c_str());
+	auto keyParts = gdSplit(tag, "_");
+	const int keyType = keyParts.size() >= 5 ? std::atoi(keyParts[4].c_str()) : 0;
+	removeDLFromActive(tag.c_str());
+	auto parts = gdSplit(response, "#");
+	if (response == "-1" || parts.size() < 2)
 	{
-		for (const auto& chunk : splitStr(parts[0], "|"))
-		{
-			auto pieces = splitStr(chunk, ":");
-			auto d = responseToDict(pieces[0], "~");
-			auto get = [&](const char* k) { auto it = d.find(k); return it == d.end() ? std::string() : it->second; };
-			GJComment c;
-			c.levelID = GameToolbox::stoi(get("1"));
-			c.text = base64UrlDecode(get("2"));
-			c.userID = GameToolbox::stoi(get("3"));
-			c.likes = GameToolbox::stoi(get("4"));
-			c.commentID = GameToolbox::stoi(get("6"));
-			c.isSpam = GameToolbox::stoi(get("7")) != 0;
-			c.accountID = GameToolbox::stoi(get("8"));
-			c.age = get("9");
-			c.percent = GameToolbox::stoi(get("10"));
-			c.modBadge = GameToolbox::stoi(get("11"));
-			c.isFriend = GameToolbox::stoi(get("13")) != 0;
-			c.uploadTime = GameToolbox::stoi(get("15"));
-			c.hasLevelID = c.levelID != 0;   // GJComment::create (0x270a60): +0x1c8 from key 1
-			c.commentType = GameToolbox::stoi(get("14")) == 6 ? 3 : commentType;
-			if (c.modBadge > 0)
-			{
-				auto rgb = splitStr(get("12"), ",");
-				if (rgb.size() == 3)
-				{
-					c.r = (unsigned char)GameToolbox::stoi(rgb[0]);
-					c.g = (unsigned char)GameToolbox::stoi(rgb[1]);
-					c.b = (unsigned char)GameToolbox::stoi(rgb[2]);
-				}
-			}
-			if (pieces.size() > 1)
-			{
-				auto u = responseToDict(pieces[1], "~");
-				std::string flat;
-				for (auto& [k, v] : u) flat += (flat.empty() ? "" : ":") + k + ":" + v;
-				if (GJUserScore* score = GJUserScore::createWithResponse(flat))
-				{
-					c.user.reset(score);
-					c.userName = score->_userName;
-					if (c.accountID == 0) c.accountID = score->_accountID;
-					storeUserName(c.userID, score->_accountID, score->_userName);
-				}
-			}
-			// createAndGetCommentsFull (0x23d680): an account post takes the profile's accountID, a comment without level the id
-			if (accountPosts) c.accountID = id;
-			else if (c.levelID == 0) c.levelID = id;
-			result.comments.push_back(std::move(c));
-		}
+		if (_commentDelegate) _commentDelegate->loadCommentsFailed(tag);
+		return;
 	}
-	return result;
+	// setupPageInfo(parts[1]) reaches OpenDash's delegates as the result's page
+	storeCommentsResult(createAndGetCommentsFull(parts[0], parentID, false, keyType), parts[1], tag);
+	if (_commentDelegate) _commentDelegate->loadCommentsFinished(_storedComments[tag], tag);
+}
+
+// onGetAccountCommentsCompleted (0x23d100): the key "a_%i_%i" names the account
+void GameLevelManager::onGetAccountCommentsCompleted(std::string response, std::string tag)
+{
+	const int parentID = levelIDFromCommentKey(tag.c_str());
+	removeDLFromActive(tag.c_str());
+	auto parts = gdSplit(response, "#");
+	if (response == "-1" || parts.size() < 2)
+	{
+		if (_commentDelegate) _commentDelegate->loadCommentsFailed(tag);
+		return;
+	}
+	storeCommentsResult(createAndGetCommentsFull(parts[0], parentID, true, 1), parts[1], tag);
+	if (_commentDelegate) _commentDelegate->loadCommentsFinished(_storedComments[tag], tag);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1147,21 +1180,10 @@ void GameLevelManager::getAccountComments(int accountID, int page, int total)
 	post += fmt::format("&accountID={}&page={}&total={}&secret={}", accountID, page, total, GameToolbox::kGJSecret);
 	GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJAccountComments20.php", post,
 		ax::network::HttpRequest::Type::POST,
-		[key, accountID](ax::network::HttpClient*, ax::network::HttpResponse* response) {
-			auto self = GameLevelManager::getInstance();
-			self->_activeComments.erase(key);
+		[key](ax::network::HttpClient*, ax::network::HttpResponse* response) {
 			std::string body = "-1";
 			if (auto str = GameToolbox::getResponse(response)) body = *str;
-			// onGetAccountCommentsCompleted (2.209 0x23ae20): "-1" or no "#" part -> loadCommentsFailed
-			if (body == "-1" || splitStr(body, "#").size() <= 1)
-			{
-				if (self->_commentDelegate) self->_commentDelegate->loadCommentsFailed(key);
-				return;
-			}
-			CommentResult result = self->parseCommentResponse(body, accountID, true, 1);
-			result.time = nowSeconds();
-			self->_storedComments[key] = result;
-			if (self->_commentDelegate) self->_commentDelegate->loadCommentsFinished(self->_storedComments[key], key);
+			GameLevelManager::getInstance()->onGetAccountCommentsCompleted(body, key);
 		});
 }
 
@@ -2523,4 +2545,356 @@ void GameLevelManager::geodeLevelRemove(bool daily, int key)
 #ifdef OD_GEODE_HOST
 	geodeLevelDict(daily ? _gdDailyLevels : _gdOnlineLevels)->removeObjectForKey(std::to_string(key));
 #endif
+}
+
+// ------------------------------------------------------------------------------------------------
+// GD's download keys, parsers and response handlers (the users, scores and friend requests)
+
+bool GameLevelManager::isDLActive(char const* tag)
+{
+	const std::string key = tag ? tag : "";
+	return _activeLists.contains(key) || _activeComments.contains(key) || _activeDownloads.contains(key)
+		|| GJSocialManager::getInstance()->_inFlight.contains(key);
+}
+
+void GameLevelManager::addDLToActive(char const* key)
+{
+	_activeDownloads.insert(key ? key : "");
+}
+
+void GameLevelManager::removeDLFromActive(char const* key)
+{
+	const std::string k = key ? key : "";
+	_activeLists.erase(k);
+	_activeComments.erase(k);
+	_activeDownloads.erase(k);
+	GJSocialManager::getInstance()->_inFlight.erase(k);
+}
+
+int GameLevelManager::getSplitIntFromKey(char const* key, int index)
+{
+	auto parts = gdSplit(key ? key : "", "_");
+	if ((int)parts.size() < index + 1) return 0;
+	return std::atoi(parts[index].c_str());
+}
+
+int GameLevelManager::levelIDFromCommentKey(char const* key)
+{
+	auto parts = gdSplit(key ? key : "", "_");
+	if (parts.size() < 3) return 0;
+	return std::atoi(parts[1].c_str());
+}
+
+GJUserScore::ResponseDict GameLevelManager::parseResponseDict(std::string_view response, bool colon)
+{
+	GJUserScore::ResponseDict dict;
+	auto parts = gdSplit(response, colon ? "~" : ":");
+	for (size_t i = 1; i < parts.size(); i += 2)
+		dict[parts[i - 1]] = parts[i];
+	return dict;
+}
+
+std::vector<ax::RefPtr<GJUserScore>> GameLevelManager::createAndGetScores(const std::string& str, int type)
+{
+	std::vector<ax::RefPtr<GJUserScore>> scores;
+	for (const auto& record : gdSplit(str, "|"))
+	{
+		if (GJUserScore* score = GJUserScore::createWithDict(parseResponseDict(record, false)))
+		{
+			score->_scoreType = type;
+			scores.emplace_back(score);
+			storeUserName(score->_userID, score->_accountID, score->_userName);
+		}
+	}
+	return scores;
+}
+
+void GameLevelManager::storeSearchResult(std::vector<ax::RefPtr<GJUserScore>> scores, const std::string& pageInfo,
+	const std::string& key)
+{
+	if (key.rfind("lb_", 0) == 0 || key.rfind("ll_", 0) == 0)
+	{
+		_storedScores[key] = StoredScores{std::move(scores), pageInfo, nowSeconds()};
+		return;
+	}
+	StoredResult result;
+	result.users = std::move(scores);
+	result.pageInfo = pageInfo;
+	auto info = splitStr(pageInfo, ":");
+	if (info.size() > 2)
+	{
+		result.page.total = GameToolbox::stoi(info[0]);
+		result.page.offset = GameToolbox::stoi(info[1]);
+		result.page.count = GameToolbox::stoi(info[2]);
+	}
+	result.time = nowSeconds();
+	_stored[key] = std::move(result);
+}
+
+const std::vector<ax::RefPtr<GJUserScore>>* GameLevelManager::getStoredScores(const std::string& key) const
+{
+	auto it = _storedScores.find(key);
+	return it == _storedScores.end() ? nullptr : &it->second.scores;
+}
+
+void GameLevelManager::resetStoredScores(const std::string& key)
+{
+	_storedScores.erase(key);
+}
+
+void GameLevelManager::storeUserInfo(GJUserScore* score)
+{
+	if (!score || score->_accountID <= 0) return;
+	GJSocialManager::getInstance()->_userInfos[score->_accountID] = ax::RefPtr<GJUserScore>(score);
+	storeUserName(score->_userID, score->_accountID, score->_userName);
+}
+
+void GameLevelManager::storeFriendRequest(GJFriendRequest* request)
+{
+	if (!request || request->_accountID <= 0) return;
+	GJSocialManager::getInstance()->_friendRequests[request->_accountID] = ax::RefPtr<GJFriendRequest>(request);
+}
+
+// onGetGJUserInfoCompleted (0x23a830): the key "account_%i" names the account; a received request (3), or a sent one
+// with its id (4 and key 32), is a friend request too
+void GameLevelManager::onGetGJUserInfoCompleted(std::string response, std::string tag)
+{
+	removeDLFromActive(tag.c_str());
+	const int accountID = getSplitIntFromKey(tag.c_str(), 1);
+	auto social = GJSocialManager::getInstance();
+	GJUserScore::ResponseDict dict;
+	GJUserScore* score = nullptr;
+	if (response != "-1")
+	{
+		dict = parseResponseDict(response, false);
+		score = GJUserScore::createWithDict(dict);
+	}
+	if (!score)
+	{
+		if (social->_userInfoDelegate) social->_userInfoDelegate->getUserInfoFailed(accountID);
+		return;
+	}
+	storeUserInfo(score);
+	if (score->_friendState == 3 || (score->_friendState == 4 && dict.contains("32")))
+	{
+		GJFriendRequest* request = GJFriendRequest::createWithDict(dict);
+		request->_accountID = accountID;
+		storeFriendRequest(request);
+	}
+	if (social->_userInfoDelegate) social->_userInfoDelegate->getUserInfoFinished(score);
+}
+
+// onGetFriendRequestsCompleted (0x254400): the key's 2nd part is the sent flag; a negative reply is GJErrorCode -2, a
+// failed one -1
+void GameLevelManager::onGetFriendRequestsCompleted(std::string response, std::string tag)
+{
+	const int sent = getSplitIntFromKey(tag.c_str(), 1);
+	removeDLFromActive(tag.c_str());
+	auto social = GJSocialManager::getInstance();
+	auto failed = [&](int code) {
+		if (social->_friendRequestDelegate) social->_friendRequestDelegate->loadFRequestsFailed(tag, code);
+	};
+	if (response == "-1")
+		return failed(-1);
+	if (std::atoi(response.c_str()) < 0)
+		return failed(-2);
+	auto parts = gdSplit(response, "#");
+	if (parts.size() < 2)
+		return failed(-1);
+	if (social->_friendRequestDelegate) social->_friendRequestDelegate->setupPageInfo(parts[1], tag);
+	std::vector<ax::RefPtr<GJUserScore>> scores;
+	for (const auto& record : gdSplit(parts[0], "|"))
+	{
+		auto dict = parseResponseDict(record, false);
+		GJUserScore* score = GJUserScore::createWithDict(dict);
+		if (!score) continue;
+		GJFriendRequest* request = GJFriendRequest::createWithDict(dict);
+		if (!request) continue;
+		score->_friendState = (sent != 0) + 3;
+		request->_isRead = score->_newFriendRequest == 0;
+		request->_isIgnored = std::strncmp(tag.c_str(), "fReqI", 5) == 0;
+		request->_accountID = score->_accountID;
+		scores.emplace_back(score);
+		storeFriendRequest(request);
+		storeUserName(score->_userID, score->_accountID, score->_userName);
+	}
+	storeCommentsResult(std::move(scores), parts[1], tag);
+	if (social->_friendRequestDelegate)
+		social->_friendRequestDelegate->loadFRequestsFinished(social->_friendRequestResults[tag], tag);
+}
+
+// getLeaderboardScores (0x2380b0): type 2 relative (count 50), 4 friends, 3 creators, else top (count 100); relative and
+// friends fail at once without an account
+void GameLevelManager::getLeaderboardScores(int type, int stat)
+{
+	const std::string key = fmt::format("lb_{}_{}", type, stat);
+	const bool loggedIn = GameToolbox::accountID() > 0;
+	if ((type == 2 || type == 4) && !loggedIn)
+	{
+		if (_leaderboardDelegate) _leaderboardDelegate->loadLeaderboardFailed(key);
+		return;
+	}
+	if (isDLActive(key.c_str()))
+		return;
+	addDLToActive(key.c_str());
+
+	const char* typeName = type == 2 ? "relative" : type == 4 ? "friends" : type == 3 ? "creators" : "top";
+	const int count = type == 2 ? 50 : 100;
+	const int sentStat = type != 3 ? stat : 0;
+	std::string post = GameToolbox::getBasePostString();
+	if (loggedIn)
+		post += fmt::format("&accountID={}&gjp2={}", GameToolbox::accountID(), GameToolbox::accountGJP2());
+	post += fmt::format("&type={}&count={}&stat={}&secret={}", typeName, count, sentStat, GameToolbox::kGJSecret);
+	GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJScores20.php", post, ax::network::HttpRequest::Type::POST,
+		[key](ax::network::HttpClient*, ax::network::HttpResponse* response) {
+			std::string body = "-1";
+			if (auto str = GameToolbox::getResponse(response)) body = *str;
+			GameLevelManager::getInstance()->onGetLeaderboardScoresCompleted(body, key);
+		});
+}
+
+// the friends leaderboard order (qsort comparators 0x218f50 stars, 0x218ff0 moons, 0x219020 demons, 0x219050 user
+// coins): the larger first, compared as floats; stars ties add demons, then secret coins, then user coins
+static int compareLeaderboardScores(const GJUserScore* a, const GJUserScore* b, int stat)
+{
+	switch (stat)
+	{
+	case 1: return (int)((float)b->_moons - (float)a->_moons);
+	case 2: return (int)((float)b->_demons - (float)a->_demons);
+	case 3: return (int)((float)b->_usercoins - (float)a->_usercoins);
+	default:
+	{
+		float va = (float)a->_stars, vb = (float)b->_stars;
+		if (va == vb)
+		{
+			va += (float)a->_demons;
+			vb += (float)b->_demons;
+			if (va == vb)
+			{
+				va += (float)a->_secretCoins;
+				vb += (float)b->_secretCoins;
+				if (va == vb)
+				{
+					va += (float)a->_usercoins;
+					vb += (float)b->_usercoins;
+				}
+			}
+		}
+		return (int)(vb - va);
+	}
+	}
+}
+
+// onGetLeaderboardScoresCompleted (0x2384c0): the key "lb_%i_%i" gives the type and stat; the friends board is sorted by
+// the stat and ranked from 1
+void GameLevelManager::onGetLeaderboardScoresCompleted(std::string response, std::string tag)
+{
+	removeDLFromActive(tag.c_str());
+	auto keyParts = gdSplit(tag, "_");
+	const int type = keyParts.size() == 3 ? std::atoi(keyParts[1].c_str()) : 0;
+	const int keyStat = keyParts.size() == 3 ? std::atoi(keyParts[2].c_str()) : 0;
+	const int stat = type != 3 ? keyStat : 0;
+	if (response == "-1")
+	{
+		if (_leaderboardDelegate) _leaderboardDelegate->loadLeaderboardFailed(tag);
+		return;
+	}
+	auto scores = createAndGetScores(response, type == 3 ? 1 : 0);
+	if (!scores.empty() && stat != 0)
+		for (auto& score : scores) score->_leaderboardStat = stat;
+	if (!scores.empty() && type == 4)
+	{
+		msvcQsort(scores, [stat](const ax::RefPtr<GJUserScore>& a, const ax::RefPtr<GJUserScore>& b) {
+			return compareLeaderboardScores(a.get(), b.get(), stat);
+		});
+		int rank = 1;
+		for (auto& score : scores) score->_ranking = rank++;
+	}
+	storeSearchResult(std::move(scores), " ", tag);
+	if (_leaderboardDelegate) _leaderboardDelegate->loadLeaderboardFinished(_storedScores[tag].scores, tag);
+}
+
+// onGetLevelLeaderboardCompleted (0x239480): the key "ll_%i_%i_%i" (level, type, mode); type 4 is the upload of a local
+// score (m_localLeaderboardLevels), which OpenDash never sends
+void GameLevelManager::onGetLevelLeaderboardCompleted(std::string response, std::string tag)
+{
+	removeDLFromActive(tag.c_str());
+	int type = 0;
+	if (!tag.empty())
+	{
+		auto keyParts = splitStr(tag, "_");
+		if (keyParts.size() == 4) type = std::atoi(keyParts[2].c_str());
+	}
+	const int value = std::atoi(response.c_str());
+	if (type == 4)
+		return;
+	if (value >= 0)
+	{
+		storeSearchResult(createAndGetScores(response, 3), " ", tag);
+		if (_leaderboardDelegate) _leaderboardDelegate->loadLeaderboardFinished(_storedScores[tag].scores, tag);
+	}
+	else if (_leaderboardDelegate)
+		_leaderboardDelegate->loadLeaderboardFailed(tag);
+}
+
+// onGetUsersCompleted (0x23a170): "<users>#total:offset:count"
+void GameLevelManager::onGetUsersCompleted(std::string response, std::string tag)
+{
+	removeDLFromActive(tag.c_str());
+	auto parts = gdSplit(response, "#");
+	if (response == "-1" || parts.size() < 2)
+	{
+		if (_levelManagerDelegate) _levelManagerDelegate->loadLevelsFailed(tag);
+		return;
+	}
+	// setupPageInfo(parts[1]): OpenDash's delegates read it from the stored result
+	storeSearchResult(createAndGetScores(parts[0], 2), parts[1], tag);
+	if (_levelManagerDelegate) _levelManagerDelegate->loadLevelsFinished(_stored[tag], tag);
+}
+
+// getUserSearch: the str is sent as given (FriendPickerPopup 0xe79e0 encodes it); "userSearch" in
+// m_friendReqAndUserBlocks while it is in flight
+bool GameLevelManager::getUserSearch(const std::string& str)
+{
+	if (_friendReqAndUserBlocks.contains("userSearch"))
+		return false;
+	_friendReqAndUserBlocks.insert("userSearch");
+	const std::string post = GameToolbox::getBasePostString() + "&secret=" + GameToolbox::kGJSecret + "&str=" + str;
+	GameToolbox::executeHttpRequest("https://www.boomlings.com/database/getGJUserSearch.php", post, ax::network::HttpRequest::Type::POST,
+		[](ax::network::HttpClient*, ax::network::HttpResponse* response) {
+			std::string body = "-1";
+			if (auto str = GameToolbox::getResponse(response)) body = *str;
+			auto self = GameLevelManager::getInstance();
+			self->onGetUserSearchCompleted(body, "userSearch");
+			// a mod's handler clears GD's dictionary entry, which OpenDash keeps here
+			self->_friendReqAndUserBlocks.erase("userSearch");
+		});
+	return true;
+}
+
+// onGetUserSearchCompleted (0x253530): UserListType 2 (search); -1 for a failed reply, -2 when nothing is found
+void GameLevelManager::onGetUserSearchCompleted(std::string response, std::string tag)
+{
+	_friendReqAndUserBlocks.erase(tag);
+	auto social = GJSocialManager::getInstance();
+	auto failed = [&](int code) {
+		if (social->_userListDelegate) social->_userListDelegate->getUserListFailed(2, code);
+	};
+	if (response == "-1")
+		return failed(-1);
+	if (std::atoi(response.c_str()) < 0)
+		return failed(-2);
+	std::vector<ax::RefPtr<GJUserScore>> scores;
+	for (const auto& record : gdSplit(response, "|"))
+	{
+		GJUserScore* score = GJUserScore::createWithDict(parseResponseDict(record, false));
+		if (score && score->_accountID > 0 && score->_userID > 0)
+		{
+			scores.emplace_back(score);
+			storeUserName(score->_userID, score->_accountID, score->_userName);
+		}
+	}
+	if (scores.empty())
+		return failed(-2);
+	if (social->_userListDelegate) social->_userListDelegate->getUserListFinished(scores, 2);
 }

@@ -98,7 +98,7 @@ LayerColor* CommentCell::createListLayer(Node* list, Color32 color, float w, flo
 	return layer;
 }
 
-CommentCell* CommentCell::create(const GJComment& comment, const Options& options, float width)
+CommentCell* CommentCell::create(GJComment* comment, const Options& options, float width)
 {
 	auto ret = new (std::nothrow) CommentCell();
 	if (ret && ret->init(comment, options, width))
@@ -110,11 +110,10 @@ CommentCell* CommentCell::create(const GJComment& comment, const Options& option
 	return nullptr;
 }
 
-bool CommentCell::init(const GJComment& comment, const Options& options, float width)
+bool CommentCell::init(GJComment* comment, const Options& options, float width)
 {
 	if (!Widget::init())
 		return false;
-	_comment = comment;
 	_options = options;
 	_width = width;
 	// account posts sit in the profile list (2.209 CustomListView type 15 = 90 px), comments in types 6 (80) / 7-8 (36)
@@ -127,22 +126,21 @@ bool CommentCell::init(const GJComment& comment, const Options& options, float w
 	addChild(LayerColor::create(Color32(bg.r, bg.g, bg.b, 255), _width, _height), -1);
 	_layer = Layer::create();
 	addChild(_layer);
-	loadFromComment(&_comment);
+	loadFromComment(comment);
 	return true;
 }
 
-// CommentCell::loadFromComment (2.2091 0x151ea0): the comment is copied into the cell and the row is built from it
+// CommentCell::loadFromComment (2.2091 0x151ea0): the cell retains the comment (m_comment) and the row is built from it
 void CommentCell::loadFromComment(GJComment* comment)
 {
-	if (comment != &_comment)
-		_comment = *comment;
+	_comment = ax::RefPtr<GJComment>(comment);
 	// m_accountComment: a post without a level, by an account
-	_options.isAccountPost = _comment.levelID == 0 && _comment.accountID > 0;
+	_options.isAccountPost = _comment->levelID == 0 && _comment->accountID > 0;
 	_layer->removeAllChildren();
 	_likeIcon = nullptr;
 	_likeLabel = nullptr;
 	_ageLabel = nullptr;
-	if (!_comment.commentDeleted)
+	if (!_comment->commentDeleted)
 		buildLayout(_width);
 }
 
@@ -151,7 +149,7 @@ void CommentCell::buildLayout(float w)
 	const float h = _height;
 	const bool small = _options.small;
 	const bool account = _options.isAccountPost;
-	GJComment& c = _comment;
+	GJComment& c = *_comment;
 	GameLevelManager* glm = GameLevelManager::getInstance();
 
 	// CCMenu::create: the menu sits at the window centre, its items are placed through world space
@@ -304,18 +302,18 @@ void CommentCell::buildLayout(float w)
 			GJSocialManager::showAccountRequiredAlert("like <cg>comments</c>");
 			return;
 		}
-		int type = 2, special = _comment.levelID;
-		if (_comment.commentType == 3) { type = 6; special = 0; }
-		else if (_comment.commentType == 4) type = 7;
-		else if (_comment.commentType == 5) type = 8;
-		else if (_options.isAccountPost) { type = 3; special = _comment.accountID; }
+		int type = 2, special = _comment->levelID;
+		if (_comment->commentType == 3) { type = 6; special = 0; }
+		else if (_comment->commentType == 4) type = 7;
+		else if (_comment->commentType == 5) type = 8;
+		else if (_options.isAccountPost) { type = 3; special = _comment->accountID; }
 		auto glm = GameLevelManager::getInstance();
-		if (glm->hasLikedItem(type, _comment.commentID, special))
+		if (glm->hasLikedItem(type, _comment->commentID, special))
 			return;
-		if (_comment.userID == GameToolbox::accountUserID()
-			|| (_comment.accountID && _comment.accountID == GameToolbox::accountID()))
+		if (_comment->userID == GameToolbox::accountUserID()
+			|| (_comment->accountID && _comment->accountID == GameToolbox::accountID()))
 			return;
-		LikeItemLayer::create(type, _comment.commentID, special, [this](bool like) { likedItem(like); })->show();
+		LikeItemLayer::create(type, _comment->commentID, special, [this](bool like) { likedItem(like); })->show();
 	});
 	likeBtn->setSizeMult(2.f);
 	menu->addChild(likeBtn);
@@ -379,7 +377,7 @@ void CommentCell::buildLayout(float w)
 void CommentCell::buildText(float w, float h)
 {
 	const bool small = _options.small;
-	const GJComment& c = _comment;
+	const GJComment& c = *_comment;
 	const int maxEmotes = EmoteConfig::limits().maxComment;
 	if (!small)
 	{
@@ -446,13 +444,13 @@ void CommentCell::buildText(float w, float h)
 // CommentCell::onUnhide (2.2081 0xb8310): the spam flag is cleared and the cell reloads the comment
 void CommentCell::onUnhide(ax::Object*)
 {
-	_comment.isSpam = false;
-	loadFromComment(&_comment);
+	_comment->isSpam = false;
+	loadFromComment(_comment.get());
 }
 
 void CommentCell::updateLabelValues()
 {
-	setLikeCount(_comment.likes);
+	setLikeCount(_comment->likes);
 }
 
 void CommentCell::setLikeCount(int likes)
@@ -469,14 +467,14 @@ void CommentCell::setLikeCount(int likes)
 // CommentCell::likedItem (0x153560): the stored like count moves by one and the labels follow
 void CommentCell::likedItem(bool like)
 {
-	_comment.likes += like ? 1 : -1;
+	_comment->likes += like ? 1 : -1;
 	updateLabelValues();
 }
 
 void CommentCell::onViewProfile()
 {
-	if (_comment.accountID > 0)
-		ProfilePage::create(_comment.accountID, false)->show();
+	if (_comment->accountID > 0)
+		ProfilePage::create(_comment->accountID, false)->show();
 }
 
 // CommentCell::onConfirmDelete (0x153660): "Delete Comment" (300 px); the confirm button runs
@@ -486,11 +484,11 @@ void CommentCell::onConfirmDelete()
 	auto alert = AlertLayer::create("Delete Comment", "Are you sure you want to <cr>delete</c> this comment?", "Cancel", "Delete", 300.f,
 		nullptr, [this](Node*) {
 			if (_options.isAccountPost)
-				GameLevelManager::getInstance()->deleteAccountComment(_options.ownerAccountID, _comment.commentID);
+				GameLevelManager::getInstance()->deleteAccountComment(_options.ownerAccountID, _comment->commentID);
 			else
-				GameLevelManager::getInstance()->deleteLevelComment(_options.level ? _options.level->_levelID : _comment.levelID, _comment.commentID);
+				GameLevelManager::getInstance()->deleteLevelComment(_options.level ? _options.level->_levelID : _comment->levelID, _comment->commentID);
 			_deleted = true;
-			_comment.commentDeleted = true;   // GD m_commentDeleted
+			_comment->commentDeleted = true;   // GD m_commentDeleted
 			setVisible(false);
 		});
 	alert->show();
@@ -499,12 +497,12 @@ void CommentCell::onConfirmDelete()
 // the "..." button (0x154d10): Report is offered unless the comment is your own post / comment or of type 4 / 5
 void CommentCell::onOptions()
 {
-	const GJComment& c = _comment;
+	const GJComment& c = *_comment;
 	const int myUserID = GameToolbox::accountUserID();
 	const bool ownPost = _options.isAccountPost && c.accountID == GameToolbox::accountID();
 	const bool own = myUserID > 0 && myUserID == c.userID;
 	const bool showReport = !ownPost && !own && c.commentType != 4 && c.commentType != 5;
-	CommentOptionsPopup::create(_comment, showReport)->show();
+	CommentOptionsPopup::create(*_comment, showReport)->show();
 }
 
 // smoke entries: cmc_level:<levelID>, cmc_posts:<accountID>, cmc_history:<userID>, cmc_upload:<levelID>,
@@ -541,7 +539,7 @@ namespace
 				o.isAccountPost = accountPosts;
 				o.ownerAccountID = ownerID;
 				o.row = row++;
-				view->pushBackCustomItem(CommentCell::create(c, o, 352.f));
+				view->pushBackCustomItem(CommentCell::create(c.get(), o, 352.f));
 			}
 			view->setPosition({(win.width - 352.f) * 0.5f, (win.height - 300.f) * 0.5f});
 			bg->addChild(view);

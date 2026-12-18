@@ -413,6 +413,10 @@ protected:
 
 private:
     AX_DISALLOW_COPY_AND_ASSIGN(CallFuncN);
+
+#ifdef OD_GEODE  // GD cocos2d 2.2 names for Geode mods
+#    include <Geode/opendash/axmixin/CallFuncN.inc>
+#endif
 };
 
 // end of actions group

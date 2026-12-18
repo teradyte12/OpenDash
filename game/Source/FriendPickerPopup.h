@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "PopupLayer.h"
+#include "GJUserScore.h"
+#include "GJSocialManager.h"
+#include "axmol/base/RefPtr.h"
 
 class GJUserScore;
 class GDTextInput;
@@ -24,7 +27,7 @@ namespace ax
 
 // GD FriendPickerPopup ("Select Users", 2.2091 init 0xe6c60): frame FUN_1400c1f40 (260 x 340), table
 // FUN_1400c23f0 (310 wide, rows 40 high).
-class FriendPickerPopup : public PopupLayer
+class FriendPickerPopup : public PopupLayer, public GJSocialManager::UserListDelegate
 {
 public:
 	// FUN_1400e5c70's flags: pickOnTap (0x339), selectable (0x33a: checkboxes and Done), clearable (0x33b: Clear and
@@ -66,14 +69,19 @@ private:
 	void toggleUser(GJUserScore* user);
 	void selectAll(bool on);
 	void runSearch();
-	void finishSearch(const std::vector<GJUserScore*>& results, bool ok);
+	void finishSearch(const std::vector<ax::RefPtr<GJUserScore>>& results, bool ok);
+	// the search's answer (GD: the popup is m_userListDelegate after sending, 0xe79e0)
+	void getUserListFinished(const std::vector<ax::RefPtr<GJUserScore>>& list, int type) override;
+	void getUserListFailed(int type, int code) override;
+	void userListChanged(const std::vector<ax::RefPtr<GJUserScore>>& list, int type) override {}
+	void forceReloadList(int type) override {}
 	void finish(bool submit);
 
 	Options _opts;
 	DoneFn _onDone;
 	MemberStateFn _memberState;
 	std::vector<GJUserScore*> _friends;               // GD +0x320 (friends)
-	std::vector<std::unique_ptr<GJUserScore>> _found; // GD +0x328 (search results owned by the popup)
+	std::vector<ax::RefPtr<GJUserScore>> _found;      // GD +0x328 (search results, retained)
 	std::vector<GJUserScore*> _shown;                 // GD +0x330 (rows currently in the list)
 	std::vector<GJUserScore*> _selected;              // selected users (the Done payload)
 	bool _searching = false;                          // GD +0x338: showing network search results
@@ -87,7 +95,6 @@ private:
 	ax::Sprite* _selectAllCheck = nullptr;            // GD +0x378
 	ax::Label* _emptyLabel = nullptr;                 // GD +0x2f8
 	ax::ui::ListView* _list = nullptr;                // GD +0x2b0
-	std::shared_ptr<bool> _alive;
 
 #ifdef OD_GEODE  // GD API for Geode mods
 #    include <Geode/opendash/mixin/FriendPickerPopup.inc>

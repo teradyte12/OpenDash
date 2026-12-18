@@ -972,7 +972,11 @@ void PlayLayer::startMusic()
 			processActivatedAudioTriggers((float)_levelTime);
 		}
 		if (!_startPosCheckpoints.contains(_activeStartPos->_uniqueID))
-			_startPosCheckpoints[_activeStartPos->_uniqueID] = {createCheckpoint(), _startPosSongTime};
+		{
+			CheckpointObject* c = createCheckpoint();   // (autoreleased: the cache keeps it until freeCheckpoints)
+			if (c) c->retain();
+			_startPosCheckpoints[_activeStartPos->_uniqueID] = {c, _startPosSongTime};
+		}
 	}
 	_musicPrepared = false;
 	_resumeAudioPending = true;

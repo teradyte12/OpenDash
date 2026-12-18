@@ -34,11 +34,11 @@ public:
 	// GJCommentListLayer::create(list, title, colour, w, h): the framed list area of comment / post lists
 	static ax::LayerColor* createListLayer(ax::Node* list, ax::Color32 color, float w, float h);
 	static ax::LayerColor* createListLayer(ax::Node* list, ax::Color32 color, float w, float h, bool blue);
-	static CommentCell* create(const GJComment& comment, const Options& options, float width = 352.f);
-	bool init(const GJComment& comment, const Options& options, float width);
+	static CommentCell* create(GJComment* comment, const Options& options, float width = 352.f);
+	bool init(GJComment* comment, const Options& options, float width);
 
 	// GD CommentCell::loadFromComment (2.2091 0x151ea0): the row is built from the comment (init calls it once; a
-	// mod hooks it); the comment is copied into the cell and the row's children are rebuilt
+	// mod hooks it); the cell retains the comment (m_comment) and the row's children are rebuilt
 	OD_HOOKABLE void loadFromComment(GJComment* comment);
 
 	// GD CommentCell::updateLabelValues (0x1535a0): the likes text and the likes / dislikes icon by the sign
@@ -54,14 +54,14 @@ public:
 	void onUnhide(ax::Object* sender = nullptr);   // CommentCell::onUnhide (2.2081 0xb8310)
 	void buildText(float w, float h); // loadFromComment's text block (2.209 0x1516d5..0x15216a)
 
-	const GJComment& comment() const { return _comment; }
+	const GJComment& comment() const { return *_comment; }
 	bool isDeleted() const { return _deleted; }
 
 private:
 	void buildLayout(float width);
 	void setLikeCount(int likes);
 
-	GJComment _comment;
+	ax::RefPtr<GJComment> _comment;   // GD m_comment
 	Options _options;
 	bool _deleted = false;
 	ax::Layer* _layer = nullptr;   // the row's container (GD TableViewCell m_mainLayer)
